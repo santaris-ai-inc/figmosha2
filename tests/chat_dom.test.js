@@ -627,7 +627,7 @@ async function statusIcon() {
 // Contract of the page (#settings): a plain list of rows, no cards. Every setting is one row,
 // .srow: its heading (h3, the label) on the left and a native <select> in a .dd wrapper on the
 // right, with aria-labelledby pointing at that heading. The rows in order: scale (select#sScale,
-// values 0.9 1 1.1 1.25), theme (select#sTheme, system light dark), language (select#sLang, uk en,
+// values 0.9 1 1.1 1.25), theme (select#sTheme, system light dark), language (select#sLang, uk en vi,
 // each option with its own lang attribute), then the agent rows (sAgent, sModel, sEffort).
 // A row has no card background and no shadow. Visible rows are split by one divider: the top
 // border of every visible row after the first visible one; a hidden row adds no divider.
@@ -646,11 +646,11 @@ async function settings() {
     return h && h.tagName === "H3" && h.textContent.trim() && h.closest(".srow") && h.closest(".srow") === sel(k).closest(".srow");
   }));
   check("the options are the stored values", [vals("scale"), vals("theme"), vals("lang")],
-        [["0.9", "1", "1.1", "1.25"], ["system", "light", "dark"], ["uk", "en"]]);
+        [["0.9", "1", "1.1", "1.25"], ["system", "light", "dark"], ["uk", "en", "vi"]]);
   check("the scale options read as percent", sel("scale") ? [...sel("scale").options].map((o) => o.textContent.trim()) : [], ["90%", "100%", "110%", "125%"]);
   check("the theme options read as the I18N texts", sel("theme") ? [...sel("theme").options].map((o) => o.textContent.trim()) : [],
         [p.tr("themeSystem"), p.tr("themeLight"), p.tr("themeDark")]);
-  check("each language option carries its own lang", sel("lang") ? [...sel("lang").options].map((o) => o.lang) : [], ["uk", "en"]);
+  check("each language option carries its own lang", sel("lang") ? [...sel("lang").options].map((o) => o.lang) : [], ["uk", "en", "vi"]);
   check("no radio buttons and no cards on the page", p.d.querySelectorAll("#settings [role=radio], #settings .seg, #settings .sgroup").length, 0);
   const rows = [...p.d.querySelectorAll("#settings .srow")];
   check("one row for each of the six settings", rows.length, 6);
