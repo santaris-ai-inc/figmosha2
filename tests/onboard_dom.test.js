@@ -32,7 +32,7 @@
 //                       1 what Figmosha with Claude does (a heading naming
 //                         Claude, an inline svg illustration, aria-hidden,
 //                         colors only from tokens, and Solar icons, 2px stroke)
-//                       2 language: buttons [data-lang="uk"|"en"], role=radio,
+//                       2 language: buttons [data-lang="uk"|"en"|"vi"], role=radio,
 //                         aria-checked; Українська carries lang="uk",
 //                         English carries lang="en"
 //                       3 theme: buttons [data-theme="system"|"light"|"dark"],
@@ -256,11 +256,11 @@ async function content() {
   })(), []);
 
   const l = [...p.d.querySelectorAll("#onboard [data-lang]")];
-  check("step 2: two language buttons", l.map((b) => b.dataset.lang), ["uk", "en"]);
-  check("step 2: the language buttons are in step 2", l.map((b) => p.steps()[1] && p.steps()[1].contains(b)), [true, true]);
-  check("step 2: each label carries its own lang", l.map((b) => b.getAttribute("lang")), ["uk", "en"]);
-  check("step 2: radios", l.map((b) => b.getAttribute("role")), ["radio", "radio"]);
-  check("step 2: uk is checked by default", l.map((b) => b.getAttribute("aria-checked")), ["true", "false"]);
+  check("step 2: three language buttons", l.map((b) => b.dataset.lang), ["uk", "en", "vi"]);
+  check("step 2: the language buttons are in step 2", l.map((b) => p.steps()[1] && p.steps()[1].contains(b)), [true, true, true]);
+  check("step 2: each label carries its own lang", l.map((b) => b.getAttribute("lang")), ["uk", "en", "vi"]);
+  check("step 2: radios", l.map((b) => b.getAttribute("role")), ["radio", "radio", "radio"]);
+  check("step 2: uk is checked by default", l.map((b) => b.getAttribute("aria-checked")), ["true", "false", "false"]);
 
   const th = [...p.d.querySelectorAll("#onboard [data-theme]")];
   check("step 3: three theme buttons", th.map((b) => b.dataset.theme), ["system", "light", "dark"]);
@@ -409,7 +409,7 @@ async function choices() {
   check("en: still on step 2 after the re-render", p.cur(), 1);
   check("en: the second dot is still current", p.curDot(), [1]);
   truthy("en: the focus stays inside #onboard", p.focusIn());
-  check("en: the radios follow", [...p.d.querySelectorAll("#onboard [data-lang]")].map((b) => b.getAttribute("aria-checked")), ["false", "true"]);
+  check("en: the radios follow", [...p.d.querySelectorAll("#onboard [data-lang]")].map((b) => b.getAttribute("aria-checked")), ["false", "true", "false"]);
   check("en: no Cyrillic on the screen", CYR.test(screenText(p, "en")), false);
   await p.next();
   check("en: Next still works after the re-render", p.cur(), 2);
@@ -464,7 +464,7 @@ async function choices() {
   // Stored settings from code.js show as the checked choices.
   p = await open({ onboarding: true, lang: "en", theme: "dark", scale: 1.1 });
   check("stored en: no Cyrillic", CYR.test(screenText(p, "en")), false);
-  check("stored: the lang radio", [...p.d.querySelectorAll("#onboard [data-lang]")].map((b) => b.getAttribute("aria-checked")), ["false", "true"]);
+  check("stored: the lang radio", [...p.d.querySelectorAll("#onboard [data-lang]")].map((b) => b.getAttribute("aria-checked")), ["false", "true", "false"]);
   check("stored: the theme radio", [...p.d.querySelectorAll("#onboard [data-theme]")].map((b) => b.getAttribute("aria-checked")), ["false", "false", "true"]);
   check("stored: the scale radio", [...p.d.querySelectorAll("#onboard [data-scale]")].map((b) => b.getAttribute("aria-checked")), ["false", "false", "true", "false"]);
   await p.go(3);
@@ -474,7 +474,7 @@ async function choices() {
 // ─── 6. texts ─────────────────────────────────────────────────────────────
 
 async function texts() {
-  for (const lang of ["uk", "en"]) {
+  for (const lang of ["uk", "en", "vi"]) {
     const p = await open({ onboarding: true, lang });
     let all = "";
     for (let i = 0; i < 4; i++) { all += " " + screenText(p, lang); await p.next(); if (p.done().length) break; }
