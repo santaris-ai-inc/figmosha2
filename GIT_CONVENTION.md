@@ -7,8 +7,6 @@ Adapted from the CarVibe iOS convention. Applies to every change in this repo, b
 - `master`: always releasable. Every release is a `vX.Y.Z` tag on it, and the bridge's self-update
   fast-forwards users' clones along it (see `AGENTS.md` → Releasing), so nothing half-done lands here.
 - short-lived branches: branch from `master`, merge back through a PR, delete after merge.
-- `upstream` remote (`denysosadchyi/figmosha2`): the original project. Bring its changes in on a
-  `chore/sync-upstream` branch, never by pushing to `master` directly.
 
 There is no `develop` branch: releases and self-update both ride on `master`, and a second
 integration branch would only delay what users receive.
@@ -25,7 +23,7 @@ Allowed branch types:
 - `feat/` for user-facing features (bridge, CLI, helpers, plugin, chat)
 - `fix/` for bugs
 - `refactor/` for restructuring without behavior changes
-- `chore/` for maintenance, dependencies, config, upstream syncs
+- `chore/` for maintenance, dependencies, config
 - `docs/` for documentation
 - `ci/` for CI/CD changes
 - `test/` for tests
@@ -40,7 +38,7 @@ Rules:
 - hyphenate words
 - keep names under 50 characters when practical
 
-Examples: `feat/batch-exec-endpoint`, `fix/queue-timeout-504`, `chore/sync-upstream`.
+Examples: `feat/batch-exec-endpoint`, `fix/queue-timeout-504`.
 
 ## Commit Convention
 
