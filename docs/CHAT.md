@@ -35,6 +35,8 @@ Environment for the process:
 | `FIGMOSHA_FILE` | the file's name |
 
 cwd is `chat.WORKDIR` (default: the repo folder, so AGENTS.md is read).
+The project and personal context come as `--append-system-prompt-file` and a skills
+folder as `--add-dir`; see [PROJECT.md](PROJECT.md).
 
 ## Providers
 

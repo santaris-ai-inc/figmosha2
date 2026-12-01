@@ -66,6 +66,9 @@ def log(rec):
 
 
 args = sys.argv[1:]
+if args == ["--help"]:          # chat.claude_supports reads the flags; not a start
+    print("--append-system-prompt-file --setting-sources --settings --system-prompt-snapshot --add-dir")
+    sys.exit(0)
 session = args[args.index("--resume") + 1] if "--resume" in args else "sess-" + uuid.uuid4().hex[:12]
 log({"start": True, "argv": args, "pid": os.getpid(), "cwd": os.getcwd(), "session": session,
      "env": {k: os.environ.get(k) for k in ("FIGMOSHA_TARGET", "FIGMOSHA_AGENT", "FIGMOSHA_FILE",

@@ -32,6 +32,7 @@ import aiohttp
 from aiohttp import web, WSMsgType
 
 import chat
+import project
 
 
 PENDING: dict = {}        # rid -> {"future", "logs", "t0", "conn"}
@@ -583,6 +584,19 @@ async def plugin_ws_handler(request: web.Request):
                     except Exception:
                         pass
                     PLUGINS.pop(cid, None)
+                # A duplicated file carries the original's file id (it is plugin data in the
+                # document). Same id, another name, both open: this is the copy. It takes a
+                # new id, so the two files keep their own chat and project (docs/PROJECT.md).
+                if doc_sig and name and any(
+                        cid != conn_id and i.get("docSig") == doc_sig and i.get("name")
+                        and i.get("name") != name and not i["ws"].closed
+                        for cid, i in PLUGINS.items()):
+                    print(f"[plugin] {name!r} has the file id of another open file: a copy, asking for a new id")
+                    try:
+                        await ws.send_str(json.dumps({"type": "new-doc-id"}))
+                    except Exception:
+                        pass
+                    continue
                 PLUGINS[conn_id]["fileKey"] = file_key
                 PLUGINS[conn_id]["name"] = name
                 PLUGINS[conn_id]["docSig"] = doc_sig
@@ -604,8 +618,17 @@ async def plugin_ws_handler(request: web.Request):
                 await _send_update(ws)
                 await _broadcast_peers()
                 continue
-            if mtype in ("chat-load", "chat-send", "chat-stop") or mtype in chat.SETTINGS_TYPES:
+            if mtype in ("chat-load", "chat-send", "chat-stop", "chat-remember") or mtype in chat.SETTINGS_TYPES:
                 await _chat_from_plugin(ws, conn_id, m)
+                continue
+            if mtype in project.TYPES:
+                # Project context from the file, and the personal context (project.py).
+                doc = (PLUGINS.get(conn_id) or {}).get("docSig")
+                try:
+                    peers = [(i["ws"], i.get("docSig")) for cid, i in _live_plugins() if cid != conn_id]
+                    await project.from_plugin(ws, doc, m, peers)
+                except Exception as e:   # must not drop the plugin socket
+                    print(f"[project] {mtype} failed: {e!r}")
                 continue
             if mtype == "pong":
                 # Answer to a liveness probe: this slot is defended, so a new
@@ -1217,6 +1240,8 @@ async def _chat_from_plugin(ws, conn_id, m):
                 await refuse(out.get("error"))
         elif m["type"] == "chat-stop":
             await chat.stop(doc)
+        elif m["type"] == "chat-remember":
+            await chat.remembered(doc, m)
         else:
             st = chat.state(doc, m.get("lang"))
             await ws.send_str(json.dumps({"type": "chat", "doc": doc, "event": {

@@ -117,12 +117,49 @@
   #settings { display:none; flex:1; min-height:0; flex-direction:column; padding:8px 12px 16px; overflow-y:auto; font-size:13px; color:var(--text); background:var(--surface); }
   html.settings-open body.chatmode #settings { display:flex; }
   html.settings-open #chat { display:none !important; }
+  /* context editor (project / personal): replaces the settings page while open */
+  #ctxed { display:none; flex:1; min-height:0; flex-direction:column; gap:8px; padding:8px 12px 12px; font-size:13px; color:var(--text); background:var(--surface); }
+  html.ctxed-open body.chatmode #ctxed { display:flex; }
+  html.ctxed-open #chat, html.ctxed-open #settings { display:none !important; }
+  #ctxed .shead { margin-bottom:0; }
+  #ceHint { margin:0; font-size:12px; color:var(--muted); }
+  #ceText { flex:1; min-height:120px; resize:none; font:12px/1.5 ui-monospace, Menlo, Consolas, monospace; padding:8px 10px; border:1px solid var(--line2); border-radius:var(--r-md); background:var(--sunken); color:var(--text); }
+  #ceText:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+  .cefoot { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  #ceInfo { flex:1 1 auto; min-width:0; font-size:11.5px; color:var(--muted); }
+  #ceInfo.over { color:var(--err); }
+  .srow .nbtn { flex:none; }
+  .ceRow { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px; color:var(--muted); }
+  .ceRow[hidden] { display:none; }
+  .ceRow label { display:flex; align-items:center; gap:6px; cursor:pointer; color:var(--text); }
+  .ceRow .dd { max-width:100%; flex:1 1 140px; }
+  #ceNewName { flex:1 1 120px; min-width:0; font:inherit; font-size:12px; padding:6px 8px; border:1px solid var(--line2); border-radius:var(--r-sm); background:var(--sunken); color:var(--text); }
+  /* workflows: the skills the agent has, run on a scope */
+  #wf { display:none; flex:1; min-height:0; flex-direction:column; gap:8px; padding:8px 12px 12px; overflow-y:auto; font-size:13px; color:var(--text); background:var(--surface); }
+  html.wf-open body.chatmode #wf { display:flex; }
+  html.wf-open #chat, html.wf-open #settings, html.wf-open #ctxed { display:none !important; }
+  #wf .shead { margin-bottom:0; }
+  #wfBack { flex:none; width:32px; height:32px; padding:0; border:0; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; background:transparent; color:var(--muted); cursor:pointer; }
+  #wfBack:hover { color:var(--text); background:var(--hover); }
+  #wfBack svg { width:18px; height:18px; }
+  .wfl { display:flex; flex-direction:column; gap:6px; }
+  .wfi { display:flex; align-items:center; gap:8px; padding:8px 10px; border:1px solid var(--line); border-radius:var(--r-md); }
+  .wfi div { flex:1; min-width:0; }
+  .wfi b { font-size:12.5px; font-weight:600; }
+  .wfi small { display:block; font-size:11.5px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  .wtag { font-size:10.5px; font-weight:600; padding:1px 6px; border-radius:999px; background:var(--accent-soft); color:var(--accent); margin-left:4px; }
+  #wfEmpty { font-size:12px; color:var(--muted); margin:0; }
+  /* remember: a fact the agent suggests keeping */
+  .rem { margin-top:8px; padding:8px 10px; border:1px solid var(--line2); border-radius:var(--r-md); background:var(--sunken); display:flex; flex-direction:column; gap:6px; }
+  .rem p { margin:0; font-size:12.5px; }
+  .rem .nacts { display:flex; gap:6px; flex-wrap:wrap; }
+  .rem.done { background:transparent; border-style:dashed; color:var(--muted); font-size:12px; }
   .shead { display:flex; align-items:center; gap:4px; margin-bottom:8px; }
   .shead h2 { margin:0; font-size:14px; font-weight:600; }
-  #sBack { flex:none; width:32px; height:32px; padding:0; border:0; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; background:transparent; color:var(--muted); cursor:pointer; }
-  #sBack:hover { color:var(--text); background:var(--hover); }
-  #sBack svg { width:18px; height:18px; }
-  #sBack:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  #sBack, #ceBack { flex:none; width:32px; height:32px; padding:0; border:0; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; background:transparent; color:var(--muted); cursor:pointer; }
+  #sBack:hover, #ceBack:hover { color:var(--text); background:var(--hover); }
+  #sBack svg, #ceBack svg { width:18px; height:18px; }
+  #sBack:focus-visible, #ceBack:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
   /* One row per setting: the label left, a dropdown right. No cards: a plain list on the page,
      split by a 1px line. The line is the top border of every shown row after the first shown one,
      so a hidden row never doubles it. */
@@ -299,7 +336,7 @@
   /* welcome screen: once per file, in the chat window, before the chat */
   #welcome { display:none; flex:1; min-height:0; flex-direction:column; gap:14px; padding:14px 16px 0; overflow-y:auto; font-size:13px; color:var(--text); background:var(--sunken); }
   html.welcome-open body.chatmode #welcome { display:flex; }
-  html.welcome-open #chat, html.welcome-open #settings { display:none !important; }
+  html.welcome-open #chat, html.welcome-open #settings, html.welcome-open #ctxed, html.welcome-open #wf { display:none !important; }
   .wart { flex:none; display:grid; place-items:center; height:112px; border-radius:var(--r-window); background:var(--surface); box-shadow:var(--bubble-shadow); overflow:hidden; }
   .willo { display:block; width:232px; max-width:100%; height:auto; aspect-ratio:232 / 112; animation:wIn .5s cubic-bezier(.2,.7,.2,1) both; }
   .willo .w-dot { fill:var(--line2); }
@@ -341,7 +378,7 @@
   /* onboarding: once per user, the very first run at all, before the chat and the welcome */
   #onboard { display:none; flex:1; min-height:0; flex-direction:column; padding:0 16px; overflow-y:auto; font-size:13px; color:var(--text); background:var(--sunken); }
   html.onboard-open body.chatmode #onboard { display:flex; }
-  html.onboard-open #chat, html.onboard-open #welcome, html.onboard-open #settings { display:none !important; }
+  html.onboard-open #chat, html.onboard-open #welcome, html.onboard-open #settings, html.onboard-open #ctxed, html.onboard-open #wf { display:none !important; }
   #onboard .otop { position:sticky; top:0; z-index:1; flex:none; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 0 8px; background:var(--sunken); }
   .odots { display:flex; align-items:center; gap:6px; padding-left:2px; }
   .odot { width:6px; height:6px; border-radius:999px; background:var(--line2); transition:width .3s cubic-bezier(.2,.7,.2,1), background-color .3s; }
@@ -453,6 +490,7 @@
       <div class="field">
         <button class="clip" id="cClip" type="button" title="Прикріпити фото" aria-label="Прикріпити фото"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" d="M7.9175 17.8068L15.8084 10.2535C16.7558 9.34668 16.7558 7.87637 15.8084 6.96951C14.861 6.06265 13.325 6.06265 12.3776 6.96951L4.54387 14.4681C2.74382 16.1911 2.74382 18.9847 4.54387 20.7077C6.34391 22.4308 9.26237 22.4308 11.0624 20.7077L19.0105 13.0997C21.6632 10.5605 21.6632 6.44362 19.0105 3.90441C16.3578 1.3652 12.0569 1.3652 9.40419 3.90441L3 10.0346"/></svg></button>
         <input type="file" id="cFile" accept="image/*" multiple hidden>
+        <button class="clip" id="cWf" type="button" title="Workflows" aria-label="Workflows"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2" d="M13 2L4 14h7l-1 8l9-12h-7z"/></svg></button>
         <textarea id="cInput" rows="1" placeholder="Напиши, що зробити в цьому файлі" aria-label="Повідомлення" aria-controls="cCmds" aria-expanded="false" aria-autocomplete="list"></textarea>
         <button class="send" id="cSend" type="submit" aria-label="Надіслати" title="Надіслати"><svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none"><path stroke="currentColor" stroke-width="2" d="m18.636 15.67l1.716-5.15c1.5-4.498 2.25-6.747 1.062-7.934s-3.436-.438-7.935 1.062L8.33 5.364C4.7 6.574 2.885 7.18 2.37 8.067a2.72 2.72 0 0 0 0 2.73c.515.888 2.33 1.493 5.96 2.704c.584.194.875.291 1.119.454c.236.158.439.361.597.597c.163.244.26.535.454 1.118c1.21 3.63 1.816 5.446 2.703 5.962a2.72 2.72 0 0 0 2.731 0c.887-.516 1.492-2.331 2.703-5.962Z"/><path fill="currentColor" d="M16.212 8.848a.75.75 0 0 0-1.055-1.066zm-5.55 5.488l5.55-5.488l-1.055-1.066l-5.55 5.488z"/></g></svg></button>
       </div>
@@ -502,6 +540,53 @@
     <div class="srow">
       <h3 id="sEffortH">Зусилля</h3>
       <span class="dd"><select id="sEffort" aria-labelledby="sEffortH"></select></span>
+    </div>
+    <div class="srow">
+      <h3 id="sProjH">Контекст проєкту</h3>
+      <button class="nbtn" id="sProj" type="button" aria-describedby="sProjH">Змінити</button>
+    </div>
+    <div class="srow">
+      <h3 id="sMineH">Мій контекст</h3>
+      <button class="nbtn" id="sMine" type="button" aria-describedby="sMineH">Змінити</button>
+    </div>
+  </section>
+  <section id="wf" aria-labelledby="wfTitle">
+    <div class="shead">
+      <button id="wfBack" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m15 5l-6 7l6 7"/></svg></button>
+      <h2 id="wfTitle"></h2>
+    </div>
+    <div class="ceRow">
+      <span id="wfScopeL"></span>
+      <span class="dd"><select id="wfScope" aria-labelledby="wfScopeL">
+        <option value="sel"></option><option value="page"></option><option value="file"></option>
+      </select></span>
+    </div>
+    <div class="wfl" id="wfList"></div>
+    <p id="wfEmpty" hidden></p>
+    <button class="nbtn" id="wfSave" type="button"></button>
+  </section>
+  <section id="ctxed" aria-labelledby="ceTitle">
+    <div class="shead">
+      <button id="ceBack" type="button" title="Назад" aria-label="Назад"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m15 5l-6 7l6 7"/></svg></button>
+      <h2 id="ceTitle"></h2>
+    </div>
+    <p id="ceHint"></p>
+    <div class="ceRow" id="ceProjRow" hidden>
+      <span id="ceProjL"></span>
+      <span class="dd"><select id="ceProjSel" aria-labelledby="ceProjL"></select></span>
+    </div>
+    <div class="ceRow" id="ceNewRow" hidden>
+      <input id="ceNewName" type="text" maxlength="80" aria-labelledby="ceProjL">
+      <button class="nbtn" id="ceNewGo" type="button"></button>
+    </div>
+    <div class="ceRow" id="ceOwnRow" hidden>
+      <label><input type="checkbox" id="ceOwn"> <span id="ceOwnL"></span></label>
+    </div>
+    <textarea id="ceText" spellcheck="false" aria-labelledby="ceTitle"></textarea>
+    <div class="cefoot">
+      <span id="ceInfo" role="status"></span>
+      <button class="nbtn" id="ceGen" type="button"></button>
+      <button class="nbtn primary" id="ceSave" type="button"></button>
     </div>
   </section>
 
@@ -709,6 +794,24 @@ const I18N = {
     naTitle: "Потрібен агент",
     naText: "Чат працює з Claude Code або Codex. Встанови один із них на комп'ютері з мостом.",
     naLogin: "Потім увійди в нього в терміналі.", naCheck: "Перевірити ще раз", naNone: "Агента ще не знайдено.",
+    projCtx: "Контекст проєкту", myCtx: "Мій контекст", ctxEdit: "Змінити", ctxBack: "Назад",
+    projHint: "Бачать усі, хто відкриває цей файл. Зберігається у файлі Figma. Без паролів і ключів.",
+    myHint: "Лише для тебе, на цьому комп'ютері. Діє в усіх файлах.",
+    ctxSave: "Зберегти", ctxGen: "Скласти з файлу", ctxSaved: "Збережено", ctxNotSaved: "Не вийшло зберегти: {e}",
+    ctxSize: "{n} з 90 кБ", ctxBy: " · змінив {by}", ctxOver: "Понад 90 кБ: скороти текст", ctxNoFile: "Файл ще не підключено",
+    ctxUnsaved: "Є незбережені зміни",
+    projOf: "Проєкт", projNone: "Лише цей файл", projNew: "Новий проєкт…", projCreate: "Створити", projNamePh: "Назва проєкту",
+    projFiles: "{name} · файлів: {n}", projJoined: "Файл тепер у проєкті {name}",
+    ownSetup: "Мої скіли, плагіни й MCP з Claude Code (для тих, хто ще й пише код)",
+    wfTitle: "Workflows", wfScope: "Де", wfSel: "Виділення", wfPage: "Ця сторінка", wfFile: "Увесь файл", wfRun: "Запустити",
+    wfOnSel: "on the selection", wfOnPage: "on this page", wfOnFile: "on the whole file",
+    wfEmpty: "Скілів ще немає.", wfSave: "Зберегти цю розмову як скіл",
+    wfSavePrompt: "Перетвори те, що ми зробили в цій розмові, на скіл проєкту: коротка назва (a-z, 0-9, -), опис, коли його вживати, і кроки. Спершу покажи мені назву й опис, а після моєї згоди збережи через h.projectSet({skills: {...}}).",
+    layer_builtin: "вбудований", layer_project: "проєкт", layer_personal: "мій",
+    remTitle: "Запам'ятати?", remProj: "У проєкт", remMine: "Для мене", remSkip: "Пропустити",
+    remDoneProj: "Збережено в контекст проєкту", remDoneMine: "Збережено у твій контекст",
+    pendTitle: "{by} змінив контекст проєкту", pendSub: "Агент візьме його, коли ти погодишся. Доти працює зі старим.", pendUse: "Використати", pendLook: "Переглянути", ctxPending: "чекає твоєї згоди",
+    ctxGenPrompt: "Склади контекст проєкту для цього файлу за скілом project-context: пройди файл (сторінки, змінні, стилі, компоненти, як названо шари) і запиши короткий конспект у контекст проєкту через h.projectSet. Потім коротко скажи, що записав.",
   },
   en: {
     connecting: "Connecting…", connected: "connected", error: "Error", reconnecting: "Reconnecting…",
@@ -737,6 +840,24 @@ const I18N = {
     naTitle: "An agent is needed",
     naText: "The chat works with Claude Code or Codex. Install one of them on the bridge computer.",
     naLogin: "Then log in to it in a terminal.", naCheck: "Check again", naNone: "No agent found yet.",
+    projCtx: "Project context", myCtx: "My context", ctxEdit: "Edit", ctxBack: "Back",
+    projHint: "Everyone who opens this file sees it. It is stored in the Figma file. No passwords or keys.",
+    myHint: "Only for you, on this computer. Used in every file.",
+    ctxSave: "Save", ctxGen: "Draft from the file", ctxSaved: "Saved", ctxNotSaved: "Could not save: {e}",
+    ctxSize: "{n} of 90 kB", ctxBy: " · edited by {by}", ctxOver: "Over 90 kB: shorten the text", ctxNoFile: "The file is not connected yet",
+    ctxUnsaved: "Unsaved changes",
+    projOf: "Project", projNone: "This file only", projNew: "New project…", projCreate: "Create", projNamePh: "Project name",
+    projFiles: "{name} · {n} files", projJoined: "This file is now in the project {name}",
+    ownSetup: "My Claude Code skills, plugins and MCP (for those who also code)",
+    wfTitle: "Workflows", wfScope: "Where", wfSel: "Selection", wfPage: "This page", wfFile: "Whole file", wfRun: "Run",
+    wfOnSel: "on the selection", wfOnPage: "on this page", wfOnFile: "on the whole file",
+    wfEmpty: "No skills yet.", wfSave: "Save this chat as a skill",
+    wfSavePrompt: "Turn what we did in this chat into a project skill: a short name (a-z, 0-9, -), a description of when to use it, and the steps. Show me the name and the description first, and after I agree save it with h.projectSet({skills: {...}}).",
+    layer_builtin: "built-in", layer_project: "project", layer_personal: "mine",
+    remTitle: "Remember this?", remProj: "To the project", remMine: "For me", remSkip: "Skip",
+    remDoneProj: "Saved to the project context", remDoneMine: "Saved to your context",
+    pendTitle: "{by} changed the project context", pendSub: "The agent takes it once you agree. Until then it works with the old one.", pendUse: "Use it", pendLook: "Look", ctxPending: "waits for you to agree",
+    ctxGenPrompt: "Draft the project context for this file with the project-context skill: go through the file (pages, variables, styles, components, how layers are named) and write a short summary into the project context with h.projectSet. Then say briefly what you wrote.",
   },
   vi: {
     connecting: "Connecting…", connected: "connected", error: "Error", reconnecting: "Reconnecting…",
@@ -765,12 +886,31 @@ const I18N = {
     naTitle: "Cần một agent",
     naText: "Chat hoạt động với Claude Code hoặc Codex. Hãy cài một trong hai trên máy chạy bridge.",
     naLogin: "Sau đó đăng nhập trong terminal.", naCheck: "Kiểm tra lại", naNone: "Chưa tìm thấy agent.",
+    projCtx: "Context dự án", myCtx: "Context của tôi", ctxEdit: "Sửa", ctxBack: "Quay lại",
+    projHint: "Ai mở file này cũng thấy. Lưu ngay trong file Figma. Không để mật khẩu hay key ở đây.",
+    myHint: "Chỉ mình bạn thấy, trên máy này. Dùng cho mọi file.",
+    ctxSave: "Lưu", ctxGen: "Soạn từ file", ctxSaved: "Đã lưu", ctxNotSaved: "Không lưu được: {e}",
+    ctxSize: "{n} / 90 kB", ctxBy: " · {by} sửa gần nhất", ctxOver: "Quá 90 kB: hãy rút gọn", ctxNoFile: "File chưa kết nối",
+    ctxUnsaved: "Có thay đổi chưa lưu",
+    ctxGenPrompt: "Soạn context dự án cho file này bằng skill project-context: xem qua file (các trang, variables, styles, components, cách đặt tên layer) rồi ghi một bản tóm tắt ngắn vào context dự án bằng h.projectSet. Sau đó nói ngắn gọn bạn đã ghi gì.",
+    projOf: "Dự án", projNone: "Chỉ file này", projNew: "Dự án mới…", projCreate: "Tạo", projNamePh: "Tên dự án",
+    projFiles: "{name} · {n} file", projJoined: "File này giờ thuộc dự án {name}",
+    ownSetup: "Dùng skill, plugin và MCP Claude Code của tôi (cho người vừa code vừa design)",
+    wfTitle: "Workflows", wfScope: "Ở đâu", wfSel: "Vùng chọn", wfPage: "Trang này", wfFile: "Cả file", wfRun: "Chạy",
+    wfOnSel: "on the selection", wfOnPage: "on this page", wfOnFile: "on the whole file",
+    wfEmpty: "Chưa có skill nào.", wfSave: "Lưu cuộc chat này thành skill",
+    wfSavePrompt: "Biến những gì ta vừa làm trong cuộc chat này thành một skill của dự án: tên ngắn (a-z, 0-9, -), mô tả khi nào dùng, và các bước. Cho tôi xem tên và mô tả trước, khi tôi đồng ý thì lưu bằng h.projectSet({skills: {...}}).",
+    layer_builtin: "có sẵn", layer_project: "dự án", layer_personal: "của tôi",
+    remTitle: "Ghi nhớ?", remProj: "Vào dự án", remMine: "Cho riêng tôi", remSkip: "Bỏ qua",
+    remDoneProj: "Đã lưu vào context dự án", remDoneMine: "Đã lưu vào context của bạn",
+    pendTitle: "{by} đã sửa context dự án", pendSub: "Agent chỉ dùng bản mới sau khi bạn đồng ý. Trước đó vẫn dùng bản cũ.", pendUse: "Dùng bản mới", pendLook: "Xem", ctxPending: "chờ bạn đồng ý",
   },
 };
 let uiLang = "uk";
 let agentName = "Claude";   // the texts name the agent that answers now
 function t(key, vars) {
   let s = (I18N[uiLang] || I18N.uk)[key];
+  if (typeof s !== "string") s = typeof I18N.en[key] === "string" ? I18N.en[key] : key;  // a missing text never throws
   if (agentName !== "Claude" && typeof s === "string") s = s.replace(/Claude Code|Claude/g, agentName);
   return vars ? s.replace(/\{(\w+)\}/g, (_, k) => (vars[k] == null ? "" : String(vars[k]))) : s;
 }
@@ -785,6 +925,13 @@ const I18N_DOM = [
   ['#sTheme option[value="system"]', "text", "themeSystem"], ['#sTheme option[value="light"]', "text", "themeLight"],
   ['#sTheme option[value="dark"]', "text", "themeDark"], ["#sLangH", "text", "lang"],
   ["#sAgentH", "text", "agent"], ["#sModelH", "text", "model"], ["#sEffortH", "text", "effort"],
+  ["#sProjH", "text", "projCtx"], ["#sMineH", "text", "myCtx"], ["#sProj", "text", "ctxEdit"], ["#sMine", "text", "ctxEdit"],
+  ["#ceBack", "title aria-label", "ctxBack"], ["#ceGen", "text", "ctxGen"], ["#ceSave", "text", "ctxSave"],
+  ["#ceProjL", "text", "projOf"], ["#ceNewGo", "text", "projCreate"], ["#ceNewName", "placeholder", "projNamePh"],
+  ["#ceOwnL", "text", "ownSetup"], ["#cWf", "title aria-label", "wfTitle"], ["#wfTitle", "text", "wfTitle"],
+  ["#wfBack", "title aria-label", "back"], ["#wfScopeL", "text", "wfScope"], ['#wfScope option[value="sel"]', "text", "wfSel"],
+  ['#wfScope option[value="page"]', "text", "wfPage"], ['#wfScope option[value="file"]', "text", "wfFile"],
+  ["#wfEmpty", "text", "wfEmpty"], ["#wfSave", "text", "wfSave"],
 ];
 // Parts built from code re-render here on a language switch.
 const LANG_HOOKS = [];
@@ -816,6 +963,8 @@ function sendHello() {
     }));
   } catch (e) {}
   chatLoad();  // the bridge now knows this file: ask for its chat
+  sendProject();
+  try { ws.send(JSON.stringify({ type: "project-user-get" })); } catch (e) {}
 }
 
 // Kept for debugging via the plugin console — no longer rendered in the UI.
@@ -967,6 +1116,23 @@ function connect() {
       renderChat();
     } else if (msg.type === "chat") {
       if (msg.doc === identity.docSig) chatEvent(msg.event);
+    } else if (msg.type === "new-doc-id") {
+      // This file is a copy of another open file: code.js takes a new id, then says hello again.
+      parent.postMessage({ pluginMessage: { type: "new-doc-id" } }, "*");
+    } else if (msg.type === "project-sync") {
+      // Another file of this project saved later: this file takes that copy (code.js writes it).
+      parent.postMessage({ pluginMessage: { type: "project-sync", project: msg.project } }, "*");
+    } else if (msg.type === "project-user") {
+      userCtx = { context: typeof msg.context === "string" ? msg.context : "", own: msg.own === true,
+                  skills: Array.isArray(msg.skills) ? msg.skills : [], projects: Array.isArray(msg.projects) ? msg.projects : [],
+                  pending: msg.pending && typeof msg.pending.hash === "string" ? msg.pending : null };
+      renderWf();
+      const r = remWait && remWait.how === "mine" ? remWait : null;
+      if (r) { remWait = null; if (msg.saved) remDone(r); }
+      if ((ceKind === "mine" || r) && msg.error) toast(t("ctxNotSaved", { e: msg.error }));
+      else if ((ceKind === "mine" || r) && msg.saved) { if (ceKind === "mine") ceDirty = false; toast(t("ctxSaved")); }
+      renderChat();
+      renderCtxEd();
     } else if (msg.type === "peers") {
       setPeers({ index: msg.index, total: msg.total });
     }
@@ -1009,6 +1175,21 @@ window.onmessage = (e) => {
   }
   if (m.type === "ui-mode") { setMode(m.mode); return; }  // code.js resized the window
   if (m.type === "context") { setCtx(m.context); return; }  // the selection or the page changed
+  if (m.type === "project") {  // the file's project context
+    const had = project !== null, was = had && project.meta ? project.meta.id : undefined;
+    project = m.project || null;
+    const now = project && project.meta ? project.meta : {};
+    if (had && now.id && now.id !== was) toast(t("projJoined", { name: now.name || now.id }));
+    sendProject(m.self === true); renderCtxEd(); return;
+  }
+  if (m.type === "project-saved") {
+    const r = remWait && remWait.how === "proj" ? remWait : null;
+    if (r) remWait = null;
+    if (m.ok) { if (ceKind === "proj") ceDirty = false; toast(t("ctxSaved")); if (r) remDone(r); }
+    else toast(t("ctxNotSaved", { e: m.error || "" }));
+    renderCtxEd();
+    return;
+  }
   if (m.type === "settings") { applySettings(m); return; }  // stored scale and theme, on start
   if (m.type === "onboarding") { showOnboard(m.show === true); return; }  // first run of this user
   if (m.type === "welcome") { showWelcome(m.show === true); return; }  // first run in this file
@@ -1086,9 +1267,10 @@ function renderCtx() {
   if (on) box.querySelector("span").textContent = ctxLabel(ctxNow);
 }
 function setCtx(c) { ctxNow = validCtx(c); ctxOff = false; renderCtx(); }
-function chatSend(body) {
+function chatSend(body, withCtx) {
   if (!ws || ws.readyState !== WebSocket.OPEN) { toast(t("noBridge")); return false; }
-  if (ctxNow && !ctxOff && !/^\/\S/.test(body.text || "")) body = Object.assign({}, body, { context: ctxNow });
+  // A slash command goes without the selection, except a workflow run, which needs it.
+  if (ctxNow && !ctxOff && (withCtx || !/^\/\S/.test(body.text || ""))) body = Object.assign({}, body, { context: ctxNow });
   try { ws.send(JSON.stringify(Object.assign({ type: "chat-send" }, body))); } catch (e) { toast(t("notSent")); return false; }
   return true;
 }
@@ -1279,13 +1461,26 @@ function noticeHtml() {
     + `<div class="nacts"><button type="button" class="nbtn primary" data-n="go">${go}</button><button type="button" class="nbtn" data-n="skip">${t("skip")}</button></div></div></div>`;
 }
 
+// A fact the agent suggests keeping (```remember): save to the project, for me, or skip.
+function remHtml(m) {
+  const done = m.remembered || {};
+  return m.remember.map((line, i) => {
+    const how = done[String(i)];
+    if (how === "skip") return "";
+    if (how) return `<div class="rem done">${C.esc(t(how === "proj" ? "remDoneProj" : "remDoneMine"))}: ${C.esc(line)}</div>`;
+    return `<div class="rem"><p><b>${C.esc(t("remTitle"))}</b> ${C.esc(line)}</p><div class="nacts">`
+      + ["proj", "mine", "skip"].map((h, k) => `<button type="button" class="nbtn${k === 0 ? " primary" : ""}" data-rem="${h}" data-mid="${m.id}" data-i="${i}">${C.esc(t(h === "proj" ? "remProj" : h === "mine" ? "remMine" : "remSkip"))}</button>`).join("")
+      + "</div></div>";
+  }).join("");
+}
 function rowHtml(m, last, ans) {
   const quote = m.quote ? `<button type="button" class="mq" data-goto="${m.quote.id}"><b>${whoName(m.quote)}</b><span>${C.esc(m.quote.text)}</span></button>` : "";
   const imgs = (m.images || []).map((u) => `<img class="mimg" src="${C.esc(BRIDGE + u)}" alt="">`).join("");
   const acts = m.actions && m === last && m.from === "claude" && !chat.busy
     ? `<div class="acts">${m.actions.map((x, i) => `<button type="button" class="act" data-act="${C.esc(x)}"><span class="ak" aria-hidden="true">${C.actionLetter(i)}</span><span>${C.esc(x)}</span></button>`).join("")}</div>` : "";
   const text = (m.text || "").trim();
-  const bubble = text || m.questions || acts ? `<div class="msg ${m.from}${m.from === "system" && !m.error ? " info" : ""}">${quote}${C.renderText(text)}${m.questions ? qsHtml(m, ans) : ""}${acts}</div>` : quote;
+  const rem = m.from === "claude" && Array.isArray(m.remember) ? remHtml(m) : "";
+  const bubble = text || m.questions || acts || rem ? `<div class="msg ${m.from}${m.from === "system" && !m.error ? " info" : ""}">${quote}${C.renderText(text)}${m.questions ? qsHtml(m, ans) : ""}${rem}${acts}</div>` : quote;
   const ctx = m.from === "me" && validCtx(m.context) ? `<div class="mctx">${C.esc(ctxLabel(m.context))}</div>` : "";
   return `<div class="mrow ${m.from}" data-mid="${m.id}">${imgs}${bubble}${ctx}<div class="mfoot"><small class="meta">${hhmm(m.t)}</small>${m.from === "system" ? "" : `<button type="button" class="qbtn" data-q="${m.id}" aria-label="${t("quote")}" title="${t("quote")}">${QUOTE_SVG}</button>`}</div></div>`;
 }
@@ -1332,7 +1527,7 @@ function renderChat() {
     try { card = welcomeBody(""); } catch (e) { /* before the welcome texts load */ }
     html = card ? `<div class="hint wempty">${card}</div>` : `<div class="hint">${t("empty")}</div>`;
   }
-  html += noticeHtml();
+  html += noticeHtml() + pendHtml();
   if (box._html !== html) {
     const act = document.activeElement, ak = act && act.closest && act.closest(".qf") ? act.closest(".qf").dataset.k : null;
     box.innerHTML = html; box._html = html;
@@ -1537,7 +1732,203 @@ function openSettings(on) {
 // Figma switches figma-light / figma-dark live when the user changes its theme.
 if (typeof MutationObserver === "function") new MutationObserver(applyTheme).observe(rootEl, { attributes: true, attributeFilter: ["class"] });
 if (typeof matchMedia === "function") { const mq = matchMedia("(prefers-color-scheme: dark)"); if (mq.addEventListener) mq.addEventListener("change", applyTheme); }
-$c("setbtn").onclick = () => { if (onboardOn) finishOnboard(); if (welcomeOn) closeWelcome(); openSettings(!rootEl.classList.contains("settings-open")); };
+// ─── context editor: project (in the Figma file) and personal (on the bridge computer) ───
+// docs/PROJECT.md. code.js reads and writes the project context; the bridge keeps the personal one.
+let project = null;        // {context, skills, meta} from code.js
+let userCtx = null;        // {context} from the bridge
+let ceKind = null;         // "proj" | "mine" while the editor is open
+let ceDirty = false;       // edited and not saved: an update from elsewhere does not overwrite it
+const CE_MAX = 90000;
+const ceText = $c("ceText");
+// mine: this designer just saved it here, so the bridge approves it (docs/PROJECT.md, Trust).
+function sendProject(mine) {
+  if (!project || !ws || ws.readyState !== WebSocket.OPEN || !identity.docSig) return;
+  const m = { type: "project", project, name: identity.name || "" };
+  if (mine) m.mine = true;
+  try { ws.send(JSON.stringify(m)); } catch (e) {}
+}
+// Bytes in UTF-8, counted by hand: TextEncoder is missing in some webviews (and jsdom).
+function utf8Bytes(s) {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x80) n += 1;
+    else if (c < 0x800) n += 2;
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) { n += 4; i++; }   // a surrogate pair
+    else n += 3;
+  }
+  return n;
+}
+function ceSource() { return ceKind === "proj" ? (project ? project.context || "" : null) : (userCtx ? userCtx.context : null); }
+function renderCtxEd() {
+  if (!ceKind) return;
+  const proj = ceKind === "proj";
+  $c("ceTitle").textContent = t(proj ? "projCtx" : "myCtx");
+  $c("ceHint").textContent = t(proj ? "projHint" : "myHint");
+  $c("ceGen").hidden = !proj;
+  $c("ceProjRow").hidden = !proj;
+  if (!proj) $c("ceNewRow").hidden = true;
+  $c("ceOwnRow").hidden = proj;
+  $c("ceOwn").checked = !!(userCtx && userCtx.own);
+  if (proj) renderProjRow();
+  const src = ceSource();
+  if (!ceDirty && src !== null && ceText.value !== src) ceText.value = src;
+  const n = utf8Bytes(ceText.value), over = n > CE_MAX;
+  const by = proj && project && project.meta && project.meta.by ? t("ctxBy", { by: project.meta.by }) : "";
+  const info = $c("ceInfo");
+  const pend = proj && userCtx && userCtx.pending ? " · " + t("ctxPending") : "";
+  info.textContent = src === null ? t("ctxNoFile") : over ? t("ctxOver")
+    : t("ctxSize", { n: (Math.round(n / 100) / 10).toLocaleString(t("locale")) }) + by + pend + (ceDirty ? " · " + t("ctxUnsaved") : "");
+  info.classList.toggle("over", over);
+  $c("ceSave").disabled = src === null || over;
+}
+function openCtxEd(kind) {
+  ceKind = kind; ceDirty = false; ceText.value = "";
+  rootEl.classList.add("ctxed-open");
+  if (kind === "mine") try { ws.send(JSON.stringify({ type: "project-user-get" })); } catch (e) {}
+  renderCtxEd();
+  ceText.focus();
+}
+function closeCtxEd() {
+  ceKind = null; ceDirty = false;
+  rootEl.classList.remove("ctxed-open");
+}
+LANG_HOOKS.push(renderCtxEd);
+$c("sProj").onclick = () => openCtxEd("proj");
+$c("sMine").onclick = () => openCtxEd("mine");
+$c("ceBack").onclick = () => { closeCtxEd(); $c("sProj").focus(); };
+ceText.addEventListener("input", () => { ceDirty = true; renderCtxEd(); });
+$c("ceSave").onclick = () => {
+  const text = ceText.value;
+  if (utf8Bytes(text) > CE_MAX) return;
+  if (ceKind === "proj") parent.postMessage({ pluginMessage: { type: "project-save", patch: { context: text } } }, "*");
+  else if (!ws || ws.readyState !== WebSocket.OPEN) toast(t("noBridge"));
+  else try { ws.send(JSON.stringify({ type: "project-user-set", context: text })); } catch (e) { toast(t("notSent")); }
+};
+// Draft from the file: the agent goes through the file and writes the project context.
+$c("ceGen").onclick = () => {
+  if (!chatSend({ text: t("ctxGenPrompt") })) return;
+  closeCtxEd();
+  openSettings(false);
+  cMsgs._seen = false;
+};
+// ── remember ──
+// Same rule as project.py append_remembered: "- line" under "## Remembered", made at the end.
+const REMEMBER_HEAD = "## Remembered";
+function appendRemembered(text, line) {
+  line = String(line).split(/\s+/).filter(Boolean).join(" ");
+  text = String(text || "").replace(/\s+$/, "");
+  const lines = text ? text.split("\n") : [];
+  let at = lines.indexOf(REMEMBER_HEAD);
+  if (at < 0) return (text ? text + "\n\n" : "") + REMEMBER_HEAD + "\n\n- " + line + "\n";
+  let i = at + 1;
+  while (i < lines.length && !lines[i].startsWith("## ")) i++;
+  while (i > 0 && !lines[i - 1].trim()) i--;
+  lines.splice(i, 0, "- " + line);
+  return lines.join("\n") + "\n";
+}
+cMsgs.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-rem]"); if (!b) return;
+  const mid = Number(b.dataset.mid), i = Number(b.dataset.i), how = b.dataset.rem;
+  const m = chat.messages.find((x) => x.id === mid);
+  const line = m && m.remember && m.remember[i];
+  if (!line) return;
+  if (!ws || ws.readyState !== WebSocket.OPEN) { toast(t("noBridge")); return; }
+  // The card says saved only once the save went through (remWait, see project-saved and project-user).
+  if (how === "proj") {
+    if (!project) { toast(t("ctxNoFile")); return; }
+    remWait = { mid, i, how };
+    parent.postMessage({ pluginMessage: { type: "project-save", patch: { context: appendRemembered(project.context, line) } } }, "*");
+  } else if (how === "mine") {
+    remWait = { mid, i, how };
+    try { ws.send(JSON.stringify({ type: "project-user-remember", line })); } catch (err) { remWait = null; toast(t("notSent")); }
+  } else remDone({ mid, i, how });
+});
+let remWait = null;
+function remDone(r) {
+  try { ws.send(JSON.stringify({ type: "chat-remember", mid: r.mid, i: r.i, how: r.how })); } catch (err) { toast(t("notSent")); }
+}
+// A changed project waiting for this designer: a card at the end of the chat.
+function pendHtml() {
+  const p = userCtx && userCtx.pending;
+  if (!p || !p.hash) return "";
+  return `<div class="mrow notice" data-kind="pending" role="status"><div class="ncard"><div class="nhead"><div class="ntext"><b>${C.esc(t("pendTitle", { by: p.by || "?" }))}</b><span>${C.esc(t("pendSub"))}</span></div></div>`
+    + `<div class="nacts"><button type="button" class="nbtn primary" data-pend="use">${C.esc(t("pendUse"))}</button><button type="button" class="nbtn" data-pend="look">${C.esc(t("pendLook"))}</button></div></div></div>`;
+}
+cMsgs.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-pend]"); if (!b) return;
+  const p = userCtx && userCtx.pending; if (!p) return;
+  if (b.dataset.pend === "use") {
+    try { ws.send(JSON.stringify({ type: "project-approve", hash: p.hash })); } catch (err) { toast(t("notSent")); }
+  } else { openSettings(true); openCtxEd("proj"); }
+});
+
+// ── workflows: the agent's skills, run on the selection, the page or the file ──
+function renderWf() {
+  const list = $c("wfList"), skills = (userCtx && userCtx.skills) || [];
+  $c("wfEmpty").hidden = skills.length > 0;
+  list.innerHTML = skills.map((k) => `<div class="wfi"><div><b>${C.esc(k.name)}</b><span class="wtag">${C.esc(t("layer_" + (k.layer === "built-in" ? "builtin" : k.layer)) || k.layer)}</span>`
+    + `<small>${C.esc(k.description || "")}</small></div><button type="button" class="nbtn primary" data-run="${C.esc(k.name)}">${C.esc(t("wfRun"))}</button></div>`).join("");
+}
+function openWf(on) {
+  if (on) { closeCtxEd(); openSettings(false); try { ws.send(JSON.stringify({ type: "project-user-get" })); } catch (e) {} renderWf(); }
+  rootEl.classList.toggle("wf-open", on);
+}
+LANG_HOOKS.push(renderWf);
+$c("cWf").onclick = () => openWf(!rootEl.classList.contains("wf-open"));
+$c("wfBack").onclick = () => { openWf(false); cInput.focus(); };
+$c("wfList").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-run]"); if (!b) return;
+  const scope = { sel: "wfOnSel", page: "wfOnPage", file: "wfOnFile" }[$c("wfScope").value] || "wfOnSel";
+  const name = b.dataset.run;
+  // Claude runs a skill as a slash command; Codex reads the skill file named in its instructions.
+  const text = agentProvider() === "codex" ? `Use the skill "${name}" ${t(scope)}.` : `/${name} ${t(scope)}`;
+  if (!chatSend({ text }, true)) return;
+  openWf(false);
+  cMsgs._seen = false;
+});
+$c("wfSave").onclick = () => {
+  if (!chatSend({ text: t("wfSavePrompt") })) return;
+  openWf(false);
+  cMsgs._seen = false;
+};
+
+// ── project of this file: one file, or one of the projects this bridge knows ──
+function renderProjRow() {
+  const sel = $c("ceProjSel"), list = (userCtx && userCtx.projects) || [];
+  const cur = project && project.meta && project.meta.id ? project.meta : null;
+  const items = list.slice();
+  if (cur && !items.some((x) => x.id === cur.id)) items.unshift({ id: cur.id, name: cur.name || cur.id, files: [] });
+  sel.innerHTML = `<option value="">${C.esc(t("projNone"))}</option>`
+    + items.map((x) => `<option value="${C.esc(x.id)}">${C.esc(t("projFiles", { name: x.name, n: Math.max(1, (x.files || []).length) }))}</option>`).join("")
+    + `<option value="new">${C.esc(t("projNew"))}</option>`;
+  if (!$c("ceNewRow").hidden) sel.value = "new";
+  else sel.value = cur ? cur.id : "";
+}
+$c("ceProjSel").addEventListener("change", (e) => {
+  const v = e.target.value;
+  $c("ceNewRow").hidden = v !== "new";
+  if (v === "new") { $c("ceNewName").focus(); return; }
+  if (v === "") parent.postMessage({ pluginMessage: { type: "project-save", patch: { project: null } } }, "*");
+  else try { ws.send(JSON.stringify({ type: "project-join", id: v })); } catch (err) { toast(t("notSent")); }
+});
+$c("ceNewGo").onclick = () => {
+  const name = $c("ceNewName").value.trim();
+  if (!name) { $c("ceNewName").focus(); return; }
+  const id = "p" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+  parent.postMessage({ pluginMessage: { type: "project-save", patch: { project: { id, name, new: true } } } }, "*");
+  $c("ceNewRow").hidden = true; $c("ceNewName").value = "";
+};
+$c("ceOwn").addEventListener("change", (e) => {
+  try { ws.send(JSON.stringify({ type: "project-user-own", own: e.target.checked })); } catch (err) { toast(t("notSent")); }
+});
+
+$c("setbtn").onclick = () => {
+  if (onboardOn) finishOnboard(); if (welcomeOn) closeWelcome();
+  if (rootEl.classList.contains("wf-open")) { openWf(false); openSettings(true); return; }
+  if (ceKind) { closeCtxEd(); openSettings(true); return; }   // from the editor: back to the settings
+  openSettings(!rootEl.classList.contains("settings-open"));
+};
 $c("sBack").onclick = () => { openSettings(false); (rootEl.classList.contains("noagent") ? $c("cRecheck") || cInput : cInput).focus(); };
 // Every setting is a dropdown. A change from code (applySettings, renderAgent) fires no
 // change event, so only the user sends, one message per change.

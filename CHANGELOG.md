@@ -10,6 +10,37 @@ code it started with, so new helpers won't exist until you do. If
 
 ## [Unreleased]
 
+### Added
+
+- **Project context.** A Figma file can carry its own brief for the chat agent: which
+  variables to bind, which components to use, how layers are named. It is stored in the
+  file, so everyone who opens it gets it, and edited in Settings → Project context.
+  "Draft from the file" lets the agent survey the file and write a first version.
+  A change you did not make yourself (a teammate, another file, the agent) is used only after
+  you press **Use it** on the card in the chat: the agent has full permissions, and anyone who
+  can edit the file can write the context.
+- **My context.** A personal brief that only you see, on your computer, used in every file
+  (Settings → My context).
+- **Skills.** Built-in skills ship in `skills/`; a file can carry its own and so can you
+  (`~/.figmosha/user/skills/`). They show up as slash commands in the chat.
+- **Workflows.** The bolt button next to the photo button lists the skills and runs one on
+  the selection, this page or the whole file. New built-in skills: Auto layout audit, Auto
+  layout fix (checked on a copy first), Layer naming.
+- **Remember this?** When the agent learns something worth keeping, it offers it as a card:
+  save it to the project, for you, or skip.
+- **Projects over several files.** Put files in one project in Project context; they keep one
+  shared context and the newest edit reaches every file of the project.
+- **Start at login.** `bash start-bridge.sh --install` (macOS, Linux) and
+  `.\start-bridge.ps1 -Install` (Windows) start the bridge with the computer.
+- `h.project()` and `h.projectSet(patch)` read and change the project context from a script.
+  See docs/PROJECT.md.
+
+### Changed
+
+- **The chat agent no longer loads your own Claude Code setup**: your skills, plugins, MCP
+  servers, `~/.claude/CLAUDE.md` and auto-memory, which crowd out the Figma work. Turn it back
+  on in My context. Claude Code only; Codex is unchanged.
+
 ## [2.8.0] — 2026-12-01
 
 ### Added

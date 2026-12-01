@@ -7,7 +7,7 @@ figma.showUI(__html__, { width: 220, height: 28, title: "Figmosha", themeColors:
 // disk and asks for a re-Run when they differ, because a running plugin keeps
 // the code it started with. Bump it on every change to plugin/ —
 // python3 tools/bump_plugin.py does it (or the tools/pre-commit hook).
-const PLUGIN_VERSION = "2026-12-01.2";
+const PLUGIN_VERSION = "2026-12-01.7";
 
 // Tell the UI which file we're in, so it can register this connection with the
 // bridge by name (figma.root.name). The bridge routes --target by that name.
@@ -31,10 +31,11 @@ function postIdentity() {
 // Page ids are not enough: every new file starts with a single page "0:1", so two
 // fresh "Untitled" files looked like one document and both got the writes meant
 // for one of them. So the plugin stores a random id in the document itself, once,
-// and reads it back on every run. (A duplicated file copies it; rename one.)
-function docSignature() {
+// and reads it back on every run. A duplicated file copies it: when both are open the
+// bridge tells the copy (another name, same id) to take a new one (new-doc-id).
+function docSignature(fresh) {
   try {
-    let id = figma.root.getPluginData("figmosha-doc");
+    let id = fresh ? "" : figma.root.getPluginData("figmosha-doc");
     if (!id) {
       // Random part first, so a short prefix (-T dk2m9q) is already unique.
       id = "d" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
@@ -342,6 +343,158 @@ async function skipNotice(kind, version) {
   try { await figma.clientStorage.setAsync(SKIP_KEY, s); } catch (e) { /* storage off */ }
 }
 postSkips();
+
+// ─── project context (docs/PROJECT.md) ───────────────────────────────────
+// Shared with everyone who opens the file: shared plugin data on the document,
+// namespace "figmosha" (not pluginData, so a new plugin id keeps it). Keys:
+// "context" (markdown), "skill:<name>" (SKILL.md text), "meta" ({v, by, at, id?, name?}).
+// id/name: the project this file belongs to; files of one project sync through the bridge.
+// The UI forwards it to the bridge, which hands it to the chat agent (project.py).
+const PROJECT_NS = "figmosha";
+const PROJECT_MAX = 90000;      // bytes of UTF-8; Figma allows 100 kB per entry
+const PROJECT_SKILLS = 50;
+const SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const PROJECT_ID = /^p[a-z0-9]{6,24}$/;
+// Skill names a project can not take: the chat's own commands (project.py RESERVED).
+const RESERVED_SKILLS = new Set(["clear", "reset", "new", "model", "effort", "fast", "help", "exit", "quit",
+  "resume", "continue", "login", "logout", "ide", "terminal-setup", "vim", "theme", "permissions", "allowed-tools",
+  "statusline", "keybindings", "status", "memory", "add-dir", "hooks", "export", "plugin", "plugins", "bug",
+  "feedback", "release-notes", "upgrade", "privacy-settings", "tasks", "copy", "rewind", "agents-ui"]);
+function cleanMeta(m) {
+  const out = {};
+  if (!m || typeof m !== "object") return out;
+  if (typeof m.v === "number" && isFinite(m.v)) out.v = m.v;
+  if (typeof m.by === "string" || m.by === null) out.by = m.by;
+  if (typeof m.at === "string") out.at = m.at;
+  if (typeof m.id === "string" && PROJECT_ID.test(m.id)) out.id = m.id;
+  if (typeof m.name === "string" && m.name.trim()) out.name = m.name.trim().slice(0, 80);
+  return out;
+}
+function checkSkills(skills, label) {
+  for (const name of Object.keys(skills)) {
+    const body = skills[name];
+    if (!SKILL_NAME.test(name)) throw new Error(label + ": bad skill name " + JSON.stringify(name) + " (a-z, 0-9, -)");
+    if (body !== null && body !== "" && typeof body !== "string") throw new Error(label + ": skill " + name + " must be text");
+    if (typeof body === "string" && utf8Len(body) > PROJECT_MAX) throw new Error(label + ": skill " + name + " is over 90 kB");
+  }
+}
+function utf8Len(s) {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x80) n += 1;
+    else if (c < 0x800) n += 2;
+    else if (c >= 0xd800 && c <= 0xdbff) { n += 4; i++; }
+    else n += 3;
+  }
+  return n;
+}
+function readProject() {
+  const out = { context: "", skills: {}, meta: {} };
+  try {
+    const r = figma.root;
+    out.context = r.getSharedPluginData(PROJECT_NS, "context") || "";
+    try {
+      const meta = JSON.parse(r.getSharedPluginData(PROJECT_NS, "meta") || "{}");
+      if (meta && typeof meta === "object" && !Array.isArray(meta)) out.meta = cleanMeta(meta);
+    } catch (e) { /* a broken meta is no meta */ }
+    for (const k of r.getSharedPluginDataKeys(PROJECT_NS)) {
+      if (k.indexOf("skill:") !== 0 || !SKILL_NAME.test(k.slice(6))) continue;   // written by hand: skip odd names
+      const v = r.getSharedPluginData(PROJECT_NS, k);
+      if (v) out.skills[k.slice(6)] = v;
+    }
+  } catch (e) { /* plugin data off */ }
+  return out;
+}
+// Posted on start, on need-identity, after a save, and after every exec when it
+// changed (the agent may edit it with h.projectSet).
+// self: this designer saved it in the plugin (the editor, a Remember card), so the bridge
+// may use it at once. Anything else (a teammate, the agent, a sync) waits for approval.
+let projectSent = null;
+function postProject(force, self) {
+  const p = readProject();
+  const json = JSON.stringify(p);
+  if (force || json !== projectSent) {
+    projectSent = json;
+    figma.ui.postMessage({ type: "project", project: p, self: self === true });
+  }
+  return p;
+}
+// patch: {context?: string, skills?: {name: string | null}, project?: {id, name, new?} | null}.
+// project joins a project (null leaves it); with new: true it starts one from this file. Checked in full
+// before anything is written, so a bad patch changes nothing.
+function saveProject(patch, self) {
+  if (!patch || typeof patch !== "object") throw new Error("project: expected {context, skills}");
+  const writes = [];
+  if (patch.context !== undefined) {
+    if (typeof patch.context !== "string") throw new Error("project: context must be text");
+    if (utf8Len(patch.context) > PROJECT_MAX) throw new Error("project: context is over 90 kB");
+    writes.push(["context", patch.context]);
+  }
+  const cur = readProject();
+  if (patch.skills !== undefined) {
+    if (!patch.skills || typeof patch.skills !== "object" || Array.isArray(patch.skills)) {
+      throw new Error("project: skills must be {name: text or null}");
+    }
+    const names = new Set(Object.keys(cur.skills));
+    for (const name of Object.keys(patch.skills)) {
+      const body = patch.skills[name];
+      if (!SKILL_NAME.test(name)) throw new Error("project: bad skill name " + JSON.stringify(name) + " (a-z, 0-9, -)");
+      if (RESERVED_SKILLS.has(name)) throw new Error("project: " + name + " is a chat command, pick another skill name");
+      if (body === null || body === "") { names.delete(name); writes.push(["skill:" + name, ""]); continue; }
+      if (typeof body !== "string") throw new Error("project: skill " + name + " must be text");
+      if (utf8Len(body) > PROJECT_MAX) throw new Error("project: skill " + name + " is over 90 kB");
+      names.add(name);
+      writes.push(["skill:" + name, body]);
+    }
+    if (names.size > PROJECT_SKILLS) throw new Error("project: at most " + PROJECT_SKILLS + " skills");
+  }
+  const meta = Object.assign({}, cur.meta);
+  let metaChanged = false, joined = false;
+  if (patch.project !== undefined) {
+    if (patch.project === null) { delete meta.id; delete meta.name; }
+    else {
+      const pm = cleanMeta(patch.project);
+      if (!pm.id || !pm.name) throw new Error("project: a project needs an id (p + 6-24 of a-z 0-9) and a name");
+      joined = pm.id !== cur.meta.id && patch.project.new !== true;   // new: a project made here
+      meta.id = pm.id; meta.name = pm.name;
+    }
+    metaChanged = true;
+  }
+  if (!writes.length && !metaChanged) return cur;
+  let by = null;
+  try { by = figma.currentUser && figma.currentUser.name ? figma.currentUser.name : null; } catch (e) { /* no permission */ }
+  const r = figma.root;
+  for (const [k, v] of writes) r.setSharedPluginData(PROJECT_NS, k, v);
+  // Into another project: version 0, older than any copy of it, so a project that has
+  // files already sends its copy back (project-sync) instead of taking this file's.
+  meta.v = joined ? 0 : (typeof cur.meta.v === "number" ? cur.meta.v : 0) + 1;
+  meta.by = by;
+  meta.at = joined ? "" : new Date().toISOString();
+  r.setSharedPluginData(PROJECT_NS, "meta", JSON.stringify(meta));
+  return postProject(true, self);
+}
+// A newer copy of this file's project from another file (via the bridge): replace it
+// as is, keeping its version, so the files of one project agree.
+function syncProject(p) {
+  if (!p || typeof p !== "object") throw new Error("project sync: nothing to write");
+  const ctx = typeof p.context === "string" ? p.context : "";
+  if (utf8Len(ctx) > PROJECT_MAX) throw new Error("project sync: context is over 90 kB");
+  const skills = p.skills && typeof p.skills === "object" && !Array.isArray(p.skills) ? p.skills : {};
+  checkSkills(skills, "project sync");
+  if (Object.keys(skills).length > PROJECT_SKILLS) throw new Error("project sync: too many skills");
+  const meta = cleanMeta(p.meta);
+  if (!meta.id) throw new Error("project sync: no project id");
+  const r = figma.root;
+  for (const k of r.getSharedPluginDataKeys(PROJECT_NS)) {
+    if (k.indexOf("skill:") === 0 && !Object.prototype.hasOwnProperty.call(skills, k.slice(6))) r.setSharedPluginData(PROJECT_NS, k, "");
+  }
+  r.setSharedPluginData(PROJECT_NS, "context", ctx);
+  for (const name of Object.keys(skills)) r.setSharedPluginData(PROJECT_NS, "skill:" + name, skills[name] || "");
+  r.setSharedPluginData(PROJECT_NS, "meta", JSON.stringify(meta));
+  return postProject(true);
+}
+postProject(true);
 
 function safeStringify(value) {
   if (value === undefined) return null;
@@ -681,6 +834,11 @@ const HELPERS = {
   async var_(idOrKey) { return await resolveVar(idOrKey); },
   async importComp(key) { return await figma.importComponentByKeyAsync(key); },
   async importVar(key)  { return await figma.variables.importVariableByKeyAsync(key); },
+
+  // Project context of this file (docs/PROJECT.md): {context, skills, meta}.
+  project() { return readProject(); },
+  // Change it: {context: "..."}, {skills: {name: "SKILL.md text" | null}}. Returns the new one.
+  async projectSet(patch) { return saveProject(patch); },
 };
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -690,7 +848,29 @@ const HELPERS = {
 const ABORTED = new Set();
 
 figma.ui.onmessage = async (msg) => {
-  if (msg.type === "need-identity") { postIdentity(); postContext(); await postSkips(); return; }
+  if (msg.type === "new-doc-id") {
+    // The bridge saw this file's id on another open file with another name: this one is a
+    // duplicate. Take a new id, so the two keep their own chat and project.
+    docSignature(true);
+    postIdentity(); postProject(true);
+    return;
+  }
+  if (msg.type === "need-identity") { postIdentity(); postContext(); postProject(true); await postSkips(); return; }
+  if (msg.type === "project-sync") {
+    try { syncProject(msg.project); } catch (e) {
+      figma.ui.postMessage({ type: "project-saved", ok: false, error: (e && e.message) || String(e) });
+    }
+    return;
+  }
+  if (msg.type === "project-save") {
+    try {
+      saveProject(msg.patch, true);     // from the plugin UI: this designer's own save
+      figma.ui.postMessage({ type: "project-saved", ok: true });
+    } catch (e) {
+      figma.ui.postMessage({ type: "project-saved", ok: false, error: (e && e.message) || String(e) });
+    }
+    return;
+  }
   if (msg.type === "notice-skip") { await skipNotice(msg.kind, msg.version); return; }
   if (msg.type === "rerun") {
     // A plugin cannot restart itself. Close it and say how to run it again.
@@ -778,5 +958,6 @@ figma.ui.onmessage = async (msg) => {
     });
   } finally {
     CURRENT_PRINT = () => {};
+    try { postProject(false); } catch (e) { /* never fail an exec over this */ }
   }
 };
