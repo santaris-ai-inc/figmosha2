@@ -10,6 +10,8 @@ code it started with, so new helpers won't exist until you do. If
 
 ## [Unreleased]
 
+## [2.9.0] — 2026-12-01
+
 ### Added
 
 - **Project context.** A Figma file can carry its own brief for the chat agent: which
