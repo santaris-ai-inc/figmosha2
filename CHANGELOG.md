@@ -10,6 +10,8 @@ code it started with, so new helpers won't exist until you do. If
 
 ## [Unreleased]
 
+## [2.8.0] — 2026-12-01
+
 ### Added
 
 - **Tiếng Việt (Vietnamese)** in the language setting and the first-run guide. The
