@@ -1747,7 +1747,18 @@ function sendProject(mine) {
   if (mine) m.mine = true;
   try { ws.send(JSON.stringify(m)); } catch (e) {}
 }
-function utf8Bytes(s) { try { return new TextEncoder().encode(s).length; } catch (e) { return s.length; } }
+// Bytes in UTF-8, counted by hand: TextEncoder is missing in some webviews (and jsdom).
+function utf8Bytes(s) {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x80) n += 1;
+    else if (c < 0x800) n += 2;
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) { n += 4; i++; }   // a surrogate pair
+    else n += 3;
+  }
+  return n;
+}
 function ceSource() { return ceKind === "proj" ? (project ? project.context || "" : null) : (userCtx ? userCtx.context : null); }
 function renderCtxEd() {
   if (!ceKind) return;
