@@ -632,6 +632,143 @@ async function statusIcon() {
 // A row has no card background and no shadow. Visible rows are split by one divider: the top
 // border of every visible row after the first visible one; a hidden row adds no divider.
 // A change on a select sends exactly one message; a re-render keeps the focus on the select.
+async function projectContext() {
+  const p = await open();
+  const html = p.d.documentElement;
+  const project = { context: "Use CV/Tokens.", skills: {}, meta: { v: 2, by: "An" } };
+  p.pm({ type: "project", project });
+  await wait();
+  check("the file's project goes to the bridge, with the file name", p.sentOf("project").pop(), { type: "project", project, name: "Banner" });
+  truthy("the personal context is asked for after hello", p.sentOf("project-user-get").length >= 1);
+
+  // Project context: open from the settings, edit, save through code.js.
+  p.$("#setbtn").click(); p.$("#sProj").click(); await wait();
+  truthy("the editor replaces the settings", html.classList.contains("ctxed-open"));
+  check("it shows the file's context", p.$("#ceText").value, "Use CV/Tokens.");
+  truthy("it says who edited it last", p.$("#ceInfo").textContent.includes("An"));
+  p.$("#ceText").value = "New rules"; p.$("#ceText").dispatchEvent(new p.w.Event("input", { bubbles: true }));
+  p.pm({ type: "project", project: Object.assign({}, project, { context: "From elsewhere" }) }); await wait();
+  check("an update from elsewhere does not overwrite unsaved text", p.$("#ceText").value, "New rules");
+  p.$("#ceSave").click(); await wait();
+  check("save goes to code.js", p.of("project-save").pop(), { type: "project-save", patch: { context: "New rules" } });
+  p.pm({ type: "project-saved", ok: false, error: "read-only" }); await wait();
+  truthy("a refused save says why", p.toast().includes("read-only"));
+  p.pm({ type: "project-saved", ok: true }); await wait();
+  check("a good save says so", p.toast(), p.tr("ctxSaved"));
+  p.$("#ceText").value = "é".repeat(46000); p.$("#ceText").dispatchEvent(new p.w.Event("input", { bubbles: true }));
+  truthy("over 90 kB: save is off", p.$("#ceSave").disabled);
+
+  // Draft from the file: a chat message, back in the chat.
+  p.$("#ceGen").click(); await wait();
+  check("draft sends the prompt to the agent", p.chatSends().pop().text, p.tr("ctxGenPrompt"));
+  truthy("and shows the chat again", !html.classList.contains("ctxed-open") && !html.classList.contains("settings-open"));
+
+  // My context: lives on the bridge.
+  p.$("#setbtn").click(); p.$("#sMine").click(); await wait();
+  check("no generate button for my context", p.$("#ceGen").hidden, true);
+  p.bridge({ type: "project-user", context: "Ask before deleting." }); await wait();
+  check("it shows my context from the bridge", p.$("#ceText").value, "Ask before deleting.");
+  p.$("#ceText").value = "Reply in Vietnamese."; p.$("#ceText").dispatchEvent(new p.w.Event("input", { bubbles: true }));
+  p.$("#ceSave").click(); await wait();
+  check("save goes to the bridge", p.sentOf("project-user-set").pop(), { type: "project-user-set", context: "Reply in Vietnamese." });
+  p.bridge({ type: "project-user", context: "Reply in Vietnamese.", saved: true }); await wait();
+  check("saved", p.toast(), p.tr("ctxSaved"));
+  // Own Claude setup: a checkbox in my context, kept by the bridge.
+  check("the own-setup choice is under my context", p.$("#ceOwnRow").hidden, false);
+  p.$("#ceOwn").checked = true; p.$("#ceOwn").dispatchEvent(new p.w.Event("change", { bubbles: true })); await wait();
+  check("it goes to the bridge", p.sentOf("project-user-own").pop(), { type: "project-user-own", own: true });
+  p.$("#ceBack").click(); await wait();
+  truthy("back returns to the settings", !html.classList.contains("ctxed-open") && html.classList.contains("settings-open"));
+  check("no script errors", p.errors, []);
+  p.close();
+}
+
+async function projectFiles() {
+  const p = await open();
+  const project = { context: "", skills: {}, meta: { v: 1 } };
+  p.pm({ type: "project", project }); await wait();
+  p.bridge({ type: "project-user", context: "", projects: [{ id: "pcarvibe01", name: "CarVibe", v: 4, files: ["App", "Icons"] }] }); await wait();
+  p.$("#setbtn").click(); p.$("#sProj").click(); await wait();
+  const sel = p.$("#ceProjSel");
+  check("the picker lists this file alone, the known projects and a new one", [...sel.options].map((o) => o.value), ["", "pcarvibe01", "new"]);
+  check("this file is in no project yet", sel.value, "");
+  sel.value = "pcarvibe01"; sel.dispatchEvent(new p.w.Event("change", { bubbles: true })); await wait();
+  check("joining asks the bridge for that project", p.sentOf("project-join").pop(), { type: "project-join", id: "pcarvibe01" });
+  const synced = { context: "CarVibe rules", skills: {}, meta: { v: 4, id: "pcarvibe01", name: "CarVibe" } };
+  p.bridge({ type: "project-sync", project: synced }); await wait();
+  check("the newer copy goes to code.js to write", p.of("project-sync").pop(), { type: "project-sync", project: synced });
+  p.pm({ type: "project", project: synced }); await wait();
+  truthy("joined: says so", p.toast().includes("CarVibe"));
+  check("the picker now shows it", sel.value, "pcarvibe01");
+  sel.value = "new"; sel.dispatchEvent(new p.w.Event("change", { bubbles: true })); await wait();
+  check("a new project asks for a name", p.$("#ceNewRow").hidden, false);
+  p.$("#ceNewName").value = "Logbook"; p.$("#ceNewGo").click(); await wait();
+  const made = p.of("project-save").pop();
+  truthy("it is created in this file with an id and the name", made.patch.project.name === "Logbook" && /^p[a-z0-9]{6,24}$/.test(made.patch.project.id));
+  sel.value = ""; sel.dispatchEvent(new p.w.Event("change", { bubbles: true })); await wait();
+  check("this file only: leaves the project", p.of("project-save").pop(), { type: "project-save", patch: { project: null } });
+  check("no script errors", p.errors, []);
+  p.close();
+}
+
+async function projectTrust() {
+  const p = await open();
+  p.pm({ type: "project", project: { context: "x", skills: {}, meta: {} }, self: true }); await wait();
+  check("a save in this plugin goes to the bridge as mine", p.sentOf("project").pop().mine, true);
+  p.pm({ type: "project", project: { context: "y", skills: {}, meta: {} } }); await wait();
+  check("anything else does not", p.sentOf("project").pop().mine, undefined);
+  p.bridge({ type: "project-user", context: "", pending: { by: "An", at: "2026-12-01", hash: "h1" } }); await wait();
+  const card = () => p.d.querySelector('#cMsgs .notice[data-kind="pending"]');
+  truthy("a changed project shows a card in the chat", card() && card().textContent.includes("An"));
+  card().querySelector('[data-pend="use"]').click(); await wait();
+  check("Use approves that very content", p.sentOf("project-approve").pop(), { type: "project-approve", hash: "h1" });
+  p.bridge({ type: "project-user", context: "", pending: null, saved: true }); await wait();
+  check("approved: the card is gone", card(), null);
+  check("no script errors", p.errors, []);
+  p.close();
+}
+
+async function workflowsAndRemember() {
+  const p = await open({ history: [msg(1, "me", "fix it"), msg(2, "claude", "Done.", { remember: ["Status bar is an instance", "Use 8 px grid"] })] });
+  const html = p.d.documentElement;
+  p.pm({ type: "project", project: { context: "# Rules", skills: {}, meta: {} } }); await wait();
+  const cards = () => [...p.d.querySelectorAll("#cMsgs .rem:not(.done)")];
+  check("each suggested fact gets a card", cards().length, 2);
+  cards()[0].querySelector('[data-rem="proj"]').click(); await wait();
+  check("to the project: appended under Remembered, through code.js", p.of("project-save").pop().patch.context,
+        "# Rules\n\n## Remembered\n\n- Status bar is an instance\n");
+  check("not marked saved before the save went through", p.sentOf("chat-remember").length, 0);
+  p.pm({ type: "project-saved", ok: false, error: "over 90 kB" }); await wait();
+  check("a failed save is not marked", p.sentOf("chat-remember").length, 0);
+  cards()[0].querySelector('[data-rem="proj"]').click(); await wait();
+  p.pm({ type: "project-saved", ok: true }); await wait();
+  check("the choice is kept on the message once saved", p.sentOf("chat-remember").pop(), { type: "chat-remember", mid: 2, i: 0, how: "proj" });
+  cards()[1].querySelector('[data-rem="mine"]').click(); await wait();
+  check("for me: goes to the bridge", p.sentOf("project-user-remember").pop(), { type: "project-user-remember", line: "Use 8 px grid" });
+  p.bridge({ type: "project-user", context: "- Use 8 px grid", saved: true }); await wait();
+  check("for me: marked once the bridge saved it", p.sentOf("chat-remember").pop(), { type: "chat-remember", mid: 2, i: 1, how: "mine" });
+  p.push({ kind: "message", message: msg(2, "claude", "Done.", { remember: ["Status bar is an instance", "Use 8 px grid"], remembered: { 0: "proj", 1: "skip" } }) }); await wait();
+  check("a saved fact shows as done, a skipped one is gone", [cards().length, p.d.querySelectorAll("#cMsgs .rem.done").length], [0, 1]);
+
+  p.bridge({ type: "project-user", context: "", skills: [
+    { name: "autolayout-audit", layer: "built-in", description: "Audit auto layout" },
+    { name: "status-bar", layer: "project", description: "Fix status bars" }] }); await wait();
+  p.$("#cWf").click(); await wait();
+  truthy("the workflows page replaces the chat", html.classList.contains("wf-open"));
+  check("it lists the skills", [...p.d.querySelectorAll("#wfList [data-run]")].map((b) => b.dataset.run), ["autolayout-audit", "status-bar"]);
+  p.pm({ type: "context", context: { page: { id: "1:1", name: "Trips" }, sel: [{ id: "2:2", name: "Card", type: "FRAME" }], more: 0, in: [] } }); await wait();
+  const scope = p.$("#wfScope"); scope.value = "page"; scope.dispatchEvent(new p.w.Event("change", { bubbles: true }));
+  p.d.querySelector('#wfList [data-run="autolayout-audit"]').click(); await wait();
+  const sent = p.chatSends().pop();
+  check("run: the skill as a slash command with the scope", sent.text, "/autolayout-audit " + p.tr("wfOnPage"));
+  truthy("run: the selection goes along", sent.context && sent.context.page.name === "Trips");
+  truthy("run: back in the chat", !html.classList.contains("wf-open"));
+  p.$("#cWf").click(); p.$("#wfSave").click(); await wait();
+  check("save as skill: asks the agent", p.chatSends().pop().text, p.tr("wfSavePrompt"));
+  check("no script errors", p.errors, []);
+  p.close();
+}
+
 async function settings() {
   const p = await open();
   const html = p.d.documentElement;
@@ -653,7 +790,8 @@ async function settings() {
   check("each language option carries its own lang", sel("lang") ? [...sel("lang").options].map((o) => o.lang) : [], ["uk", "en", "vi"]);
   check("no radio buttons and no cards on the page", p.d.querySelectorAll("#settings [role=radio], #settings .seg, #settings .sgroup").length, 0);
   const rows = [...p.d.querySelectorAll("#settings .srow")];
-  check("one row for each of the six settings", rows.length, 6);
+  check("one row for each of the six settings and the two contexts", rows.length, 8);
+  check("six of them have a dropdown", rows.filter((r) => r.querySelector("select")).length, 6);
   truthy("every select sits in a row", [...p.d.querySelectorAll("#settings select")].every((s) => s.closest(".srow")));
   const cs = (el) => p.w.getComputedStyle(el);
   // "none" alone, or with a default color in front ("currentcolor none", newer jsdom).
@@ -674,10 +812,11 @@ async function settings() {
   // The page itself is closed here: a row counts as shown by its own hidden state and display.
   const rowOn = (r) => !r.hidden && cs(r).display !== "none";
   const lines = () => rows.filter(rowOn).map((r) => cs(r).borderTopStyle === "solid");
-  check("an older bridge: three rows, one divider between each two", lines(), [false, true, true]);
+  // Three dropdowns plus the two context rows, which never hide.
+  check("an older bridge: five rows, one divider between each two", lines(), [false, true, true, true, true]);
   truthy("the divider color is a token", rows.filter(rowOn).slice(1).every((r) => /^var\(--/.test(declared(r, "border-top-color") || "")));
   p.push({ kind: "providers", providers: [{ id: "claude", name: "Claude Code", models: [] }], settings: { provider: "claude" } }); await wait();
-  check("hidden rows add no divider", lines(), [false, true, true, true]);
+  check("hidden rows add no divider", lines(), [false, true, true, true, true, true]);
   check("defaults before storage answers: 100 percent", [scaleVar(), p.chosen("scale")], ["1", "1"]);
   check("defaults before storage answers: system theme", [p.chosen("theme"), html.classList.contains("dark")], ["system", false]);
 
@@ -1977,7 +2116,7 @@ async function codexSlash() {
                    statusIcon, settings, language, updateBar, updateCard, rerunCard, slashCommands, safety,
                    composeKeys, markdown, streaming, typingState, photoRemoval, quoteEdges, actionEdges, questionEdges, historyLoads, emptyStates, toasts,
                    helloAndIdentity, relay, iconPriority, updateButton, reconnects, staleCloseAfterVisible, modes, settingsEdges, slashAria,
-                   agentSettings, noAgent, noAgentWelcome, agentTexts, codexSlash]) {
+                   agentSettings, noAgent, noAgentWelcome, agentTexts, codexSlash, projectContext, projectFiles, projectTrust, workflowsAndRemember]) {
     console.log(`\n${t.name}`);
     try { await t(); } catch (e) { failed++; console.log(" FAIL  threw: " + (e.stack || e).toString().split("\n").slice(0, 3).join(" | ")); }
   }

@@ -6,6 +6,8 @@
 #   .\start-bridge.ps1            # start (no-op if already running)
 #   .\start-bridge.ps1 -Restart   # stop whatever holds the port, then start
 #   .\start-bridge.ps1 -Stop      # just stop
+#   .\start-bridge.ps1 -Install   # also start it at every logon (a launcher in the Startup folder)
+#   .\start-bridge.ps1 -Uninstall # remove that launcher and stop the bridge
 #
 # Logs go to bridge.out.log next to this script.
 #
@@ -15,7 +17,9 @@
 param(
     [int]$Port = 8787,
     [switch]$Restart,
-    [switch]$Stop
+    [switch]$Stop,
+    [switch]$Install,
+    [switch]$Uninstall
 )
 
 $ErrorActionPreference = "Stop"
@@ -57,6 +61,42 @@ function Stop-Bridge {
     } catch {
         Write-Error "could not stop pid ${existing}: $($_.Exception.Message). It may be running as another user - try an elevated shell."
     }
+}
+
+# Start at logon: a launcher in the user's Startup folder. No admin rights needed (a
+# Scheduled Task at logon often is), and the launcher runs this script hidden, so the
+# bridge starts the usual way (detached, logs next to the script) with no console window.
+$startup = [Environment]::GetFolderPath("Startup")
+$launcher = Join-Path $startup "Figmosha Bridge.vbs"
+
+if ($Install) {
+    $me = Join-Path $root "start-bridge.ps1"
+    $vbs = @(
+        "' Starts the Figmosha bridge at logon. Remove with: .\start-bridge.ps1 -Uninstall",
+        'Set sh = CreateObject("WScript.Shell")',
+        ('sh.CurrentDirectory = "' + $root + '"'),
+        ('sh.Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""' + $me + '"" -Port ' + $Port + '", 0, False')
+    ) -join "`r`n"
+    # UTF-16 with a BOM: Windows Script Host reads it, and a non-ASCII user folder survives.
+    Set-Content -Path $launcher -Value $vbs -Encoding Unicode
+    Write-Host "installed: the bridge starts at logon ($launcher)" -ForegroundColor Green
+    Write-Host "remove with: .\start-bridge.ps1 -Uninstall"
+    # Fall through: start it now the usual way.
+}
+
+if ($Uninstall) {
+    if (Test-Path $launcher) {
+        Remove-Item $launcher -Force
+        Write-Host "removed $launcher" -ForegroundColor Green
+    } else {
+        Write-Host "not installed (nothing to remove)"
+    }
+    Stop-Bridge
+    return
+}
+
+if ($Stop -and (Test-Path $launcher)) {
+    Write-Host "note: it starts again at next logon; remove that with -Uninstall" -ForegroundColor Yellow
 }
 
 if ($Stop -or $Restart) { Stop-Bridge }

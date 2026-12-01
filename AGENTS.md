@@ -172,6 +172,8 @@ The plugin runtime exposes a small helper namespace. Use these to keep scripts s
 | `await h.var_(idOrKey)` | Resolve a variable from instance, local id, or library key |
 | `await h.importComp(key)` | `figma.importComponentByKeyAsync(key)` |
 | `await h.importVar(key)` | `figma.variables.importVariableByKeyAsync(key)` |
+| `h.project()` | This file's project context `{context, skills, meta}` (docs/PROJECT.md) |
+| `await h.projectSet(patch)` | Change it: `{context}`, `{skills: {name: text or null}}` |
 
 **Use them.** Compared to inline boilerplate, helpers save ~70% of the script and avoid common mistakes (frozen `node.fills`, missing `loadFontAsync`, etc.).
 
@@ -329,6 +331,7 @@ the provider, the model and the effort are picked in the plugin settings (docs/C
 ```bash
 bash start-bridge.sh                 # start, or restart if already running
 bash start-bridge.sh --stop          # stop it
+bash start-bridge.sh --install       # start at every login (launchd / systemd --user); --uninstall, --status
 tail -f /tmp/figmosha-bridge.log     # watch it (or: tmux attach -t figmosha-bridge, if tmux is installed)
 ```
 
@@ -342,6 +345,7 @@ plain background process (stock macOS). It uses `./venv/bin/python`, else `$FIGM
 .\start-bridge.ps1            # start, detached (no-op if already running)
 .\start-bridge.ps1 -Restart   # after editing bridge.py
 .\start-bridge.ps1 -Stop
+.\start-bridge.ps1 -Install    # start at logon (Startup folder launcher); -Uninstall removes it
 # logs: bridge.out.log, bridge.err.log next to the script
 ```
 

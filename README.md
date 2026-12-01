@@ -89,6 +89,10 @@ python -m venv venv; .\venv\Scripts\pip install -r requirements.txt
 
 Then do steps 3 and 4 above.
 
+To start Figmosha with the computer, so you never start it by hand again:
+`bash start-bridge.sh --install` (macOS, Linux) or `.\start-bridge.ps1 -Install`
+(Windows). `--uninstall` / `-Uninstall` undoes it.
+
 </details>
 
 ## How to use
@@ -137,8 +141,34 @@ Click the gear icon next to the chat icon to open the settings.
 - **Model:** the models of the selected agent.
 - **Effort:** how hard the agent thinks. More effort is slower. The default is
   Opus with medium effort.
+- **Project context:** a brief for the agent that lives in this Figma file:
+  which variables to bind, which components to use, how layers are named.
+  Everyone who opens the file gets it. **Draft from the file** lets the agent
+  write a first version. No passwords or keys here: anyone with the file can
+  read it. When someone else changes it (a teammate, or the agent), the chat
+  asks you first: the agent uses the new version only after you press
+  **Use it**.
+- **My context:** a brief that only you see, on your computer, used in every
+  file. For example: "Ask before you delete anything." Here you can also let
+  the agent load your own Claude Code skills, plugins and MCP servers. They are
+  off by default, so the agent stays on the Figma work.
 
-The settings apply to all your files.
+### Workflows and Remember
+
+The bolt button next to the photo button opens **Workflows**: the skills the
+agent knows, such as Auto layout audit. Pick where (the selection, this page or
+the whole file) and press Run. **Save this chat as a skill** turns what you just
+did into a skill of the project.
+
+When the agent learns something worth keeping, it asks **Remember this?** under
+its reply: save it to the project, for you, or skip.
+
+Files of one product can share one project: open Project context and pick the
+project, or make a new one. An edit in one file reaches the others when they
+are opened.
+
+The settings apply to all your files, except the project context, which
+belongs to the file. How it works: [docs/PROJECT.md](docs/PROJECT.md).
 
 <img width="760" alt="The chat in the dark theme, with Figma also in its dark theme: a table of frames, a short note and two buttons, A and B." src="docs/img/dark.png" />
 

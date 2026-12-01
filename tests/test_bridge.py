@@ -1922,3 +1922,43 @@ def test_bridge_is_busy_while_a_chat_message_is_being_stored(monkeypatch):
         return during
     assert run(go()) is False
     assert bridge.bridge_idle() is True
+
+
+def test_project_messages_reach_project_py_under_the_file_id():
+    """The plugin sends the file's project context and asks for the personal one (docs/PROJECT.md)."""
+    import project
+
+    async def go():
+        c = await make_client()
+        async with FakePlugin(c) as a:
+            await a.ws.send_str(json.dumps({"type": "hello", "version": "test", "name": "F", "docSig": "dProj1"}))
+            await a.ws.send_str(json.dumps({"type": "project", "project": {"context": "shared rules"}}))
+            await a.ws.send_str(json.dumps({"type": "project-user-set", "context": "my rules"}))
+            await asyncio.sleep(0.2)
+            assert project.project("dProj1")["context"] == "shared rules"
+            got = [m for m in a.received if m.get("type") == "project-user"]
+            assert got and got[-1]["context"] == "my rules" and got[-1]["saved"]
+        await c.close()
+    asyncio.run(go())
+
+
+def test_a_duplicated_file_gets_a_new_id():
+    """A copy of a file carries its file id. Open next to the original (another name), it is
+    asked to take a new one, so the two keep their own chat and project."""
+    async def go():
+        c = await make_client()
+        async with FakePlugin(c) as a, FakePlugin(c) as b, FakePlugin(c) as view:
+            await a.ws.send_str(json.dumps({"type": "hello", "version": "test", "name": "Untitled", "docSig": "dSame1"}))
+            await asyncio.sleep(0.1)
+            await view.ws.send_str(json.dumps({"type": "hello", "version": "test", "name": "Untitled", "docSig": "dSame1"}))
+            await b.ws.send_str(json.dumps({"type": "hello", "version": "test", "name": "Untitled (Copy)", "docSig": "dSame1"}))
+            await asyncio.sleep(0.2)
+            assert any(m.get("type") == "new-doc-id" for m in b.received)
+            assert not any(m.get("type") == "new-doc-id" for m in view.received)   # same file, second window
+            assert not any(m.get("type") == "new-doc-id" for m in a.received)
+            await b.ws.send_str(json.dumps({"type": "hello", "version": "test", "name": "Untitled (Copy)", "docSig": "dNew22"}))
+            await asyncio.sleep(0.1)
+            files = (await (await c.get("/targets")).json())["files"]
+            assert sorted(f["doc"] for f in files) == ["dNew22", "dSame1", "dSame1"]
+        await c.close()
+    asyncio.run(go())

@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import bridge  # noqa: E402
 import chat    # noqa: E402
+import project # noqa: E402
 
 FAKE = Path(__file__).resolve().parent / "fake_claude.py"
 PLUGIN = {"Origin": "null"}            # what the plugin UI iframe sends
@@ -2046,3 +2047,95 @@ def test_a_command_with_a_context_goes_as_is(chat_env):
 
 def test_the_prompt_says_the_selection_is_not_a_limit():
     assert "not a limit" in chat.SYSTEM_PROMPT and "variables" in chat.SYSTEM_PROMPT
+
+
+# ─── project context (project.py, docs/PROJECT.md) ─────────────────────────
+
+def test_argv_loads_the_project_prompt_file_and_skills_folder(monkeypatch):
+    async def go():
+        with_peers(monkeypatch)
+        project.set_project("dA", {"context": "Status bar is always an instance.",
+                                   "skills": {"status-bar": "# Fix status bars\nSwap detached ones."}}, mine=True)
+        argv, _ = chat.Session("dA")._argv()
+        prompt_file = Path(argv[argv.index("--append-system-prompt-file") + 1])
+        assert "Status bar is always an instance." in prompt_file.read_text(encoding="utf-8")
+        skills = Path(argv[argv.index("--add-dir") + 1]) / ".claude" / "skills"
+        assert (skills / "status-bar" / "SKILL.md").read_text(encoding="utf-8").startswith("---\nname: status-bar")
+        rest = argv[argv.index("--add-dir") + 2:]
+        assert not rest or rest[0].startswith("--")    # --add-dir takes several values: nothing else may follow
+    run(go())
+
+
+def test_project_change_restarts_claude_and_keeps_the_session(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            await send(c, "dA", "say a")
+            await idle_with(c, "dA", 1)
+            project.set_project("dA", {"context": "Use the CV/Tokens collection."}, mine=True)
+            await send(c, "dA", "say b")
+            await idle_with(c, "dA", 2)
+            await send(c, "dA", "say c")       # nothing changed: same process
+            await idle_with(c, "dA", 3)
+        first, second = starts(chat_env)
+        assert second["argv"][second["argv"].index("--resume") + 1] == first["session"]
+        f = Path(second["argv"][second["argv"].index("--append-system-prompt-file") + 1])
+        assert "CV/Tokens" in f.read_text(encoding="utf-8")
+    run(go())
+
+
+def test_take_remember_takes_the_facts_out():
+    text, facts = chat.take_remember("Done.\n```remember\nStatus bar is an instance\n\n  8 px   grid\nthree\nfour\n```\n")
+    assert text == "Done." and facts == ["Status bar is an instance", "8 px grid", "three"]
+    assert chat.take_remember("plain") == ("plain", [])
+
+
+def test_argv_keeps_the_designers_own_claude_setup_out(monkeypatch):
+    with_peers(monkeypatch)
+    argv, _ = chat.Session("dA")._argv()
+    assert argv[argv.index("--setting-sources") + 1] == "project,local"
+    project.set_own_setup(True)
+    argv, _ = chat.Session("dA")._argv()
+    assert "--setting-sources" not in argv
+
+
+def test_remembered_marks_the_message(chat_env):
+    async def go():
+        s = chat.session("dA")
+        m = await s.add("claude", "Done.", remember=["Status bar is an instance"])
+        assert await chat.remembered("dA", {"mid": m["id"], "i": 0, "how": "proj"}) is True
+        assert chat.session("dA").find(m["id"])["remembered"] == {"0": "proj"}
+        assert await chat.remembered("dA", {"mid": m["id"], "i": 5, "how": "proj"}) is False
+        assert await chat.remembered("dA", {"mid": m["id"], "i": 0, "how": "evil"}) is False
+        chat.reset()
+        assert chat.session("dA").find(m["id"])["remembered"] == {"0": "proj"}   # kept on disk
+    run(go())
+
+
+def test_argv_turns_the_prompt_snapshot_off_and_falls_back_on_an_older_claude(monkeypatch):
+    with_peers(monkeypatch)
+    project.set_project("dA", {"context": "Use CV/Tokens."}, mine=True)
+    argv, _ = chat.Session("dA")._argv()
+    assert argv[argv.index("--system-prompt-snapshot") + 1] == "off"   # a resume picks up a new context
+    monkeypatch.setattr(chat, "CLAUDE_HELP", "--add-dir")             # an older Claude Code
+    argv, _ = chat.Session("dA")._argv()
+    for flag in ("--system-prompt-snapshot", "--append-system-prompt-file", "--setting-sources", "--settings"):
+        assert flag not in argv
+    assert "Use CV/Tokens." in argv[argv.index("--append-system-prompt") + 1]
+
+
+def test_reserved_skill_names_cover_the_chat_commands():
+    assert chat.CLEAR_COMMANDS | chat.TERMINAL_COMMANDS | chat.LOCKED_COMMANDS <= project.RESERVED
+
+
+def test_a_skill_command_runs_with_the_selection(chat_env):
+    async def go():
+        project.set_project("dA", {"skills": {"status-bar": "# Fix status bars"}}, mine=True)
+        ctx = {"page": {"id": "1:1", "name": "Trips"}, "sel": [{"id": "2:2", "name": "Card", "type": "FRAME"}], "more": 0, "in": []}
+        async with bridge_client() as c:
+            await send(c, "dA", "/status-bar on the selection", context=ctx)
+            await idle_with(c, "dA", 1)
+        sent = stdin_msgs(chat_env)[-1]["message"]["content"]
+        text = sent if isinstance(sent, str) else " ".join(b.get("text", "") for b in sent)
+        assert text.startswith("/status-bar on the selection")           # the command first
+        assert '"Card" FRAME 2:2' in text                                 # the selection with it
+    run(go())

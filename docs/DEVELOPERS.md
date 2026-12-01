@@ -391,6 +391,23 @@ bash start-bridge.sh        # background (tmux session if tmux is installed); --
 ./venv/bin/python bridge.py # …or just keep a terminal open
 ```
 
+#### Start at login
+
+So you never start the bridge by hand, install it as a login service (one time):
+
+```bash
+bash start-bridge.sh --install     # macOS: LaunchAgent com.figmosha.bridge; Linux: systemd --user figmosha-bridge.service
+bash start-bridge.sh --status      # installed? answering on :8787?
+bash start-bridge.sh --uninstall   # remove it
+.\start-bridge.ps1 -Install        # Windows: a launcher in the Startup folder (-Uninstall removes it)
+```
+
+The service restarts the bridge if it crashes (macOS `KeepAlive`, systemd `Restart=on-failure`). Once installed,
+`bash start-bridge.sh` (or `-Restart`) restarts through the service instead of starting a second copy, and
+`--stop` stops it for this session only. The log stays `/tmp/figmosha-bridge.log` (`bridge.out.log` on Windows).
+The unit uses the interpreter the script picks (`./venv/bin/python`, else `$FIGMOSHA_PYTHON`, else `python3`) and
+the repo folder as working directory: run `--install` again if you move the repo or recreate the venv.
+
 The server listens on `127.0.0.1:8787`. Import and run the plugin as described above, then check it:
 
 ```bash
@@ -499,6 +516,8 @@ new Function("figma", "print", "h", `return (async () => { <YOUR CODE> })();`)(f
 | `await h.var_(idOrKey)` | Resolve variable from instance, local id, or library key |
 | `await h.importComp(key)` | `figma.importComponentByKeyAsync(key)` |
 | `await h.importVar(key)` | `figma.variables.importVariableByKeyAsync(key)` |
+| `h.project()` | This file's project context `{context, skills, meta}` (docs/PROJECT.md) |
+| `await h.projectSet(patch)` | Change it: `{context}`, `{skills: {name: text or null}}` |
 
 Compared to inlined boilerplate, helpers reduce a typical script by ~60–70% and avoid common gotchas (frozen `node.fills`, missing `loadFontAsync`, deprecated sync `getVariableById`).
 

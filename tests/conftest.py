@@ -12,10 +12,19 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import bridge  # noqa: E402
+import project  # noqa: E402
+import chat  # noqa: E402
+
+# What `claude --help` lists, for chat.claude_supports: the fake claude has no --help.
+CLAUDE_FLAGS = "--append-system-prompt-file --setting-sources --settings --system-prompt-snapshot --add-dir"
 
 
 @pytest.fixture(autouse=True)
-def clean_state(monkeypatch):
+def clean_state(monkeypatch, tmp_path):
+    # Project and personal context live in a temp home, never the real ~/.figmosha.
+    monkeypatch.setattr(project, "HOME", tmp_path / "figmosha-home")
+    monkeypatch.setattr(chat, "CLAUDE_HELP", CLAUDE_FLAGS)
+    project.reset()
     # Auto update is off unless a test turns it on: a test that finds a newer
     # release must never fetch or merge into this checkout.
     monkeypatch.setenv("FIGMOSHA_NO_AUTO_UPDATE", "1")

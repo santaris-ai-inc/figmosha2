@@ -29,11 +29,14 @@ import os
 import sys
 import re
 import shutil
+import subprocess
 import time
 import uuid
 from pathlib import Path
 
 from aiohttp import web
+
+import project
 
 HERE = Path(__file__).resolve().parent
 
@@ -260,6 +263,7 @@ def reset():
     SESSIONS.clear()
     _FOUND = None
     _MODELS.clear()
+    project.reset()
 
 
 def valid_doc(doc):
@@ -267,6 +271,24 @@ def valid_doc(doc):
 
 
 # ─── pure helpers ─────────────────────────────────────────────────────────
+
+REMEMBER_RE = re.compile(r"```remember[ \t]*\r?\n(.*?)```[ \t]*", re.S)
+MAX_REMEMBER = 3
+
+
+def take_remember(text):
+    """Take ```remember blocks out of a reply: (text, [fact]). Facts the agent suggests keeping."""
+    items = []
+
+    def take(m):
+        items.extend(" ".join(x.split()) for x in m.group(1).splitlines() if x.strip())
+        return ""
+
+    clean = REMEMBER_RE.sub(take, text or "")
+    if not items:
+        return text, []
+    return clean.strip(), [x[:300] for x in items[:MAX_REMEMBER]]
+
 
 def parse_reply(text):
     """Take ```actions / ```questions blocks out of a reply.
@@ -689,8 +711,9 @@ def providers():
 
 def recheck():
     """Look for the agents again (the plugin's Check again button)."""
-    global _FOUND
+    global _FOUND, CLAUDE_HELP
     _FOUND = None
+    CLAUDE_HELP = None          # a new Claude Code may have other flags
     providers()
     return settings_state()
 
@@ -817,6 +840,24 @@ def set_settings(body):
 
 def commands_for(provider):
     return [dict(c) for c in CODEX_COMMANDS] if provider == "codex" else commands()
+
+
+# `claude --help`, read once per found Claude: the flags it has. An older Claude Code lacks some
+# (--append-system-prompt-file, --system-prompt-snapshot), and an unknown flag stops it.
+CLAUDE_HELP = None
+
+
+def claude_supports(flag):
+    global CLAUDE_HELP
+    if CLAUDE_HELP is None:
+        argv = find_claude() or list(CLAUDE_CMD)
+        try:
+            r = subprocess.run(argv + ["--help"], capture_output=True, text=True, timeout=15,
+                               encoding="utf-8", errors="replace", env=_agent_env(), stdin=subprocess.DEVNULL)
+            CLAUDE_HELP = r.stdout + r.stderr
+        except (OSError, subprocess.SubprocessError):
+            CLAUDE_HELP = ""
+    return flag in CLAUDE_HELP
 
 
 def _agent_env(name="", doc=None):
@@ -955,6 +996,22 @@ class Session:
             "--model", self._claude_want()[0], "--effort", self._claude_want()[1],
             "--append-system-prompt", SYSTEM_PROMPT.format(name=name or self.doc, reply=self.t("reply")),
         ]
+        # Project and personal context (project.py): a prompt file, and the skills folder.
+        # --add-dir takes several values, so a flag must follow it.
+        built = project.materialize(self.doc)
+        if claude_supports("--setting-sources") and claude_supports("--settings"):
+            argv += project.claude_args()  # the designer's own skills, plugins and MCP stay out
+        if claude_supports("--system-prompt-snapshot"):
+            # On by default: a resumed chat would keep the system prompt of its first turn, so a
+            # changed project context would never reach it.
+            argv += ["--system-prompt-snapshot", "off"]
+        if built:
+            if claude_supports("--append-system-prompt-file"):
+                argv += ["--append-system-prompt-file", str(built["prompt_file"])]
+            else:                          # an older Claude Code: one prompt on the command line
+                i = argv.index("--append-system-prompt") + 1
+                argv[i] = argv[i] + "\n\n" + built["prompt"]
+            argv += ["--add-dir", str(built["dir"])]
         if self.session_id:
             argv += ["--resume", self.session_id]
         found = find_claude()
@@ -971,7 +1028,8 @@ class Session:
         return self.want or ("opus", DEFAULT_EFFORT)
 
     def _claude_key(self):
-        return (self.lang,) + tuple(self._claude_want())
+        # The project key: a changed context or skill restarts Claude with --resume, like a model change.
+        return (self.lang,) + tuple(self._claude_want()) + (project.build(self.doc)["key"],)
 
     async def _start(self):
         argv, env = self._argv()
@@ -1057,8 +1115,9 @@ class Session:
                 return
             for b in (ev.get("message") or {}).get("content") or []:
                 if b.get("type") == "text" and b.get("text", "").strip():
-                    clean, actions, questions = parse_reply(b["text"])
-                    await self.add("claude", clean, actions=actions, questions=questions)
+                    rest, remember = take_remember(b["text"])
+                    clean, actions, questions = parse_reply(rest)
+                    await self.add("claude", clean, actions=actions, questions=questions, remember=remember)
                 elif b.get("type") == "tool_use":
                     line = activity_line(b)
                     self.activity.append({"text": line, "t": int(time.time())})
@@ -1128,7 +1187,8 @@ class Session:
     async def _turn(self, content):
         """One turn: start Claude if needed, send, wait for the end. Returns the error or None."""
         if self.proc is not None and self.proc.returncode is None and self.proc_key != self._claude_key():
-            # The language (system prompt), model and effort are fixed at start: restart, --resume keeps the talk.
+            # The language (system prompt), model, effort and project context are fixed at start:
+            # restart, --resume keeps the talk.
             await self._close_proc()
         self.turn = asyncio.get_running_loop().create_future()
         self.sent = False
@@ -1284,13 +1344,16 @@ class Session:
     def _codex_argv(self, job, model, effort):
         name = next((n for _, n in _peers(self.doc) if n), "") or ""
         prompt = SYSTEM_PROMPT.format(name=name or self.doc, reply=self.t("reply"))
+        built = project.materialize(self.doc)
+        if built:
+            prompt += "\n" + project.codex_text(built)
         base = find_codex() or list(CODEX_CMD)
         argv = base + ["exec"] + (["resume"] if self.thread_id else [])
         for path in job.files:        # first: -i takes several values, so it must not touch the thread id
             argv += ["-i", path]
         argv += ["--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox",
                  "-m", model, "-c", f"model_reasoning_effort={effort}",
-                 "-c", "developer_instructions=" + json.dumps(prompt)]
+                 "-c", "developer_instructions=" + json.dumps(prompt, ensure_ascii=False)]
         if self.thread_id:
             argv.append(self.thread_id)
         argv.append("-")
@@ -1431,9 +1494,11 @@ class Session:
                 return
             kind, iid = item["type"], item.get("id")
             if t == "item.completed" and kind == "agent_message":
-                clean, actions, questions = parse_reply(str(item.get("text") or ""))
-                if clean.strip() or actions or questions:
-                    await self.add("claude", clean, actions=actions, questions=questions, agent="codex")
+                rest, remember = take_remember(str(item.get("text") or ""))
+                clean, actions, questions = parse_reply(rest)
+                if clean.strip() or actions or questions or remember:
+                    await self.add("claude", clean, actions=actions, questions=questions, remember=remember,
+                                   agent="codex")
             elif kind in ("agent_message", "error") or t == "item.updated":
                 return                # a warning, or a part of a message: nothing to show
             elif iid is None or iid not in shown:
@@ -1634,7 +1699,10 @@ async def _send(doc, body):
             quote = {"id": target["id"], "from": target["from"], **({"agent": target["agent"]} if target.get("agent") else {}), "text": target["text"]}
 
     cmd = slash_command(text) if not images and not answer else None
-    if cmd:
+    # A Figmosha skill (Workflows, or typed): Claude loads it from the project folder, which the
+    # global command list may not know yet, and it needs the selection, after the command.
+    skill = cmd if cmd and cmd in project.skills(doc) else None
+    if cmd and not skill:
         ctx = None              # a command goes to the agent as typed
     m = await s.add("me", text, images=[u for u, _, _ in images], quote=quote, answer=answer, context=ctx)
     dropped = len(body["images"]) - len(images) if isinstance(body.get("images"), list) else 0
@@ -1661,13 +1729,15 @@ async def _send(doc, body):
         await s.add("system", s.t("codex_refused", cmd=cmd))
         return 200, {"ok": True, "id": m["id"]}
     known = known_commands()
-    if cmd and known is not None and not _is_known(cmd, known):
+    if cmd and not skill and known is not None and not _is_known(cmd, known):
         await s.add("system", s.t("unknown", cmd=cmd))
         return 200, {"ok": True, "id": m["id"]}
     if cmd:
         quote = None            # Claude must see the command first, as typed
 
-    prefix = context_line(ctx) + "\n\n" if ctx else ""
+    prefix = context_line(ctx) + "\n\n" if ctx and not skill else ""
+    if skill and ctx:           # the command first, the selection as part of its arguments
+        text = text + "\n\n" + context_line(ctx)
     if answer:
         prefix += s.t("answer_to", q=quote["text"])
     elif quote:
@@ -1696,6 +1766,26 @@ async def _send(doc, body):
     s.inbox.put_nowait(_Job(content, prompt, files))
     s.ensure_worker()
     return 200, {"ok": True, "id": m["id"]}
+
+
+REMEMBER_HOW = ("proj", "mine", "skip")
+
+
+async def remembered(doc, body):
+    """The designer chose what to do with a suggested fact: mark it on the message for everyone.
+
+    The saving itself is done by the plugin (project) or project.py (mine)."""
+    mid, i, how = body.get("mid"), body.get("i"), body.get("how")
+    if type(mid) is not int or type(i) is not int or how not in REMEMBER_HOW or not valid_doc(doc):
+        return False
+    s = session(doc)
+    m = s.find(mid)
+    if not m or not (0 <= i < len(m.get("remember") or [])):
+        return False
+    m.setdefault("remembered", {})[str(i)] = how
+    s.save()
+    await s.push({"kind": "message", "message": m})
+    return True
 
 
 async def stop(doc):
