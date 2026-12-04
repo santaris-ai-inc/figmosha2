@@ -1050,7 +1050,7 @@ def test_codex_reply_buttons_and_activity_lines(chat_env):
                 assert any("reasoning" in x for x in lines) and any("todo_list" in x for x in lines)
                 assert all(len(x) <= 120 for x in lines)
                 assert "delta" not in t.kinds()                # codex sends whole messages
-                assert t.events[-1] == {"kind": "busy", "busy": False}
+                assert t.turn_events()[-1] == {"kind": "busy", "busy": False}
                 assert (await history(c, "dA"))["activity"] == []
     run(go())
 
@@ -1120,7 +1120,7 @@ def test_codex_stop_terminates_the_turn_without_a_chat_line(chat_env):
                 assert time.monotonic() - t0 < chat.STOP_GRACE       # terminate, not the kill
                 h = await history(c, "dA")
                 assert [m["text"] for m in h["messages"]] == ["say first", "first", "slow"]
-                assert t.events[-1] == {"kind": "busy", "busy": False}
+                assert t.turn_events()[-1] == {"kind": "busy", "busy": False}
             assert any(r.get("signal") == "TERM" for r in codex_log(chat_env))
             await send(c, "dA", "say still here")
             h = await idle_with(c, "dA", 2)

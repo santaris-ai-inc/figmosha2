@@ -17,6 +17,9 @@ What it does is chosen by the first word of the user's text:
     hold <text>         wait until the test drops the file `release` next to the log
                         ($FAKE_CLAUDE_LOG), then reply with <text>
     tool                one Bash tool call with a description, then "done"
+    EXEC: <js>          run <js> through the bridge (POST $FAKE_BRIDGE/exec as $FIGMOSHA_AGENT, the
+                        way the real agent runs figmosha.py exec) as a tool call, then say the outcome
+    EXECHOLD: <js>      the same, then hold the turn like `hold` (the chat keeps the pen)
     slow                say "starting", then wait (up to 30 s) for an interrupt
     hang                ignore everything, including interrupts, for 60 s
     crash               print "boom" to stderr and exit with code 3
@@ -50,6 +53,8 @@ import queue
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 import uuid
 
 for stream in (sys.stdout, sys.stderr):
@@ -181,6 +186,22 @@ def wait_for_interrupt(seconds):
     return False
 
 
+def bridge_exec(code):
+    """POST /exec the way figmosha.py does; returns a one-line outcome."""
+    body = json.dumps({"code": code, "agent": os.environ.get("FIGMOSHA_AGENT"),
+                       "target": os.environ.get("FIGMOSHA_TARGET"),
+                       "timeout": 5, "queue_timeout": 30}).encode()
+    req = urllib.request.Request(os.environ["FAKE_BRIDGE"] + "/exec", data=body,
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=40) as r:
+            return f"exec {r.status} " + r.read().decode()[:80]
+    except urllib.error.HTTPError as e:
+        return f"exec {e.code} " + e.read().decode()[:80]
+    except Exception as e:
+        return f"exec failed {e!r}"
+
+
 def turn(msg):
     out({"type": "system", "subtype": "init", "cwd": os.getcwd(), "tools": ["Bash", "Read"],
          "slash_commands": [c["name"] for c in SLASH]})
@@ -215,6 +236,14 @@ def turn(msg):
     elif word == "hold":
         wait_release()
         say(rest)
+    elif word in ("EXEC:", "EXECHOLD:"):
+        out({"type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "id": "toolu_x", "name": "Bash",
+             "input": {"command": "figmosha exec", "description": "Run in Figma"}}]}})
+        outcome = bridge_exec(rest)
+        if word == "EXECHOLD:":
+            wait_release()
+        say(outcome)
     elif word == "tool":
         out({"type": "assistant", "message": {"role": "assistant", "content": [
             {"type": "tool_use", "id": "toolu_1", "name": "Bash",

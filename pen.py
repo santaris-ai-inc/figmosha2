@@ -16,6 +16,16 @@ PENS: dict = {}
 LISTENERS: list = []
 
 
+def doc_key(doc: str) -> str:
+    """The pen of a document, by its docSig (the chat layer's `doc`)."""
+    return "doc:" + doc
+
+
+def doc_of(key: str):
+    """The docSig a pen key belongs to, or None for a key that is not a document's."""
+    return key[4:] if isinstance(key, str) and key.startswith("doc:") else None
+
+
 class Pen:
     def __init__(self, key: str):
         self.key = key

@@ -113,10 +113,12 @@ async def bridge_client():
 class Tab:
     """A plugin window on one Figma file: says hello, records chat events."""
 
-    def __init__(self, client, doc, name="Banner"):
+    def __init__(self, client, doc, name="Banner", answer=False):
         self.client, self.doc, self.name = client, doc, name
+        self.answer = answer          # play the plugin: answer every exec with a result
         self.events = []
         self.frames = []
+        self.raw = []                 # every other message the bridge sent
         self.ws = None
         self._task = None
 
@@ -144,9 +146,17 @@ class Tab:
                 assert m["doc"] == self.doc
                 self.frames.append(m)
                 self.events.append(m["event"])
+            else:
+                self.raw.append(m)
+                if self.answer and m.get("type") == "exec":
+                    await self.ws.send_str(json.dumps({"id": m["id"], "type": "result", "value": 1}))
 
     def kinds(self):
         return [e["kind"] for e in self.events]
+
+    def turn_events(self):
+        """The turn's events; the list and phase events have their own tests."""
+        return [e for e in self.events if e["kind"] not in ("chats", "phase")]
 
 
 async def until(cond, timeout=8.0, what="condition"):
@@ -382,9 +392,9 @@ def test_events_go_to_the_tab_of_that_file_only():
             async with Tab(c, "dA") as a, Tab(c, "dB") as b:
                 await send(c, "dA", "say hello")
                 await idle_with(c, "dA", 1)
-                await until(lambda: a.events and a.events[-1] == {"kind": "busy", "busy": False},
+                await until(lambda: a.turn_events() and a.turn_events()[-1] == {"kind": "busy", "busy": False},
                             what="busy:false on tab A")
-                assert a.kinds()[0] == "message" and a.events[0]["message"]["from"] == "me"
+                assert a.turn_events()[0]["kind"] == "message" and a.events[0]["message"]["from"] == "me"
                 assert {"kind": "busy", "busy": True} in a.events
                 claude = [e["message"] for e in a.events
                           if e["kind"] == "message" and e["message"]["from"] == "claude"]
@@ -615,7 +625,7 @@ def test_stop_interrupts_the_turn_without_a_chat_line(chat_env):
                 assert r.status == 200
                 h = await idle_with(c, "dA", 1)
                 assert [m["text"] for m in h["messages"]] == ["slow", "starting"]   # no line for Stop
-                await until(lambda: t.events[-1] == {"kind": "busy", "busy": False})
+                await until(lambda: t.turn_events()[-1] == {"kind": "busy", "busy": False})
             assert any(m["type"] == "control_request" and m["request"]["subtype"] == "interrupt"
                        for m in stdin_msgs(chat_env))
             await send(c, "dA", "say still here")
@@ -1158,7 +1168,8 @@ class Peer:
         self.got.append(json.loads(msg))
 
     def events(self):
-        return [m["event"] for m in self.got]
+        """The turn's events; the list and phase events have their own tests."""
+        return [m["event"] for m in self.got if m["event"]["kind"] not in ("chats", "phase")]
 
 
 def with_peers(monkeypatch, *pairs):
@@ -2375,7 +2386,8 @@ def test_events_carry_their_chat_id(chat_env):
                 await asyncio.sleep(0.1)
                 frames = t.frames[before:]
                 assert {"message", "busy"} <= {f["event"]["kind"] for f in frames}
-                assert all(f["chat"] == cid for f in frames)
+                assert all(f["chat"] == cid for f in frames if f["event"]["kind"] not in ("chats", "phase"))
+                assert all(f["chat"] == cid for f in frames if f["event"]["kind"] == "phase")
     run(go())
 
 
@@ -2478,17 +2490,19 @@ def test_exec_from_a_chat_holds_the_pen_under_the_chat_title(chat_env):
 def test_send_during_a_delete_is_refused_and_leaves_no_session(chat_env):
     async def go():
         async with bridge_client() as c:
-            cid = await new_chat(c, "dA")
-            await post(c, "/chat/send", doc="dA", chat=cid, text="hold busy")
-            await until(lambda: cur("dA") and cur("dA").sent, what="turn held")
-            gone = asyncio.create_task(post(c, "/chat/delete", doc="dA", chat=cid))
-            await asyncio.sleep(0.2)                    # the delete is waiting for the turn to stop
-            status, out = await post(c, "/chat/send", doc="dA", chat=cid, text="say late")
-            assert status == 400 and out["error"] == chat.BAD_CHAT
-            assert (await gone)[0] == 200
-            assert ("dA", cid) not in chat.SESSIONS and not [s for s in chat.SESSIONS if s[0] == "dA"]
-            assert not (chat.DATA_DIR / "history" / "dA" / f"{cid}.json").exists()
-            release(chat_env)
+            try:
+                cid = await new_chat(c, "dA")
+                await post(c, "/chat/send", doc="dA", chat=cid, text="hold busy")
+                await until(lambda: cur("dA") and cur("dA").sent, what="turn held")
+                gone = asyncio.create_task(post(c, "/chat/delete", doc="dA", chat=cid))
+                await asyncio.sleep(0.2)                    # the delete is waiting for the turn to stop
+                status, out = await asyncio.wait_for(post(c, "/chat/send", doc="dA", chat=cid, text="say late"), 5)
+                assert status == 400 and out["error"] == chat.BAD_CHAT
+                assert (await asyncio.wait_for(gone, 5))[0] == 200
+                assert ("dA", cid) not in chat.SESSIONS and not [s for s in chat.SESSIONS if s[0] == "dA"]
+                assert not (chat.DATA_DIR / "history" / "dA" / f"{cid}.json").exists()
+            finally:
+                release(chat_env)
     run(go())
 
 
@@ -2525,3 +2539,231 @@ def test_chat_stop_over_the_socket_targets_the_given_or_current_chat(chat_env):
                 await t.ws.send_str(json.dumps({"type": "chat-stop"}))          # the current chat
                 await until(lambda: not chat.SESSIONS[("dA", b)].busy, what="b stopped")
     run(go())
+
+
+# ─── states, phases, run slots, pen handover ──────────────────────────────
+
+def _entry(**kw):
+    return {"id": "c00000001", "title": "t", "created": 1, "updated": 1, "done_at": None,
+            "seen_at": None, "stopped": False, "ok": None, **kw}
+
+
+def _live(**kw):
+    return {"busy": False, "holding": False, "pen_wait": False, "slot_wait": False, **kw}
+
+
+ME = {"id": 1, "from": "me", "text": "x"}
+ASK = {"id": 2, "from": "claude", "text": "?", "questions": ["which?"]}
+SAY = {"id": 2, "from": "claude", "text": "ok"}
+BAD = {"id": 3, "from": "system", "text": "boom", "error": True}
+
+
+@pytest.mark.parametrize("msgs,live,entry,want", [
+    ([], _live(), _entry(), "idle"),
+    ([ME, SAY], _live(busy=True), _entry(), "running"),
+    ([ME], _live(busy=True, holding=True), _entry(), "holding"),
+    ([ME], _live(busy=True, pen_wait=True), _entry(), "queued_pen"),
+    ([ME], _live(busy=True, slot_wait=True), _entry(), "queued_slot"),
+    ([ME, ASK], _live(), _entry(), "needs_you"),
+    ([ME, ASK, {"id": 3, "from": "me", "text": "a"}], _live(), _entry(), "idle"),
+    ([ME, {**SAY, "remember": ["a", "b"], "remembered": {"0": "proj"}}], _live(), _entry(), "needs_you"),
+    ([ME, {**SAY, "remember": ["a", "b"], "remembered": {"0": "proj", "1": "skip"}}], _live(), _entry(), "idle"),
+    ([ME, BAD], _live(), _entry(), "error"),
+    ([ME, BAD, ME], _live(), _entry(), "idle"),
+    ([ME, SAY], _live(), _entry(done_at=10, seen_at=5, ok=True), "done_unseen"),
+    ([ME, SAY], _live(), _entry(done_at=10, ok=True), "done_unseen"),
+    ([ME, SAY], _live(), _entry(done_at=10, seen_at=10, ok=True), "idle"),
+    ([ME, SAY], _live(), _entry(done_at=10, stopped=True), "stopped"),
+    # priority clashes
+    ([ME, ASK], _live(), _entry(done_at=10, seen_at=5, ok=True), "needs_you"),     # beats done_unseen
+    ([ME, BAD], _live(), _entry(stopped=True), "error"),                           # beats stopped
+    ([ME, BAD], _live(), _entry(done_at=10, seen_at=5), "error"),                  # beats done_unseen
+    ([ME, ASK], _live(busy=True, holding=True), _entry(), "holding"),              # busy: no needs_you
+    ([ME], _live(busy=True, holding=True, slot_wait=True), _entry(), "holding"),   # beats the waits
+    ([ME], _live(busy=True, pen_wait=True, slot_wait=True), _entry(), "queued_pen"),
+])
+def test_state_of(msgs, live, entry, want):
+    assert chats.state_of(entry, msgs, live) == want
+
+
+def run_for(coro, seconds=30):
+    """A test that holds turns fails fast instead of hanging the suite."""
+    asyncio.run(asyncio.wait_for(coro, seconds))
+
+
+def point_fake_at(c, monkeypatch):
+    """The fake claude POSTs its execs to this bridge."""
+    monkeypatch.setenv("FAKE_BRIDGE", str(c.make_url("")).rstrip("/"))
+
+
+def last_chats(t):
+    return next((e for e in reversed(t.events) if e["kind"] == "chats"), None)
+
+
+def states(t):
+    ev = last_chats(t)
+    return {r["id"]: r["state"] for r in ev["chats"]} if ev else {}
+
+
+def test_fourth_running_chat_waits_for_a_slot(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "dA") as t:
+                try:
+                    ids = [await new_chat(c, "dA") for _ in range(4)]
+                    for cid in ids:
+                        await post(c, "/chat/send", doc="dA", chat=cid, text="hold x")
+                    await until(lambda: sum(1 for i in ids if chat.SESSIONS[("dA", i)].sent) == 3, what="3 turns held")
+                    await until(lambda: sorted(states(t).values()) == ["queued_slot", "running", "running", "running"],
+                                what="3 running, 1 queued_slot")
+                    assert last_chats(t)["running"] == 3
+                    waiting = next(i for i, st in states(t).items() if st == "queued_slot")
+                    release(chat_env)
+                    await until(lambda: states(t).get(waiting) == "running", what="the 4th runs")
+                    assert sum(1 for st in states(t).values() if st == "running") == 3
+                finally:
+                    release(chat_env)
+    run_for(go())
+
+
+def test_pen_is_released_when_the_turn_ends(chat_env, monkeypatch):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "docP01", answer=True) as t:
+                try:
+                    point_fake_at(c, monkeypatch)
+                    cid = await new_chat(c, "docP01", title="Banner work")
+                    await post(c, "/chat/send", doc="docP01", chat=cid, text="EXECHOLD: 1")
+                    pen = bridge.pen.get("doc:docP01")
+                    holder = await until(lambda: pen.state()["holder"], what="the chat's exec took the pen")
+                    assert holder["id"] == f"chat:{cid}"
+                    await until(lambda: states(t).get(cid) == "holding", what="holding")
+                    release(chat_env)
+                    await chat_idle(c, "docP01", cid, 1)
+                    await until(lambda: pen.state()["holder"] is None, what="the pen was handed back")
+                    assert pen.state()["queue"] == []
+                finally:
+                    release(chat_env)
+    run_for(go())
+
+
+def test_handover_sends_commit_undo_to_every_tab(chat_env, monkeypatch):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "docP01", answer=True) as one, Tab(c, "docP01", answer=True) as two:
+                point_fake_at(c, monkeypatch)
+                cid = await new_chat(c, "docP01")
+                await post(c, "/chat/send", doc="docP01", chat=cid, text="EXEC: 1")
+                await chat_idle(c, "docP01", cid, 1)
+                for t in (one, two):
+                    await until(lambda t=t: {"type": "commit-undo"} in t.raw, what="commit-undo")
+                # a turn that never touched the pen sends nothing
+                before = [len([m for m in t.raw if m == {"type": "commit-undo"}]) for t in (one, two)]
+                await post(c, "/chat/send", doc="docP01", chat=cid, text="say hi")
+                await chat_idle(c, "docP01", cid, 2)
+                assert [len([m for m in t.raw if m == {"type": "commit-undo"}]) for t in (one, two)] == before
+    run_for(go())
+
+
+def test_stop_while_waiting_for_the_pen_leaves_the_queue(chat_env, monkeypatch):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "docP01", answer=True) as t:
+                try:
+                    point_fake_at(c, monkeypatch)
+                    a, b = await new_chat(c, "docP01", title="A"), await new_chat(c, "docP01", title="B")
+                    await post(c, "/chat/send", doc="docP01", chat=a, text="EXECHOLD: 1")
+                    pen = bridge.pen.get("doc:docP01")
+                    await until(lambda: pen.state()["holder"], what="A holds the pen")
+                    await post(c, "/chat/send", doc="docP01", chat=b, text="EXEC: 2")
+                    await until(lambda: [e["id"] for e in pen.state()["queue"]] == [f"chat:{b}"], what="B queued")
+                    await until(lambda: states(t).get(b) == "queued_pen", what="queued_pen")
+                    await post(c, "/chat/stop", doc="docP01", chat=b)
+                    await until(lambda: pen.state()["queue"] == [], what="B left the queue")
+                    await until(lambda: states(t).get(b) == "stopped", what="stopped")
+                    assert pen.state()["holder"]["id"] == f"chat:{a}"
+                finally:
+                    release(chat_env)
+    run_for(go())
+
+
+def test_phase_events_follow_the_turn(chat_env, monkeypatch):
+    def phases(t, cid):
+        return [f["event"] for f in t.frames if f.get("chat") == cid and f["event"]["kind"] == "phase"]
+
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "docP01", answer=True) as t:
+                try:
+                    point_fake_at(c, monkeypatch)
+                    a, b = await new_chat(c, "docP01", title="Alpha"), await new_chat(c, "docP01", title="Beta")
+                    await post(c, "/chat/send", doc="docP01", chat=a, text="tool")
+                    await chat_idle(c, "docP01", a, 1)
+                    seq = []
+                    for ev in phases(t, a):
+                        if not seq or seq[-1] != ev["phase"]:
+                            seq.append(ev["phase"])
+                    assert seq == ["starting", "thinking", "tool", "writing"]
+                    tool = next(e for e in phases(t, a) if e["phase"] == "tool")
+                    assert tool["text"] == chat.activity_line(
+                        {"type": "tool_use", "name": "Bash", "input": {"command": "dir", "description": "Перевіряю файл"}})
+                    assert tool["pen"] is None and isinstance(tool["since"], int) and tool["since"] > 10**12
+                    since = {e["phase"]: e["since"] for e in phases(t, a)}
+                    assert since["thinking"] >= since["starting"]
+                    # waiting for the pen carries who holds it and the place in line
+                    await post(c, "/chat/send", doc="docP01", chat=a, text="EXECHOLD: 1")
+                    await until(lambda: bridge.pen.get("doc:docP01").state()["holder"], what="A holds")
+                    await post(c, "/chat/send", doc="docP01", chat=b, text="EXEC: 2")
+                    wait = await until(lambda: next((e for e in phases(t, b) if e["phase"] == "pen_wait"), None),
+                                       what="pen_wait phase")
+                    assert wait["pen"] == {"holder": "Alpha", "position": 1}
+                    held = await until(lambda: next((e for e in reversed(phases(t, a)) if e["phase"] == "pen_held"), None),
+                                       what="pen_held phase")
+                    assert held["pen"] is None
+                finally:
+                    release(chat_env)
+    run_for(go())
+
+
+def test_seen_clears_done(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            cid = await new_chat(c, "dA")
+            await post(c, "/chat/send", doc="dA", chat=cid, text="say hi")
+            await chat_idle(c, "dA", cid, 1)
+            rows = {r["id"]: r for r in await chat_list(c, "dA")}
+            assert rows[cid]["state"] == "done_unseen"
+            await post(c, "/chat/seen", doc="dA", chat=cid)
+            assert {r["id"]: r["state"] for r in await chat_list(c, "dA")}[cid] == "idle"
+    run_for(go())
+
+
+def test_undo_note_names_the_later_writer(chat_env, monkeypatch):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "docP01", answer=True):
+                point_fake_at(c, monkeypatch)
+                a, b = await new_chat(c, "docP01", title="Alpha"), await new_chat(c, "docP01", title="Beta")
+                quiet = await new_chat(c, "docP01", title="Quiet")
+                for cid in (a, b):
+                    await post(c, "/chat/send", doc="docP01", chat=cid, text="EXEC: 1")
+                    await chat_idle(c, "docP01", cid, 1)
+                await post(c, "/chat/send", doc="docP01", chat=quiet, text="say hi")
+                await chat_idle(c, "docP01", quiet, 1)
+                undo = {r["id"]: r["undo"] for r in await chat_list(c, "docP01")}
+                assert undo == {a: {"after": "Beta"}, b: "mine", quiet: None}
+    run_for(go())
+
+
+def test_first_message_title_and_pen_changes_push_the_chats_event(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "dA") as t:
+                cid = await new_chat(c, "dA")
+                await post(c, "/chat/send", doc="dA", chat=cid, text="say hello there")
+                await until(lambda: any(r["title"] == "say hello there" for e in t.events if e["kind"] == "chats"
+                                        for r in e["chats"]), what="the title in a chats event")
+                ev = last_chats(t)
+                assert set(ev) >= {"kind", "chats", "pen", "running"} and "writes" not in ev["pen"]
+                assert set(ev["chats"][0]) >= {"id", "title", "updated", "state", "phase", "undo"}
+    run_for(go())

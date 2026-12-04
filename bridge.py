@@ -374,7 +374,7 @@ def _doc_key(conn_id):
     """
     info = PLUGINS.get(conn_id) or {}
     sig = info.get("docSig")
-    return f"doc:{sig}" if sig else conn_id
+    return pen.doc_key(sig) if sig else conn_id
 
 
 def pen_key(conn_id):
@@ -1369,6 +1369,8 @@ def build_app() -> web.Application:
     app.router.add_post("/clear", clear_handler)
     app.router.add_get("/plugin", plugin_ws_handler)
     chat.setup(app, guard=_guard, peers=_chat_peers, tabs=_chat_tabs)
+    if chat.on_pen not in pen.LISTENERS:    # a chat's state follows the pen (waiting, holding)
+        pen.on_change(chat.on_pen)
     return app
 
 

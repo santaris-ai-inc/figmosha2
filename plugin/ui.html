@@ -1102,6 +1102,9 @@ function connect() {
     } else if (msg.type === "abort") {
       // The bridge gave up on this run; code.js marks it so h.ck() throws.
       parent.postMessage({ pluginMessage: { type: "abort", id: msg.id } }, "*");
+    } else if (msg.type === "commit-undo") {
+      // A chat's turn ended while it held the pen: code.js closes the undo step it wrote.
+      parent.postMessage({ pluginMessage: { type: "commit-undo" } }, "*");
     } else if (msg.type === "update") {
       // A newer release (vX.Y.Z tag) than the bridge's VERSION; url = its release page.
       // latest null: the bridge withdrew the offer.

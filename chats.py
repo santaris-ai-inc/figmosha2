@@ -59,6 +59,46 @@ def _entry(cid, title=""):
             "done_at": None, "seen_at": None, "stopped": False, "ok": None}
 
 
+def _needs_you(messages):
+    """The last agent message asks something, or suggests a fact nobody has decided on yet,
+    and the designer has not written since."""
+    for m in reversed(messages):
+        if m.get("from") == "me":
+            return False
+        if m.get("from") == "claude":
+            done = m.get("remembered") if isinstance(m.get("remembered"), dict) else {}
+            fresh = [i for i in range(len(m.get("remember") or [])) if str(i) not in done]
+            return bool(m.get("questions")) or bool(fresh)
+    return False
+
+
+def state_of(entry, messages, live):
+    """One chat's state (spec 4.1): needs_you, error, holding, queued_pen, queued_slot, running,
+    done_unseen, stopped, idle.
+
+    `live` = {busy, holding, pen_wait, slot_wait}. A busy chat is running unless it holds the
+    pen or waits for the pen or a slot (those can only be true of a turn that is on its way)."""
+    if live.get("busy"):
+        if live.get("holding"):
+            return "holding"
+        if live.get("pen_wait"):
+            return "queued_pen"
+        if live.get("slot_wait"):
+            return "queued_slot"
+        return "running"
+    if _needs_you(messages):
+        return "needs_you"
+    last = messages[-1] if messages else None
+    if last and last.get("from") == "system" and last.get("error") is True:
+        return "error"
+    done = entry.get("done_at")
+    if done and done > (entry.get("seen_at") or 0) and not entry.get("stopped") and entry.get("ok") is not False:
+        return "done_unseen"
+    if entry.get("stopped"):
+        return "stopped"
+    return "idle"
+
+
 class Index:
     """The chats of one file. Exactly one live Index per doc: it loads once and save() rewrites
     the whole file, so a second instance would overwrite the first one's changes."""

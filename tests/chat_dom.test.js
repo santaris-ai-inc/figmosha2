@@ -1567,6 +1567,8 @@ async function relay() {
   check("exec sets the busy state on the body", p.d.body.classList.contains("busy"), true);
   p.bridge({ type: "abort", id: "abcdef123456" });
   check("abort goes to code.js", p.of("abort").pop(), { type: "abort", id: "abcdef123456" });
+  p.bridge({ type: "commit-undo" });
+  check("commit-undo goes to code.js", p.of("commit-undo").length, 1);
   p.bridge({ type: "ping" });
   check("ping is answered with pong", p.sentOf("pong").length, 1);
 
