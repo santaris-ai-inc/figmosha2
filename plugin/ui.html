@@ -802,11 +802,13 @@ var ChatsCore = (function () {
     return parts.join(" · ");
   }
 
+  // [12s] under a minute, [1m05] under an hour, [1h05m] from an hour on.
   function clock(ms) {
     var s = Math.max(0, Math.floor((ms || 0) / 1000));
     if (s < 60) return "[" + s + "s]";
-    var r = s % 60;
-    return "[" + Math.floor(s / 60) + "m" + (r < 10 ? "0" : "") + r + "]";
+    var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+    if (s < 3600) return "[" + Math.floor(s / 60) + "m" + pad(s % 60) + "]";
+    return "[" + Math.floor(s / 3600) + "h" + pad(Math.floor(s % 3600 / 60)) + "m]";
   }
 
   function usual(turns) {
@@ -825,9 +827,12 @@ var ChatsCore = (function () {
   }
 
   var STEP_LEAD = { thought: ["◆", "muted"], done: ["✓", "ok"], pen: ["◆", "muted"], error: ["✕", "err"], stopped: ["■", "muted"] };
-  function stepLine(step) {
-    var l = STEP_LEAD[step.k] || STEP_LEAD.done, p = splitText(step.text);
-    return { lead: l[0], verb: p.verb, object: p.object, right: step.ms > 0 ? clock(step.ms) : "[xong]", tone: l[1] };
+  function stepLine(step, tr) {
+    var l = STEP_LEAD[step.k] || STEP_LEAD.done, p = splitText(step.text), right;
+    if (step.k === "error") right = tr("step_error");
+    else if (step.k === "stopped") right = tr("step_stopped");
+    else right = step.ms > 0 ? clock(step.ms) : tr("step_done");
+    return { lead: l[0], verb: p.verb, object: p.object, right: right, tone: l[1] };
   }
 
   var PHASE_LEAD = { pen_wait: ["◷", "warn"], pen_held: ["◆", "muted"] };
@@ -838,15 +843,17 @@ var ChatsCore = (function () {
   }
 
   function mini(chats, conn, tr) {
-    tr = tr || function (k) { return k; };
+    if (typeof tr !== "function") throw new Error("ChatsCore.mini needs tr");
+    var groups = group(chats);
+    var pick = function (key) { return groups.filter(function (g) { return g.key === key; })[0]; };
     var needs = (chats || []).filter(function (c) { return c.state === "needs_you"; });
     if (needs.length) return { ch: "◷", tone: "warn", text: tr("mini_needs", { n: needs.length }) };
     if (conn === "connecting") return { ch: "⠇", tone: "faint", text: tr("mini_connecting") };
     if (conn === "outdated") return { ch: "↻", tone: "warn", text: tr("mini_outdated") };
     if (conn === "offline") return { ch: "✕", tone: "err", text: tr("mini_offline") };
-    var errs = group(chats).filter(function (g) { return g.key === "error"; })[0];
+    var errs = pick("error");
     if (errs) return { ch: "✕", tone: "err", text: tr("mini_err", { title: errs.items[0].title || "" }) };
-    var work = group(chats).filter(function (g) { return g.key === "working"; })[0];
+    var work = pick("working");
     if (work) return { ch: "⠇", tone: "text", text: tr("mini_work", { title: work.items[0].title || "", n: work.items.length }) };
     var done = count(chats, ["done_unseen"]);
     if (done) return { ch: "✓", tone: "ok", text: tr("mini_done", { n: done }) };
@@ -877,6 +884,7 @@ const ICONS = {
 // The bar status line is English in both, as before.
 const I18N = {
   uk: {
+    step_done: "[готово]", step_error: "[помилка]", step_stopped: "[стоп]", long_suffix: "довше, ніж зазвичай",
     sum_chats: "{n} чатів", sum_working: "{n} працюють", sum_needs: "{n} чекають на тебе",
     mini_needs: "{n} чекають на тебе", mini_err: "{title}: помилка", mini_work: "{title} · {n} працюють", mini_done: "{n} готово", mini_ready: "готово до роботи", mini_connecting: "підключаюсь…", mini_outdated: "перезапусти плагін", mini_offline: "міст не відповідає",
     hs_needs_you: "чекає на тебе", hs_error: "помилка", hs_holding: "працює · тримає перо", hs_running: "працює", hs_queued_pen: "чекає на перо", hs_queued_slot: "чекає на чергу", hs_done_unseen: "готово", hs_stopped: "зупинено", hs_idle: "вільний",
@@ -926,6 +934,7 @@ const I18N = {
     ctxGenPrompt: "Склади контекст проєкту для цього файлу за скілом project-context: пройди файл (сторінки, змінні, стилі, компоненти, як названо шари) і запиши короткий конспект у контекст проєкту через h.projectSet. Потім коротко скажи, що записав.",
   },
   en: {
+    step_done: "[done]", step_error: "[error]", step_stopped: "[stopped]", long_suffix: "longer than usual",
     sum_chats: "{n} chats", sum_working: "{n} working", sum_needs: "{n} need you",
     mini_needs: "{n} need you", mini_err: "{title} failed", mini_work: "{title} · {n} working", mini_done: "{n} done", mini_ready: "ready", mini_connecting: "connecting…", mini_outdated: "re-run plugin", mini_offline: "bridge disconnected",
     hs_needs_you: "needs you", hs_error: "error", hs_holding: "working · holds the pen", hs_running: "working", hs_queued_pen: "waiting for the pen", hs_queued_slot: "waiting for a slot", hs_done_unseen: "done", hs_stopped: "stopped", hs_idle: "idle",
@@ -975,6 +984,7 @@ const I18N = {
     ctxGenPrompt: "Draft the project context for this file with the project-context skill: go through the file (pages, variables, styles, components, how layers are named) and write a short summary into the project context with h.projectSet. Then say briefly what you wrote.",
   },
   vi: {
+    step_done: "[xong]", step_error: "[lỗi]", step_stopped: "[dừng]", long_suffix: "lâu hơn thường lệ",
     sum_chats: "{n} chat", sum_working: "{n} đang làm", sum_needs: "{n} cần bạn",
     mini_needs: "{n} chat cần bạn", mini_err: "{title} lỗi", mini_work: "{title} · {n} đang làm", mini_done: "{n} chat xong", mini_ready: "sẵn sàng", mini_connecting: "đang kết nối…", mini_outdated: "chạy lại plugin", mini_offline: "mất kết nối bridge",
     hs_needs_you: "cần bạn", hs_error: "lỗi", hs_holding: "đang làm · giữ bút", hs_running: "đang làm", hs_queued_pen: "chờ bút", hs_queued_slot: "chờ lượt", hs_done_unseen: "xong", hs_stopped: "đã dừng", hs_idle: "rảnh",

@@ -728,35 +728,41 @@ function chatsCoreTests() {
         [tr("sum_chats", { n: 4 }), tr("sum_working", { n: 2 }), tr("sum_needs", { n: 1 })].join(" · "));
   check("clock under a minute", K.clock(12000), "[12s]");
   check("clock over a minute", K.clock(65000), "[1m05]");
+  check("clock edges: 59.999s, 60s, 65 min", [K.clock(59999), K.clock(60000), K.clock(3900000)], ["[59s]", "[1m00]", "[1h05m]"]);
   check("clock zero and negative", [K.clock(0), K.clock(-5)], ["[0s]", "[0s]"]);
   check("usual is the median of done turns", K.usual([t(10e3), t(30e3), t(20e3), stoppedTurn(1e6)]), 20000);
+  check("usual with an even count is the rounded mean of the middle two", K.usual([t(10e3), t(20e3), t(31e3), t(40e3)]), 25500);
   check("usual without done turns", K.usual([stoppedTurn(5)]), 120000);
   check("usual uses only the last 10 done turns", K.usual([t(999e3), ...Array.from({ length: 10 }, () => t(8e3))]), 8000);
   check("long after twice the usual", K.isLong(0, 130001, 20000), true);
   check("not long at twice the floor", K.isLong(0, 120000, 20000), false);
   check("long follows a bigger usual", K.isLong(0, 130001, 90000), false);
 
-  check("step splits verb and object", K.stepLine({ k: "done", text: "Read naming rules", ms: 0 }).verb, "Read");
-  check("step object is the rest", K.stepLine({ k: "done", text: "Read naming rules", ms: 0 }).object, "naming rules");
-  check("done step without time says done", K.stepLine({ k: "done", text: "Read x", ms: 0 }).right, "[xong]");
-  check("step with time shows the clock", K.stepLine({ k: "done", text: "Read x", ms: 4000 }).right, "[4s]");
-  check("step leads and tones", ["thought", "done", "pen", "error", "stopped"].map((k) => { const s = K.stepLine({ k, text: "A b", ms: 1 }); return [s.lead, s.tone]; }),
+  check("step splits verb and object", K.stepLine({ k: "done", text: "Read naming rules", ms: 0 }, tr).verb, "Read");
+  check("step object is the rest", K.stepLine({ k: "done", text: "Read naming rules", ms: 0 }, tr).object, "naming rules");
+  check("done step without time says done", K.stepLine({ k: "done", text: "Read x", ms: 0 }, tr).right, tr("step_done"));
+  check("thought step without time says done", K.stepLine({ k: "thought", text: "Thought x", ms: 0 }, tr).right, tr("step_done"));
+  check("error step says error", K.stepLine({ k: "error", text: "Failed x", ms: 0 }, tr).right, tr("step_error"));
+  check("stopped step says stopped", K.stepLine({ k: "stopped", text: "Stopped x", ms: 3000 }, tr).right, tr("step_stopped"));
+  check("step with time shows the clock", K.stepLine({ k: "done", text: "Read x", ms: 4000 }, tr).right, "[4s]");
+  check("step leads and tones", ["thought", "done", "pen", "error", "stopped"].map((k) => { const s = K.stepLine({ k, text: "A b", ms: 1 }, tr); return [s.lead, s.tone]; }),
         [["◆", "muted"], ["✓", "ok"], ["◆", "muted"], ["✕", "err"], ["■", "muted"]]);
-  check("single word step has an empty object", K.stepLine({ k: "done", text: "Done", ms: 0 }).object, "");
+  check("single word step has an empty object", K.stepLine({ k: "done", text: "Done", ms: 0 }, tr).object, "");
   const live = K.livePhase({ phase: "tool", text: "Reading styles", since: 1000, pen: null }, 5000, 20000);
   check("live phase: clock from since", [live.verb, live.object, live.right, live.long], ["Reading", "styles", "[4s]", false]);
   check("live phase turns long and warm", (({ long, tone }) => [long, tone])(K.livePhase({ phase: "thinking", text: "Thinking", since: 0 }, 130001, 20000)), [true, "warn"]);
   check("pen_wait is a warm waiting line", (({ lead, tone }) => [lead, tone])(K.livePhase({ phase: "pen_wait", text: "Waiting designer", since: 0, pen: { holder: { id: "d", label: "designer" }, position: 1 } }, 1000, 20000)), ["◷", "warn"]);
 
-  check("mini: needs beats error", K.mini([needs, err], "ok").ch, "◷");
-  check("mini: error beats working", K.mini([run, err], "ok").ch, "✕");
-  check("mini: working beats done", K.mini([run, done], "ok").ch, "⠇");
-  check("mini: done beats idle", K.mini([done, idle], "ok").ch, "✓");
+  check("mini: needs beats error", K.mini([needs, err], "ok", tr).ch, "◷");
+  check("mini: error beats working", K.mini([run, err], "ok", tr).ch, "✕");
+  check("mini: working beats done", K.mini([run, done], "ok", tr).ch, "⠇");
+  check("mini: done beats idle", K.mini([done, idle], "ok", tr).ch, "✓");
+  check("mini: tr is required", (() => { try { K.mini([idle], "ok"); return "no throw"; } catch (e) { return "throws"; } })(), "throws");
   check("mini: ready with nothing going on", K.mini([idle], "ok", tr).text, tr("mini_ready"));
-  check("mini: offline when nobody needs you", K.mini([run], "offline").ch, "✕");
-  check("mini: connecting beats error", K.mini([err], "connecting").ch, "⠇");
-  check("mini: outdated asks for a re-run", K.mini([idle], "outdated").ch, "↻");
-  check("mini: needs you beats offline", K.mini([needs], "offline").ch, "◷");
+  check("mini: offline when nobody needs you", K.mini([run], "offline", tr).ch, "✕");
+  check("mini: connecting beats error", K.mini([err], "connecting", tr).ch, "⠇");
+  check("mini: outdated asks for a re-run", K.mini([idle], "outdated", tr).ch, "↻");
+  check("mini: needs you beats offline", K.mini([needs], "offline", tr).ch, "◷");
   check("mini: counts the chats that need you", K.mini([needs, c("n2", "needs_you")], "ok", tr).text, tr("mini_needs", { n: 2 }));
 
   check("headStatus: tone follows the state", ["needs_you", "error", "running", "done_unseen", "idle"].map((s) => K.headStatus(c("x", s), tr).tone),
@@ -767,7 +773,7 @@ function chatsCoreTests() {
   const I = loadI18N();
   truthy("I18N is readable from ui.html", I);
   if (I) {
-    const keys = ["sum_chats", "sum_working", "sum_needs", "mini_needs", "mini_err", "mini_work", "mini_done", "mini_ready", "mini_connecting", "mini_outdated", "mini_offline",
+    const keys = ["sum_chats", "sum_working", "sum_needs", "mini_needs", "mini_err", "mini_work", "mini_done", "mini_ready", "mini_connecting", "mini_outdated", "mini_offline", "step_done", "step_error", "step_stopped", "long_suffix",
                   "hs_needs_you", "hs_error", "hs_holding", "hs_running", "hs_queued_pen", "hs_queued_slot", "hs_done_unseen", "hs_stopped", "hs_idle"];
     for (const lang of ["uk", "en", "vi"]) check(`I18N ${lang} has the ChatsCore texts`, keys.filter((k) => typeof I[lang][k] !== "string"), []);
   }
