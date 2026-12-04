@@ -8,13 +8,14 @@ Times are epoch seconds, like the message stamps in chat.py. This module never i
 import json
 import os
 import re
+import secrets
 import shutil
 import sys
 import time
-import uuid
 from pathlib import Path
 
 CHAT_RE = re.compile(r"^c[0-9a-f]{8}$")
+DOC_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 TITLE_WORDS = 6
 TITLE_MAX = 40
 
@@ -37,8 +38,11 @@ def valid_chat(cid):
     return isinstance(cid, str) and CHAT_RE.match(cid) is not None
 
 
-def new_id():
-    return "c" + uuid.uuid4().hex[:8]
+def new_id(taken=()):
+    while True:
+        cid = "c" + secrets.token_hex(4)
+        if cid not in taken:
+            return cid
 
 
 def title_from(text):
@@ -56,12 +60,18 @@ def _entry(cid, title=""):
 
 
 class Index:
+    """The chats of one file. Exactly one live Index per doc: it loads once and save() rewrites
+    the whole file, so a second instance would overwrite the first one's changes."""
+
     def __init__(self, data_dir, doc):
+        if not isinstance(doc, str) or not DOC_RE.match(doc):
+            raise ValueError(f"bad doc id: {doc!r}")
         self.data_dir = Path(data_dir)
         self.doc = doc
         self.chats = []
         self.current = None
         self._load()
+        self.ensure()
 
     # paths
     @property
@@ -106,7 +116,10 @@ class Index:
         if not legacy.exists():
             return
         if self.chats:      # interrupted after the index was written: only the tail is left
-            cid = min(self.chats, key=lambda c: c["created"])["id"]
+            cid = min(self.chats, key=lambda c: c.get("created", 0))["id"]
+            if not self.history_file(cid).exists():
+                self.dir.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(legacy, self.history_file(cid))
         else:
             cid = next((p.stem for p in sorted(self.dir.glob("c*.json")) if valid_chat(p.stem)), None) \
                 if self.dir.is_dir() else None
@@ -128,23 +141,33 @@ class Index:
         except OSError:
             pass
 
-    def _rename_sessions(self, cid):
+    def _rename_sessions(self, cid, drop=None):
+        """Move the bare-doc session key onto the chat, or (drop=key) forget a deleted chat's key."""
         for f in sorted(self.data_dir.glob("sessions*.json")):
             data = _read_json(f, {})
-            if isinstance(data, dict) and self.doc in data:
+            if not isinstance(data, dict):
+                continue
+            if drop:
+                if drop not in data:
+                    continue
+                del data[drop]
+            elif self.doc in data:
                 sid = data.pop(self.doc)
                 data.setdefault(f"{self.doc}:{cid}", sid)
-                try:
-                    _write_json(f, data)
-                except OSError as e:
-                    print(f"[chats] cannot save {f.name}: {e!r}", file=sys.stderr, flush=True)
+            else:
+                continue
+            try:
+                _write_json(f, data)
+            except OSError as e:
+                print(f"[chats] cannot save {f.name}: {e!r}", file=sys.stderr, flush=True)
 
     # chats
     def get(self, cid):
         return next((c for c in self.chats if c["id"] == cid), None) if valid_chat(cid) else None
 
     def create(self, title=""):
-        e = _entry(new_id(), title)
+        self.ensure()
+        e = _entry(new_id({c["id"] for c in self.chats}), title)
         self.chats.insert(0, e)
         self.current = e["id"]
         self.save()
@@ -168,6 +191,7 @@ class Index:
             pass
         if self.current == cid:
             self.current = self.chats[0]["id"] if self.chats else None
+        self._rename_sessions(None, drop=f"{self.doc}:{cid}")
         self.save()
         return True
 

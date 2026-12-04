@@ -37,7 +37,7 @@ from pathlib import Path
 from aiohttp import web
 
 import project
-from chats import _write_json
+from chats import DOC_RE, _read_json, _write_json
 
 HERE = Path(__file__).resolve().parent
 
@@ -61,7 +61,6 @@ _peers = lambda doc: []          # noqa: E731  doc -> [(ws, file name)]
 _tabs = lambda: []               # noqa: E731  every plugin tab with a file id: [(ws, doc)]
 _guard = None
 
-DOC_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 UPLOAD_RE = re.compile(r"^[a-f0-9]{32}\.(png|jpg|gif|webp)$")
 DATA_URL_RE = re.compile(r"^data:image/(png|jpeg|jpg|gif|webp);base64,([A-Za-z0-9+/=\s]+)$")
 BLOCK_RE = re.compile(r"```(actions|questions)[ \t]*\r?\n(.*?)```[ \t]*", re.S)
@@ -376,13 +375,6 @@ def activity_line(block):
 
 
 # ─── storage ──────────────────────────────────────────────────────────────
-
-def _read_json(path, default):
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return default
-
 
 def _sessions_file(provider="claude"):
     """claude keeps the old sessions.json; codex keeps its thread ids in sessions-codex.json."""

@@ -2242,3 +2242,40 @@ def test_bad_chat_ids_are_refused():
     assert not chats.valid_chat("../x") and not chats.valid_chat("C12345678") and not chats.valid_chat(None)
     with pytest.raises(ValueError):
         chats.Index(Path("/nonexistent"), "d").history_file("../x")
+
+
+def test_create_before_ensure_never_drops_legacy_history(chat_env):
+    doc, msgs = _legacy("dE")
+    ix = chats.Index(chat.DATA_DIR, doc)
+    ix.create("new")
+    ix.ensure()
+    held = [c["id"] for c in ix.chats
+            if ix.history_file(c["id"]).exists()
+            and json.loads(ix.history_file(c["id"]).read_text())["messages"] == msgs]
+    assert len(held) == 1
+
+
+def test_tail_of_migration_copies_when_history_is_missing(chat_env):
+    doc, msgs = _legacy("dT")
+    ix = chats.Index(chat.DATA_DIR, doc)
+    ix.create("x")          # an index with a chat, legacy file still present, no history file
+    (chat.DATA_DIR / "history" / f"{doc}.json").write_text(json.dumps({"messages": msgs}))
+    cid = ix.chats[0]["id"]
+    assert not ix.history_file(cid).exists()
+    ix.ensure()
+    assert json.loads(ix.history_file(cid).read_text())["messages"] == msgs
+
+
+def test_delete_forgets_the_chats_sessions(chat_env):
+    ix = chats.Index(chat.DATA_DIR, "dS")
+    a = ix.create("a")
+    for name in ("sessions.json", "sessions-codex.json"):
+        chat._write_json(chat.DATA_DIR / name, {f"dS:{a['id']}": "S", "dS:c00000000": "K"})
+    ix.delete(a["id"])
+    for name in ("sessions.json", "sessions-codex.json"):
+        assert json.loads((chat.DATA_DIR / name).read_text()) == {"dS:c00000000": "K"}
+
+
+def test_bad_doc_is_refused(chat_env):
+    with pytest.raises(ValueError):
+        chats.Index(chat.DATA_DIR, "../x")
