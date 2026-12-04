@@ -1191,6 +1191,9 @@ def _files_payload():
                          "for_s": int(time.time() - running["since"])} if running else None),
             "waiting": [w["agent"] or "?" for w in q.get("waiting", [])],
         }
+        pen_state = pen.get(pen_key(cid)).state()
+        pen_state.pop("writes", None)
+        entry["pen"] = pen_state
         chat_state = chat.status_of(i.get("docSig")) if i.get("docSig") else None
         if chat_state is not None:
             entry["chat"] = chat_state

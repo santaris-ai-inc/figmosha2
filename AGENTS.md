@@ -74,6 +74,13 @@ agents) run **one after another, never interleaved**, and callers on *different*
 each other. The lock belongs to the document, not the connection: one file open in two tabs is one
 queue.
 
+**The pen.** A write `exec` also needs the file's **pen**: one holder at a time, the rest wait in line.
+A terminal exec takes the pen for that call and gives it back; a chat agent (`chat:<id>`) keeps it for its whole turn.
+`503 pen busy` means someone else is editing and **nothing ran** — send the same command again to keep your place;
+`409` with `"pen": "granted"` means you now hold it but the file changed while you waited — re-read, then resend.
+`--parallel` reads never need the pen. (`503 file busy` above is the lock itself, e.g. behind an abandoned run.)
+`/status` and `targets` show the holder and the line.
+
 **Several agents at once — name yourself and bound your wait:**
 
 ```bash

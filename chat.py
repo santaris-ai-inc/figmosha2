@@ -108,6 +108,10 @@ A message may start with [Designer's view: ...]: the page and the selection when
 sent it. "This", "here" and "it" mean that selection. It is a pointer, not a limit:
 read and change anything else in the file (variables, styles, components, other
 pages) as the task needs.
+Other chats may work on this file at the same time. Only one of you can change it at once
+(the pen). If figmosha.py says "pen busy", nothing ran: run the same command again to keep
+your place. If it says you now hold the pen, the file changed while you waited: re-read what
+you need before you change it.
 """
 
 # The designer's page and selection, sent by the plugin with each message (docs/CHAT.md,

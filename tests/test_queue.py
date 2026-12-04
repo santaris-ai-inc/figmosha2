@@ -379,3 +379,24 @@ def test_caller_granted_then_found_gone_leaves_no_trace():
         finally:
             await c.close()
     run(go())
+
+
+def test_status_shows_the_pen_holder_and_queue():
+    async def go():
+        c = await make_client()
+        async with GatedPlugin(c) as p:
+            await hello(p, "A", "doc-a")
+            pen = pen_of("doc-a")
+            assert await pen.acquire(CHAT1, CHAT1, 0)
+            waiter = asyncio.create_task(pen.acquire(CHAT2, CHAT2, 5))
+            await until(lambda: pen.state()["queue"], what="chat 2 queued")
+            files = (await (await c.get("/status")).json())["files"]
+            st = files[0]["pen"]
+            assert st["holder"]["label"] == CHAT1
+            assert [e["label"] for e in st["queue"]] == [CHAT2]
+            assert "writes" not in st
+            pen.release(CHAT1)
+            await waiter
+            pen.release(CHAT2)
+        await c.close()
+    run(go())

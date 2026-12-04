@@ -2139,3 +2139,7 @@ def test_a_skill_command_runs_with_the_selection(chat_env):
         assert text.startswith("/status-bar on the selection")           # the command first
         assert '"Card" FRAME 2:2' in text                                 # the selection with it
     run(go())
+
+
+def test_system_prompt_explains_the_pen():
+    assert "pen busy" in chat.SYSTEM_PROMPT and "re-read" in chat.SYSTEM_PROMPT
