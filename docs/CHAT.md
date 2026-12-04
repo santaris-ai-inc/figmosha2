@@ -289,7 +289,7 @@ Pushed over the plugin WebSocket, only to tabs whose docSig is that file
 
     {"type": "chat", "doc": "<docSig>", "chat": "<chat id>", "event": {...}}
 
-Events of one chat (`message`, `busy`, `activity`, `delta`, `commands`, `history`) carry its `chat`.
+Events of one chat (`message`, `busy`, `activity`, `delta`, `commands`, `history`, `phase`) carry its `chat`.
 `chats` and `settings` are about the file, so they have no `chat`.
 
 | kind | fields | when |
@@ -299,7 +299,8 @@ Events of one chat (`message`, `busy`, `activity`, `delta`, `commands`, `history
 | `activity` | `text` | a tool call starts (stored entries also have `t`) |
 | `delta` | `text` | streamed text of the current reply |
 | `commands` | `commands` | Claude's command list changed |
-| `chats` | `current, chats` | the list changed (new, rename, delete, seen), or an answer to `chat-list` |
+| `chats` | `current, chats, pen, running` | the list changed (new, rename, delete, seen), a chat changed state or phase, the pen changed hands or line, or an answer to `chat-list`. Sent only when the content differs from the last one. See below |
+| `phase` | `phase, text, since, pen` | what one chat's turn is doing, see below |
 | `settings` | `providers, settings, models, commands, error?` | the agent settings changed, a recheck, or an answer to `chat-settings`. Sent to every tab, each with its own doc |
 
 Socket messages from the plugin for the settings: `{type: "chat-settings"}` (get, answer to the
@@ -322,6 +323,48 @@ Socket messages for chats, all with an optional `chat` (missing = the current ch
 | `chat-seen` | `chat` | `chats` event |
 
 A bad `chat` id is a `refused` event with the error above.
+
+### `chats`
+
+`chats` is `[{id, title, updated, state, phase, undo}]` in the file's order. `current` is the
+current chat id. `pen` is the file's pen without its write log: `{holder, queue}`, with
+`holder` = `{id, label}` or null and `queue` = `[{id, label}]`. `running` is how many chats have
+a turn on that is not waiting for a run slot. (`GET /chat/list` stays the plain list of
+`chats.Index` entries.)
+
+`state` is one code per chat. A busy chat takes the first of: `holding` (it holds the pen),
+`queued_pen` (it waits for the pen), `queued_slot` (it waits for a run slot; at most
+`MAX_RUNNING` = 3 turns run at once in a file), `running`. An idle chat takes the first of:
+`needs_you` (the last agent message has a question or an undecided fact to remember, and you
+have not written since), `error` (the last message is an error), `done_unseen` (a turn finished
+after `seen_at`, not stopped, not failed), `stopped`, `idle`.
+
+`undo` is `"mine"` when the chat's last turn wrote and nobody wrote after it, `{after: label}`
+when someone did (`label` is the other chat's title, or `terminal`), and null when that turn did
+not write.
+
+### `phase`
+
+`{phase, text, since, pen}` for one chat. `phase` is null when the turn ends, else one of
+`stopping`, `pen_wait`, `pen_held`, `tool`, `writing`, `thinking`, `starting` (first match of
+that order; the last four are the agent's own stage). `text` is the tool's activity line for
+`tool` and `pen_held`, else empty. `since` is the epoch ms when the phase code began (it does
+not move when only the text changes). `pen` is `{holder, position}` (the holder's label and the
+1-based place in line) for `pen_wait`, else null. It is pushed only when the code, the text or
+the pen line changed.
+
+### The pen
+
+A file has one pen: one writer at a time, first come first served. A chat holds it from its
+first write exec to the end of its turn; the codes above come from it. The contract for
+agents (503 `pen busy`, 409 `pen: granted`, how long to wait) is in AGENTS.md, and the code is
+`pen.py`; it is not repeated here.
+
+### `commit-undo`
+
+When a turn that held the pen ends, the bridge sends every tab of the file a plain socket
+message `{"type": "commit-undo"}` (not a `chat` event). The plugin calls `figma.commitUndo()`,
+so the turn's writes are one undo step and the next writer starts a new one.
 
 Activity is kept only while busy (last 30) and cleared when the turn ends.
 

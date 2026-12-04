@@ -10,6 +10,29 @@ code it started with, so new helpers won't exist until you do. If
 
 ## [Unreleased]
 
+### Added
+
+- **Several chats in one file, one agent session each.** Every chat has its own history and
+  its own agent process; chats are made, renamed, deleted and marked seen over HTTP
+  (`/chat/new`, `/chat/rename`, `/chat/delete`, `/chat/seen`, `/chat/list`) and the socket.
+  A missing `chat` means the file's current chat, so older callers keep working.
+- **The pen: one writer per file.** An exec that writes goes through the file's pen. A chat
+  keeps the pen for its whole turn; a terminal agent keeps it for one exec. A caller that must
+  wait gets 503 `pen busy` (nothing ran; send it again to keep the place in line), and one that
+  waited and then got the pen gets 409 `pen: granted` (the file changed meanwhile, re-read and
+  send again). `/status` and `targets` show the holder and the line. See AGENTS.md.
+- **At most 3 chats run at once** in a file; the next ones wait for a slot.
+- **Chat states and turn phases.** Live events `chats` (the list with each chat's state, phase
+  and undo, the pen and the number running) and `phase` (what the turn is doing, and who it
+  waits behind). See docs/CHAT.md, Live events.
+- **One undo step per turn.** After a turn that held the pen the bridge sends `commit-undo`,
+  and the plugin calls `figma.commitUndo()`, so one Cmd+Z takes back one turn.
+
+### Changed
+
+- **The history moves to `history/<doc>/`**, one folder per file with an index and one file per
+  chat. The old single history is migrated once and is never dropped.
+
 ## [2.9.0] — 2026-12-01
 
 ### Added
