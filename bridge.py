@@ -839,18 +839,33 @@ async def exec_handler(request: web.Request) -> web.Response:
     key = _doc_key(conn_id)
     p = pen.get(pen_key(conn_id))
     is_chat = bool(agent and CHAT_AGENT.match(agent))
-    who = agent if is_chat else "exec:" + uuid.uuid4().hex
-    label = chat.label_of((info.get("docSig") or ""), agent) if is_chat else (agent or "terminal")
-    # A chat holds the pen across its execs; it waits one try at a time and
-    # polls again, so it never sits on a request longer than PEN_TRY.
-    wait = min(queue_timeout, pen.PEN_TRY) if is_chat else queue_timeout
+    # A chat keeps the pen for its whole turn on its OWN file only. On any other file its exec is
+    # one-shot, like a terminal's: take, run, give back.
+    own_doc = chat.doc_of_agent(agent) if is_chat else None
+    keeps = bool(own_doc and p.key == pen.doc_key(own_doc))
+    cid = agent.split(":", 1)[1] if keeps else None
+    if keeps and not chat.turn_on(own_doc, cid):
+        return _turn_over()
+    # A named terminal keeps its place in line between tries; an unnamed one is one-shot.
+    if keeps:
+        who = agent
+    elif is_chat:
+        who = "exec:" + uuid.uuid4().hex
+    else:
+        who = "exec:" + agent if agent else "exec:" + uuid.uuid4().hex
+    label = (chat.label_of(own_doc or (info.get("docSig") or ""), agent) if is_chat
+             else (agent or "terminal"))
+    # A chat waits one try at a time and polls again, so it never sits on a request longer than PEN_TRY.
+    wait = min(queue_timeout, pen.PEN_TRY) if keeps else queue_timeout
     holder = p.holder
-    waited = is_chat and (
+    waited = keeps and (
         (holder is not None and holder["id"] != who)
         or (p.reserved is not None and p.reserved != who)
         or any(e["id"] == who for e in p.queue))
     before = holder["label"] if holder else "another caller"
     granted = False
+    over = False
+    writes0 = p.nwrites
     # Visible in /status from the moment it queues for the pen, not only for the lock.
     q = QUEUE.setdefault(key, {"waiting": [], "running": None})
     me = {"agent": agent, "since": time.time()}
@@ -859,14 +874,15 @@ async def exec_handler(request: web.Request) -> web.Response:
         had = holder is not None and holder["id"] == who
         # In slices: without handler cancellation a caller that hung up is not
         # told, so it must be noticed here or it would be granted the pen.
-        left = wait
+        deadline = time.monotonic() + wait
         while True:
-            step = min(PEN_SLICE, left)
+            step = max(0.0, min(PEN_SLICE, deadline - time.monotonic()))
             granted = await p.acquire(who, label, step)
-            left -= step
-            if granted or left <= 0:
+            if granted or time.monotonic() >= deadline:
                 break
             if _gone(request):
+                break
+            if keeps and not chat.turn_on(own_doc, cid):
                 break
         if _gone(request):
             if granted and not had:
@@ -876,13 +892,20 @@ async def exec_handler(request: web.Request) -> web.Response:
             print("[pen] caller left while waiting for the pen")
             return web.json_response({"ok": False, "error": "caller disconnected"},
                                      status=499)
+        if keeps and not chat.turn_on(own_doc, cid):
+            over = True      # the turn ended while it waited (stop, delete, end): never the holder
+            if granted:
+                p.release(who)
+            p.leave(who)
+            return _turn_over()
         if not granted:
             st = p.state()
             now = (st["holder"] or {}).get("label") or "another caller"
+            again = ("send the same command again to keep your place in line" if keeps or agent
+                     else "send it again")
             return web.json_response({
                 "ok": False,
-                "error": (f"pen busy: {now} is editing this file. Nothing was run; "
-                          f"send the same command again to keep your place in line."),
+                "error": (f"pen busy: {now} is editing this file. Nothing was run; {again}."),
                 "pen": st,
             }, status=503)
         if waited:
@@ -896,11 +919,20 @@ async def exec_handler(request: web.Request) -> web.Response:
     finally:
         if me in q["waiting"]:   # every exit that did not reach _run_locked
             q["waiting"].remove(me)
-        if not is_chat:
+        if not keeps and not over:
             if granted:
                 p.release(who)
-            else:
-                p.leave(who)
+            elif not (agent and not is_chat):
+                p.leave(who)      # a named terminal keeps its place for PEN_KEEP
+            doc = info.get("docSig")
+            if granted and doc and p.nwrites != writes0:
+                # it wrote and the pen goes back: every tab closes that step of undo
+                await chat.commit_undo(doc)
+
+
+def _turn_over():
+    return web.json_response(
+        {"ok": False, "error": "This chat's turn is over: nothing ran."}, status=409)
 
 
 async def _run_locked(request, key, agent, target_ws, conn_id, code, timeout,
@@ -1193,7 +1225,7 @@ def _files_payload():
                          "for_s": int(time.time() - running["since"])} if running else None),
             "waiting": [w["agent"] or "?" for w in q.get("waiting", [])],
         }
-        pen_state = pen.get(pen_key(cid)).state()
+        pen_state = (pen.PENS.get(pen_key(cid)) or pen.Pen(pen_key(cid))).state()
         pen_state.pop("writes", None)
         entry["pen"] = pen_state
         chat_state = chat.status_of(i.get("docSig")) if i.get("docSig") else None
@@ -1256,8 +1288,20 @@ async def clear_handler(request: web.Request) -> web.Response:
     dropped = [r for r, o in list(ABANDONED.items()) if o.get("doc", o.get("conn")) == doc]
     for r in dropped:
         ABANDONED.pop(r, None)
-    return web.json_response({"ok": True, "cleared": [r[:8] for r in dropped],
-                              "file": info.get("name")})
+    # a pen held by a chat that has no turn running is an orphan: free it
+    freed = None
+    p = pen.PENS.get(pen_key(conn_id))
+    h = p.holder if p else None
+    if h and CHAT_AGENT.match(h["id"]):
+        own = chat.doc_of_agent(h["id"])
+        if not (own and chat.turn_on(own, h["id"].split(":", 1)[1])):
+            freed = h["label"]
+            p.release(h["id"])
+            p.leave(h["id"])
+    out = {"ok": True, "cleared": [r[:8] for r in dropped], "file": info.get("name")}
+    if freed:
+        out["pen_freed"] = freed
+    return web.json_response(out)
 
 
 async def targets_handler(request: web.Request) -> web.Response:

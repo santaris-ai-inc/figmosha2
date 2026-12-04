@@ -75,9 +75,13 @@ each other. The lock belongs to the document, not the connection: one file open 
 queue.
 
 **The pen.** Any exec without `--parallel` needs the file's **pen**: one holder at a time, the rest wait in line.
-A terminal exec takes the pen for that call and gives it back; a chat agent (`chat:<id>`) keeps it for its whole turn.
+A terminal exec takes the pen for that call and gives it back; a chat agent (`chat:<id>`) keeps it for its whole
+turn, on its **own** file only (an exec by a chat on another file is one-shot, like a terminal's).
 - `503 pen busy` — someone else is editing; **nothing ran**. The body's `pen` has the holder and the queue.
-  Send the same command again to keep your place.
+  Send the same command again within 30 s to keep your place: that holds for chats and for **named** agents
+  (`-A` / `FIGMOSHA_AGENT`); an unnamed terminal exec goes to the back each time.
+- `409` with `"error": "This chat's turn is over: nothing ran."` — a chat agent exec'd when its turn was not
+  running (stopped, finished, deleted). The pen was not touched; do not retry.
 - `409` with `"pen": "granted"` — only for a chat agent that had to wait: it now holds the pen, but the file
   changed meanwhile. Re-read what you need, then resend.
 - `499` — the caller hung up while waiting; nothing ran.

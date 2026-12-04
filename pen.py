@@ -32,6 +32,7 @@ class Pen:
         self.holder: Optional[dict] = None
         self.queue: list = []          # {id, label, waiter, absent_until}
         self.writes: list = []
+        self.nwrites = 0
         self.reserved: Optional[str] = None
         self._timer = None
         self._last = None              # the state listeners last heard about
@@ -103,9 +104,9 @@ class Pen:
     def _notify(self):
         st = self.state()
         seen = (st["holder"] and (st["holder"]["id"], st["holder"]["label"]),
-                tuple((e["id"], e["label"]) for e in st["queue"]))
+                tuple((e["id"], e["label"]) for e in st["queue"]), self.nwrites)
         if seen == self._last:
-            return   # nothing a listener can see has changed (writes do not count)
+            return   # nothing a listener can see has changed
         self._last = seen
         for fn in list(LISTENERS):
             try:
@@ -131,28 +132,34 @@ class Pen:
             self.queue.append(entry)
         entry["label"] = label
         entry["absent_until"] = None
-        old = entry["waiter"]
-        if old is not None and not old.done():
-            old.set_result(False)   # a second acquire by the same id replaces the first
-        fut = asyncio.get_running_loop().create_future()
-        entry["waiter"] = fut
+        fut = entry["waiter"]
+        if fut is None or fut.done():
+            fut = asyncio.get_running_loop().create_future()
+            entry["waiter"] = fut
+            entry["n"] = 0
+        entry["n"] += 1   # a second acquire by the same id shares the first one's future
         self._notify()
         try:
-            return await asyncio.wait_for(fut, wait)
+            return await asyncio.wait_for(asyncio.shield(fut), wait)
         except asyncio.TimeoutError:
+            entry["n"] -= 1
             if self.holder and self.holder["id"] == who:
-                self.release(who)   # granted just as the wait ran out: hand it back
+                if entry["n"] <= 0:
+                    self.release(who)   # granted just as the wait ran out: hand it back
                 return False
-            if entry in self.queue and entry["waiter"] is fut:
+            if entry["n"] <= 0 and entry in self.queue and entry["waiter"] is fut:
+                fut.cancel()
                 entry["waiter"] = None
                 entry["absent_until"] = time.monotonic() + PEN_KEEP
                 self._schedule()
                 self._notify()
             return False
         except asyncio.CancelledError:
-            if self.holder and self.holder["id"] == who:
-                self.release(who)   # granted just as the caller left
-            self.leave(who)
+            entry["n"] -= 1
+            if entry["n"] <= 0:
+                if self.holder and self.holder["id"] == who:
+                    self.release(who)   # granted just as the caller left
+                self.leave(who)
             raise
 
     def release(self, who: str) -> bool:
@@ -178,6 +185,8 @@ class Pen:
     def wrote(self, who: str) -> None:
         self.writes.append({"id": who, "t": time.time()})
         del self.writes[:-WRITES_KEEP]
+        self.nwrites += 1
+        self._notify()   # a write changes what a chat's undo can do
 
     def state(self) -> dict:
         self._prune()

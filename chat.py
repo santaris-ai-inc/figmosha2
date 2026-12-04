@@ -1120,7 +1120,7 @@ class Session:
         self.proc = await asyncio.create_subprocess_exec(
             *argv, cwd=str(WORKDIR), env=env,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE, limit=64 * 1024 * 1024)
+            stderr=asyncio.subprocess.PIPE, limit=64 * 1024 * 1024, **_GROUP)
         self.reader = asyncio.create_task(self._read(self.proc))
 
     async def _write(self, obj):
@@ -1375,19 +1375,21 @@ class Session:
 
     def _hand_back_pen(self):
         """The turn is over: give the pen back and leave its line. True when the chat held it."""
-        p = pen.get(pen.doc_key(self.doc))
-        held = p.release(self.agent)
-        p.leave(self.agent)
+        mine = pen.get(pen.doc_key(self.doc))
+        held = mine.release(self.agent)
+        mine.leave(self.agent)
+        for p in list(pen.PENS.values()):     # never a line or a hold on any other file either
+            p.release(self.agent)
+            p.leave(self.agent)
         return held
+
+    def turn_on(self):
+        """A turn is running and may exec: picked up, not stopping."""
+        return self.busy and self.picked and not self.stopping
 
     async def _commit_undo(self):
         """The pen changes hands: every tab closes the undo step the finished turn wrote."""
-        msg = json.dumps({"type": "commit-undo"})
-        for ws, _ in _peers(self.doc):
-            try:
-                await ws.send_str(msg)
-            except Exception:
-                pass
+        await commit_undo(self.doc)
 
     async def _do_turn(self, job):
         """The agent's turn for one message. Returns the error or None."""
@@ -1479,10 +1481,7 @@ class Session:
         except asyncio.TimeoutError:
             proc = self.proc
             if proc is not None and proc.returncode is None:
-                try:
-                    proc.kill()
-                except ProcessLookupError:
-                    pass
+                _signal_tree(proc, kill=True)     # its Bash children too
             try:
                 await asyncio.wait_for(asyncio.shield(turn), 5)
             except asyncio.TimeoutError:
@@ -1668,7 +1667,7 @@ class Session:
         elif t == "turn.completed":
             self._end_turn(None)
 
-    async def close(self):
+    async def close(self, deleting=False):
         was_busy = self.busy
         for task in (self.worker,):
             if task:
@@ -1692,19 +1691,21 @@ class Session:
             try:
                 await asyncio.wait_for(proc.wait(), 2)
             except asyncio.TimeoutError:
-                try:
-                    proc.kill()
-                except ProcessLookupError:
-                    pass
+                _signal_tree(proc, kill=True)
                 await proc.wait()
+            else:
+                _signal_tree(proc, kill=True)     # a Bash child may outlive the agent
         if self.reader:
             try:
                 await asyncio.wait_for(self.reader, 2)
             except (asyncio.TimeoutError, asyncio.CancelledError):
                 pass
+        if self._hand_back_pen():   # nobody is left to write: the step it wrote closes
+            await self._commit_undo()
         if was_busy:          # the next bridge starts idle: say why the answer is missing
             self.busy = False
-            await self.add("system", self.t("bridge_down"), error=True)
+            if not deleting:
+                await self.add("system", self.t("bridge_down"), error=True)
 
 
 # Codex from npm is a wrapper (node codex.js, or codex.cmd) that runs the native binary as a
@@ -2104,11 +2105,32 @@ async def notify(doc):
         await _push_doc(doc, ev)
 
 
+def doc_of_agent(agent):
+    """The document a chat agent ("chat:<id>") belongs to, None when it has no session."""
+    return next((s.doc for s in SESSIONS.values() if s.agent == agent), None)
+
+
+def turn_on(doc, cid):
+    """True while that chat runs a turn that may exec (not stopping, not deleted)."""
+    s = SESSIONS.get((doc, cid))
+    return bool(s and s.turn_on())
+
+
+async def commit_undo(doc):
+    """The pen changes hands: every tab of the file closes the undo step the last writer made."""
+    msg = json.dumps({"type": "commit-undo"})
+    for ws, _ in _peers(doc):
+        try:
+            await ws.send_str(msg)
+        except Exception:
+            pass
+
+
 def on_pen(key, state):
     """pen.on_change: the pen of some document changed hands or line. Chats waiting for it, or
-    holding it, change phase; the list changes state."""
+    holding it, change phase; the list changes state (also for a terminal holder, with no chat open)."""
     doc = pen.doc_of(key)
-    if doc is None or not any(d == doc for d, _ in SESSIONS):
+    if doc is None or not (any(d == doc for d, _ in SESSIONS) or _peers(doc)):
         return
 
     async def push():
@@ -2157,7 +2179,7 @@ async def manage(doc, op, body):
         ix.delete(cid)
         if s is not None:
             await s.stop()
-            await s.close()
+            await s.close(deleting=True)
     elif op == "seen":
         ix.mark_seen(cid)
     ev = chats_event(doc)

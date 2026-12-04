@@ -6,6 +6,8 @@ import asyncio
 import json
 
 import bridge
+import chat
+import pytest
 from aiohttp.test_utils import TestClient, TestServer
 from test_bridge import FakePlugin, make_client, run
 
@@ -193,6 +195,25 @@ CHAT2 = "chat:c2bbbbbbb"
 
 def pen_of(sig):
     return bridge.pen.get(f"doc:{sig}")
+
+
+LIVE = {}      # chat agent -> [its document, whether its turn is on]
+
+
+def live_chat(agent, doc="doc-a", on=True):
+    LIVE[agent] = [doc, on]
+
+
+@pytest.fixture(autouse=True)
+def chats(monkeypatch):
+    """Chat agents that belong to a file, with a turn the test switches on and off."""
+    LIVE.clear()
+    live_chat(CHAT1)
+    live_chat(CHAT2)
+    monkeypatch.setattr(chat, "doc_of_agent", lambda a: (LIVE.get(a) or [None])[0])
+    monkeypatch.setattr(chat, "turn_on", lambda d, c: (LIVE.get("chat:" + c) or [None, False])[1])
+    yield
+    LIVE.clear()
 
 
 def test_chat_keeps_the_pen_between_its_execs():
@@ -398,5 +419,143 @@ def test_status_shows_the_pen_holder_and_queue():
             pen.release(CHAT1)
             await waiter
             pen.release(CHAT2)
+        await c.close()
+    run(go())
+
+
+# ─── a chat's pen is its own file's, and its turn's ──────────────────
+def test_chat_exec_on_another_file_is_one_shot():
+    async def go():
+        c = await make_client()
+        async with GatedPlugin(c) as a, GatedPlugin(c) as b:
+            await hello(a, "A", "doc-a")
+            await hello(b, "B", "doc-b")
+            job = asyncio.create_task(post(c, code="other", agent=CHAT1, target="B"))
+            await until(lambda: len(b.held) == 1, what="exec on B")
+            await b.release()
+            assert (await job).status == 200
+            assert pen_of("doc-b").state()["holder"] is None
+            job = asyncio.create_task(post(c, code="own", agent=CHAT1, target="A"))
+            await until(lambda: len(a.held) == 1, what="exec on A")
+            await a.release()
+            assert (await job).status == 200
+            assert pen_of("doc-a").state()["holder"]["id"] == CHAT1   # kept for the turn
+        await c.close()
+    run(go())
+
+
+def test_chat_exec_without_a_running_turn_is_refused():
+    async def go():
+        c = await make_client()
+        async with GatedPlugin(c) as p:
+            await hello(p, "A", "doc-a")
+            live_chat(CHAT1, on=False)
+            r = await post(c, code="late", agent=CHAT1)
+            body = await r.json()
+            assert r.status == 409 and "turn is over" in body["error"]
+            await settle()
+            assert p.seen_codes == [] and pen_of("doc-a").state()["holder"] is None
+            assert pen_of("doc-a").state()["queue"] == []
+        await c.close()
+    run(go())
+
+
+def test_chat_waiting_for_the_pen_when_its_turn_ends_never_holds_it():
+    async def go():
+        c = await make_client()
+        old, bridge.PEN_SLICE = bridge.PEN_SLICE, 0.02
+        try:
+            async with GatedPlugin(c) as p:
+                await hello(p, "A", "doc-a")
+                pen = pen_of("doc-a")
+                assert await pen.acquire(CHAT2, CHAT2, 0)
+                job = asyncio.create_task(post(c, code="W", agent=CHAT1, queue_timeout=5))
+                await until(lambda: [e["id"] for e in pen.state()["queue"]] == [CHAT1], what="queued")
+                live_chat(CHAT1, on=False)                  # stopped while it waited
+                r = await asyncio.wait_for(job, 3)
+                assert r.status == 409 and "turn is over" in (await r.json())["error"]
+                assert pen.state()["queue"] == [] and pen.state()["holder"]["id"] == CHAT2
+                pen.release(CHAT2)
+                assert pen.state()["holder"] is None        # nobody was behind it
+                assert p.seen_codes == []
+        finally:
+            bridge.PEN_SLICE = old
+            await c.close()
+    run(go())
+
+
+def test_exec_of_a_deleted_chat_does_not_keep_the_pen():
+    async def go():
+        c = await make_client()
+        async with GatedPlugin(c) as p:
+            await hello(p, "A", "doc-a")
+            LIVE.pop(CHAT1)                                  # its session is gone
+            job = asyncio.create_task(post(c, code="x", agent=CHAT1))
+            await until(lambda: len(p.held) == 1, what="exec")
+            await p.release()
+            assert (await job).status == 200
+            assert pen_of("doc-a").state()["holder"] is None
+        await c.close()
+    run(go())
+
+
+def test_clear_frees_a_pen_held_by_a_chat_with_no_turn():
+    async def go():
+        c = await make_client()
+        async with GatedPlugin(c) as p:
+            await hello(p, "A", "doc-a")
+            pen = pen_of("doc-a")
+            assert await pen.acquire(CHAT1, CHAT1, 0)
+            r = await c.post("/clear", json={"target": "A"})
+            assert "pen_freed" not in (await r.json())    # its turn is on: left alone
+            assert pen.state()["holder"]["id"] == CHAT1
+            live_chat(CHAT1, on=False)
+            r = await c.post("/clear", json={"target": "A"})
+            assert (await r.json())["pen_freed"]
+            assert pen.state()["holder"] is None
+        await c.close()
+    run(go())
+
+
+def test_named_terminal_that_timed_out_keeps_its_place():
+    async def go():
+        c = await make_client()
+        async with GatedPlugin(c) as p:
+            await hello(p, "A", "doc-a")
+            pen = pen_of("doc-a")
+            assert await pen.acquire(CHAT2, CHAT2, 0)
+            r = await post(c, code="1", agent="designer", queue_timeout=0.05)
+            assert r.status == 503
+            later = asyncio.create_task(post(c, code="2", agent="other", queue_timeout=5))
+            await until(lambda: len(pen.state()["queue"]) == 2, what="line")
+            assert pen.state()["queue"][0]["id"] == "exec:designer"
+            retry = asyncio.create_task(post(c, code="3", agent="designer", queue_timeout=5))
+            await asyncio.sleep(0)
+            pen.release(CHAT2)
+            await until(lambda: len(p.held) == 1, what="exec")
+            assert p.held[0][1] == "3"                       # not "2": its place was kept
+            await p.release()
+            assert (await retry).status == 200
+            await until(lambda: len(p.held) == 1, what="the later one")
+            await p.release()
+            assert (await later).status == 200
+        await c.close()
+    run(go())
+
+
+def test_terminal_that_wrote_tells_the_tabs_to_commit_undo():
+    async def go():
+        c = await make_client()
+        async with GatedPlugin(c) as p:
+            await hello(p, "A", "doc-a")
+            job = asyncio.create_task(post(c, code="w", agent="terminal-x"))
+            await until(lambda: len(p.held) == 1, what="exec")
+            await p.release()
+            assert (await job).status == 200
+            await until(lambda: any(m.get("type") == "commit-undo" for m in p.received), what="commit-undo")
+            n = sum(1 for m in p.received if m.get("type") == "commit-undo")
+            r = await post(c, code="r", agent="reader", parallel=True)    # a read writes nothing
+            await asyncio.sleep(0)
+            assert sum(1 for m in p.received if m.get("type") == "commit-undo") == n
         await c.close()
     run(go())

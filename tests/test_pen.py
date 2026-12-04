@@ -3,6 +3,7 @@
     pytest tests/test_pen.py
 """
 import asyncio
+import time
 
 import pen
 
@@ -236,15 +237,57 @@ def test_listener_sees_an_expired_place_while_pen_is_held(monkeypatch):
     run(go())
 
 
-def test_second_acquire_by_same_id_does_not_orphan_the_first():
+def test_concurrent_acquires_by_one_id_share_the_wait():
     async def go():
         p = pen.get("d")
         await p.acquire("a", "A", 1)
-        b1 = await waiting(p, "b")
-        b2 = await waiting(p, "b")
-        assert await asyncio.wait_for(b1, 1) is False
+        b1 = await waiting(p, "b", 0.3)
+        b2 = await waiting(p, "b", 0.3)
+        asyncio.get_running_loop().call_later(0.15, p.release, "a")
+        assert await asyncio.wait_for(b1, 2) is True
+        assert await asyncio.wait_for(b2, 2) is True
+        assert p.state()["holder"]["id"] == "b"
+    run(go())
+
+
+def test_concurrent_acquires_by_one_id_both_wait_the_whole_budget():
+    async def go():
+        p = pen.get("d")
+        await p.acquire("a", "A", 1)
+        t0 = time.monotonic()
+        b1 = await waiting(p, "b", 0.3)
+        b2 = await waiting(p, "b", 0.3)
+        assert await asyncio.wait_for(b1, 2) is False
+        assert await asyncio.wait_for(b2, 2) is False
+        assert time.monotonic() - t0 >= 0.25
+        assert ids(p) == ["b"]          # kept its place
+    run(go())
+
+
+def test_one_of_two_shared_waiters_leaving_keeps_the_other_waiting():
+    async def go():
+        p = pen.get("d")
+        await p.acquire("a", "A", 1)
+        b1 = await waiting(p, "b", 5)
+        b2 = await waiting(p, "b", 5)
+        b1.cancel()
+        await asyncio.sleep(0)
+        assert not b2.done() and ids(p) == ["b"]
         p.release("a")
-        assert await b2 is True
+        assert await asyncio.wait_for(b2, 2) is True
+    run(go())
+
+
+def test_a_write_notifies_listeners():
+    async def go():
+        events = []
+        pen.on_change(lambda k, st: events.append(st))
+        p = pen.get("d")
+        await p.acquire("a", "A", 1)
+        n = len(events)
+        p.wrote("a")
+        p.wrote("a")
+        assert len(events) == n + 2 and events[-1]["writes"]
     run(go())
 
 

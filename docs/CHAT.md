@@ -356,12 +356,13 @@ the pen line changed.
 
 A file has one pen: one writer at a time, first come first served. A chat holds it from its
 first exec without `--parallel` to the end of its turn; the codes above come from it. The contract for
-agents (503 `pen busy`, 409 `pen: granted`, how long to wait) is in AGENTS.md, and the code is
+agents (503 `pen busy`, 409 `pen: granted`, 409 turn is over, how long to wait) is in AGENTS.md, and the code is
 `pen.py`; it is not repeated here.
 
 ### `commit-undo`
 
-When a turn that held the pen ends, the bridge sends every tab of the file a plain socket
+When a turn that held the pen ends (or the chat is closed while holding it), and when a terminal
+exec that wrote gives the pen back, the bridge sends every tab of the file a plain socket
 message `{"type": "commit-undo"}` (not a `chat` event). The plugin calls `figma.commitUndo()`,
 so the turn's writes are one undo step and the next writer starts a new one.
 

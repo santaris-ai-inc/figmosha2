@@ -2479,6 +2479,8 @@ def test_exec_from_a_chat_holds_the_pen_under_the_chat_title(chat_env):
         async with bridge_client() as c:
             async with Tab(c, "dP"):
                 cid = await new_chat(c, "dP", title="Banner work")
+                live = chat.session("dP", cid)
+                live.busy = live.picked = True              # a turn is on
                 job = asyncio.create_task(c.post("/exec", json={
                     "code": "1", "timeout": 2, "agent": f"chat:{cid}"}))
                 holder = await until(lambda: bridge.pen.get("doc:dP").state()["holder"], what="pen taken")
@@ -2495,7 +2497,7 @@ def test_send_during_a_delete_is_refused_and_leaves_no_session(chat_env):
                 await post(c, "/chat/send", doc="dA", chat=cid, text="hold busy")
                 await until(lambda: cur("dA") and cur("dA").sent, what="turn held")
                 gone = asyncio.create_task(post(c, "/chat/delete", doc="dA", chat=cid))
-                await asyncio.sleep(0.2)                    # the delete is waiting for the turn to stop
+                await until(lambda: ("dA", cid) not in chat.SESSIONS, what="the delete began")
                 status, out = await asyncio.wait_for(post(c, "/chat/send", doc="dA", chat=cid, text="say late"), 5)
                 assert status == 400 and out["error"] == chat.BAD_CHAT
                 assert (await asyncio.wait_for(gone, 5))[0] == 200
@@ -2817,7 +2819,7 @@ def test_stop_while_waiting_for_a_slot_leaves_cleanly(chat_env):
                     assert not chat.SESSIONS[("dA", waiting)].busy and not chat.SESSIONS[("dA", waiting)].sent
                     for _ in range(3):
                         release(chat_env)
-                        await asyncio.sleep(0.2)
+                        await until(lambda: not (chat_env / "release").exists(), what="release taken")
                     await until(lambda: sum(1 for st in states(t).values() if st == "done_unseen") == 3, what="3 done")
                     assert chat._slots("dA")._value == chat.MAX_RUNNING
                     await post(c, "/chat/send", doc="dA", chat=waiting, text="say again")
@@ -2874,4 +2876,93 @@ def test_idle_chats_are_not_re_read_for_every_push(chat_env, monkeypatch):
                 chat.index("dA").history_file(idle[0]).write_text('{"messages": []}')   # a changed file is read again
                 chat.chats_event("dA")
                 assert [r.stem for r in reads if r.stem in idle] == [idle[0]]
+    run_for(go())
+
+
+# ─── a chat's pen is its own turn's ──────────────────────────────────────
+
+def test_turn_on_follows_the_turn_and_a_late_exec_is_refused(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "dT1", answer=True):
+                try:
+                    cid = await new_chat(c, "dT1")
+                    agent = f"chat:{cid}"
+                    assert chat.doc_of_agent(agent) is None and not chat.turn_on("dT1", cid)
+                    await post(c, "/chat/send", doc="dT1", chat=cid, text="hold x")
+                    await until(lambda: cur("dT1") and cur("dT1").sent, what="turn held")
+                    assert chat.turn_on("dT1", cid) and chat.doc_of_agent(agent) == "dT1"
+                    await post(c, "/chat/stop", doc="dT1", chat=cid)
+                    assert not chat.turn_on("dT1", cid)        # stopping: nothing more may exec
+                    release(chat_env)
+                    await until(lambda: not chat.SESSIONS[("dT1", cid)].busy, what="idle")
+                    r = await c.post("/exec", json={"code": "1", "timeout": 2, "agent": agent})
+                    assert r.status == 409 and "turn is over" in (await r.json())["error"]
+                    assert bridge.pen.get("doc:dT1").state()["holder"] is None
+                    assert bridge.pen.get("doc:dT1").state()["queue"] == []
+                finally:
+                    release(chat_env)
+    run_for(go())
+
+
+def test_claude_runs_in_its_own_process_group(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            try:
+                cid = await new_chat(c, "dT2")
+                await post(c, "/chat/send", doc="dT2", chat=cid, text="hold x")
+                await until(lambda: cur("dT2") and cur("dT2").sent, what="turn held")
+                pid = cur("dT2").proc.pid
+                assert os.getpgid(pid) == pid                  # a stop signals the whole tree
+            finally:
+                release(chat_env)
+    run_for(go())
+
+
+def test_hand_back_frees_a_hold_on_any_file():
+    async def go():
+        s = chat.Session("dT3", "c0000aaaa")
+        other = bridge.pen.get("doc:other")
+        assert await other.acquire(s.agent, "x", 0)
+        s._hand_back_pen()
+        assert other.state()["holder"] is None
+    run_for(go())
+
+
+def test_closing_a_busy_chat_for_delete_adds_no_bridge_down_text(chat_env):
+    async def go():
+        s = chat.Session("dT4", "c0000bbbb")
+        s.busy = True
+        await s.close(deleting=True)
+        assert s.messages == []
+        s2 = chat.Session("dT4", "c0000cccc")
+        s2.busy = True
+        await s2.close()
+        assert [m["text"] for m in s2.messages] == [s2.t("bridge_down")]
+    run_for(go())
+
+
+def test_closing_a_chat_that_holds_the_pen_hands_it_back_and_commits(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "dT5") as t:
+                s = chat.session("dT5", chat.current_id("dT5"))
+                pen = bridge.pen.get("doc:dT5")
+                assert await pen.acquire(s.agent, "x", 0)
+                await s.close()
+                assert pen.state()["holder"] is None
+                await until(lambda: {"type": "commit-undo"} in t.raw, what="commit-undo")
+    run_for(go())
+
+
+def test_a_terminal_holding_the_pen_reaches_the_chats_list_without_sessions(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "dT6") as t:
+                pen = bridge.pen.get("doc:dT6")
+                assert await pen.acquire("exec:x", "terminal", 0)
+                ev = await until(lambda: next((e for e in reversed(t.events) if e["kind"] == "chats"
+                                               and (e["pen"]["holder"] or {}).get("label") == "terminal"), None),
+                                 what="the chats event")
+                assert ev["pen"]["holder"]["id"] == "exec:x"
     run_for(go())
