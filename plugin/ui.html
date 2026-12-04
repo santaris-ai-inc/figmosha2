@@ -75,7 +75,16 @@
           --scrim:rgba(0,0,0,.6); --on-scrim:#fff; --glow-a:#2f6af5; --glow-b:#14c28a;
           --well:#f4f4f6; --well-me:#f4f4f6;
           --toast-bg:#1b1b1f; --toast-fg:#fff; --toast-ring:none;
-          --primary-focus:0 2px 6px rgba(47,106,245,.35); }
+          --primary-focus:0 2px 6px rgba(47,106,245,.35);
+          /* v4 (spec 5.1) */
+          --g-surface:#ffffff; --g-line:#ececec; --pill:#f2f2f3; --primary:#111111; --on-primary:#ffffff;
+          --diff-add:#e6f4ea; --diff-add-text:#1e6b3a; --diff-del:#fbeaea; --diff-del-text:#a33a3a;
+          --warn-soft:#fff5e3; --warn-text:#8f5700; --err-text:#b33232; --ok-text:#1f7a50; --violet-soft:#f1ebff; --violet-text:#5b2fb8;
+          --font-ui:"Geist", system-ui, -apple-system, sans-serif;
+          --font-mono:"Geist Mono", ui-monospace, "SF Mono", Menlo, monospace; }
+  /* Geist from the bridge (manifest allows localhost:8787 only); the system fonts above are the fallback. */
+  @font-face { font-family:"Geist"; src:url("http://localhost:8787/fonts/Geist-Variable.woff2") format("woff2"); font-weight:100 900; font-display:swap; }
+  @font-face { font-family:"Geist Mono"; src:url("http://localhost:8787/fonts/GeistMono-Variable.woff2") format("woff2"); font-weight:100 900; font-display:swap; }
   /* Dark set: on when the theme is Dark, or System in a dark Figma (the settings script sets the class). */
   /* Figma UI3 dark: neutral greys, Figma blue. Borders, not shadows. Plain hex, not --figma-color-*,
      because Dark can be picked while Figma itself is light. */
@@ -88,7 +97,10 @@
           --scrim:rgba(0,0,0,.6); --on-scrim:#ffffff; --glow-a:#0d99ff; --glow-b:#14ae5c;
           --well:#383838; --well-me:#444444;
           --toast-bg:#383838; --toast-fg:#ffffff; --toast-ring:0 0 0 1px #545454, 0 2px 8px rgba(0,0,0,.35);
-          --primary-focus:0 2px 8px rgba(13,153,255,.4); color-scheme:dark; }
+          --primary-focus:0 2px 8px rgba(13,153,255,.4); color-scheme:dark;
+          --g-surface:#171717; --g-line:#2c2c2c; --pill:#262626; --primary:#f2f2f2; --on-primary:#111111;
+          --diff-add:#14301f; --diff-add-text:#86d9a0; --diff-del:#3a1c1c; --diff-del-text:#f2a0a0;
+          --warn-soft:#3d3220; --warn-text:#f7d15f; --err-text:#fca397; --ok-text:#79d297; --violet-soft:#2e2550; --violet-text:#c4b2ff; }
   /* Interface scale from the settings page. code.js resizes the window by the same factor. */
   html { zoom:var(--ui-scale, 1); }
 
@@ -755,6 +767,103 @@ var ChatCore = (function () {
 })();
 </script>
 
+<script id="chats-core">
+// Pure logic of the agent board (chat list, step lines, mini bar). No DOM, no network.
+// tests/chat_ui.test.js runs it in node. Texts come in through `tr`, the I18N lookup.
+var ChatsCore = (function () {
+  var GROUPS = ["needs_you", "error", "working", "queued_slot", "done", "earlier"];
+  // State -> group, in the display priority of spec 4.1 (position = rank inside the group).
+  var STATES = ["needs_you", "error", "holding", "running", "queued_pen", "queued_slot", "done_unseen", "stopped", "idle"];
+  var GROUP_OF = { needs_you: "needs_you", error: "error", holding: "working", running: "working", queued_pen: "working",
+                   queued_slot: "queued_slot", done_unseen: "done", stopped: "earlier", idle: "earlier" };
+  var GLYPHS = { needs_you: ["◷", "warn"], error: ["✕", "err"], holding: ["⠇", "text"], running: ["⠇", "text"],
+                 queued_pen: ["◷", "warn"], queued_slot: ["◷", "muted"], done_unseen: ["✓", "ok"], stopped: ["■", "muted"], idle: ["·", "faint"] };
+  var norm = function (state) { return GROUP_OF[state] ? state : "idle"; };
+  var rank = function (state) { return STATES.indexOf(norm(state)); };
+
+  function group(chats) {
+    var by = {};
+    (chats || []).forEach(function (c) { var g = GROUP_OF[norm(c.state)]; (by[g] = by[g] || []).push(c); });
+    return GROUPS.filter(function (k) { return by[k] && by[k].length; }).map(function (k) {
+      return { key: k, items: by[k].slice().sort(function (a, b) { return rank(a.state) - rank(b.state) || (b.updated || 0) - (a.updated || 0); }) };
+    });
+  }
+
+  function glyph(state) { var g = GLYPHS[norm(state)]; return { ch: g[0], tone: g[1] }; }
+
+  function count(chats, states) { return (chats || []).filter(function (c) { return states.indexOf(c.state) >= 0; }).length; }
+  var WORKING = ["holding", "running", "queued_pen"];
+
+  function summary(chats, tr) {
+    var parts = [tr("sum_chats", { n: (chats || []).length })];
+    var w = count(chats, WORKING), n = count(chats, ["needs_you"]);
+    if (w) parts.push(tr("sum_working", { n: w }));
+    if (n) parts.push(tr("sum_needs", { n: n }));
+    return parts.join(" · ");
+  }
+
+  function clock(ms) {
+    var s = Math.max(0, Math.floor((ms || 0) / 1000));
+    if (s < 60) return "[" + s + "s]";
+    var r = s % 60;
+    return "[" + Math.floor(s / 60) + "m" + (r < 10 ? "0" : "") + r + "]";
+  }
+
+  function usual(turns) {
+    var ms = (turns || []).filter(function (t) { return t && t.end === "done" && typeof t.ms === "number"; })
+      .slice(-10).map(function (t) { return t.ms; }).sort(function (a, b) { return a - b; });
+    if (!ms.length) return 120000;
+    var m = ms.length >> 1;
+    return ms.length % 2 ? ms[m] : Math.round((ms[m - 1] + ms[m]) / 2);
+  }
+
+  function isLong(sinceMs, nowMs, usualMs) { return nowMs - sinceMs > 2 * Math.max(usualMs, 60000); }
+
+  function splitText(text) {
+    var s = String(text == null ? "" : text).trim(), i = s.search(/\s/);
+    return i < 0 ? { verb: s, object: "" } : { verb: s.slice(0, i), object: s.slice(i).trim() };
+  }
+
+  var STEP_LEAD = { thought: ["◆", "muted"], done: ["✓", "ok"], pen: ["◆", "muted"], error: ["✕", "err"], stopped: ["■", "muted"] };
+  function stepLine(step) {
+    var l = STEP_LEAD[step.k] || STEP_LEAD.done, p = splitText(step.text);
+    return { lead: l[0], verb: p.verb, object: p.object, right: step.ms > 0 ? clock(step.ms) : "[xong]", tone: l[1] };
+  }
+
+  var PHASE_LEAD = { pen_wait: ["◷", "warn"], pen_held: ["◆", "muted"] };
+  function livePhase(phase, nowMs, usualMs) {
+    var l = PHASE_LEAD[phase.phase] || ["⠇", "text"], p = splitText(phase.text);
+    var since = typeof phase.since === "number" ? phase.since : nowMs, long = isLong(since, nowMs, usualMs);
+    return { lead: l[0], verb: p.verb, object: p.object, right: clock(nowMs - since), tone: long ? "warn" : l[1], long: long, phase: phase.phase || null };
+  }
+
+  function mini(chats, conn, tr) {
+    tr = tr || function (k) { return k; };
+    var needs = (chats || []).filter(function (c) { return c.state === "needs_you"; });
+    if (needs.length) return { ch: "◷", tone: "warn", text: tr("mini_needs", { n: needs.length }) };
+    if (conn === "connecting") return { ch: "⠇", tone: "faint", text: tr("mini_connecting") };
+    if (conn === "outdated") return { ch: "↻", tone: "warn", text: tr("mini_outdated") };
+    if (conn === "offline") return { ch: "✕", tone: "err", text: tr("mini_offline") };
+    var errs = group(chats).filter(function (g) { return g.key === "error"; })[0];
+    if (errs) return { ch: "✕", tone: "err", text: tr("mini_err", { title: errs.items[0].title || "" }) };
+    var work = group(chats).filter(function (g) { return g.key === "working"; })[0];
+    if (work) return { ch: "⠇", tone: "text", text: tr("mini_work", { title: work.items[0].title || "", n: work.items.length }) };
+    var done = count(chats, ["done_unseen"]);
+    if (done) return { ch: "✓", tone: "ok", text: tr("mini_done", { n: done }) };
+    return { ch: "·", tone: "faint", text: tr("mini_ready") };
+  }
+
+  var HEAD_TONE = { needs_you: "warn", error: "err", holding: "text", running: "text", queued_pen: "warn", queued_slot: "muted", done_unseen: "ok", stopped: "muted", idle: "muted" };
+  function headStatus(chat, tr) {
+    var s = norm(chat && chat.state);
+    return { text: tr("hs_" + s), tone: HEAD_TONE[s] };
+  }
+
+  return { GROUPS: GROUPS, group: group, glyph: glyph, summary: summary, clock: clock, usual: usual, isLong: isLong,
+           stepLine: stepLine, livePhase: livePhase, mini: mini, headStatus: headStatus };
+})();
+</script>
+
 <script>
 // Icons: Solar icon set by 480 Design — CC BY 4.0
 // https://www.figma.com/community/file/1166831539721848736
@@ -768,6 +877,9 @@ const ICONS = {
 // The bar status line is English in both, as before.
 const I18N = {
   uk: {
+    sum_chats: "{n} чатів", sum_working: "{n} працюють", sum_needs: "{n} чекають на тебе",
+    mini_needs: "{n} чекають на тебе", mini_err: "{title}: помилка", mini_work: "{title} · {n} працюють", mini_done: "{n} готово", mini_ready: "готово до роботи", mini_connecting: "підключаюсь…", mini_outdated: "перезапусти плагін", mini_offline: "міст не відповідає",
+    hs_needs_you: "чекає на тебе", hs_error: "помилка", hs_holding: "працює · тримає перо", hs_running: "працює", hs_queued_pen: "чекає на перо", hs_queued_slot: "чекає на чергу", hs_done_unseen: "готово", hs_stopped: "зупинено", hs_idle: "вільний",
     connecting: "Connecting…", connected: "connected", error: "Error", reconnecting: "Reconnecting…",
     rerunBar: "New version: re-run plugin", updateBar: "New version {v}", updateBtn: "Update",
     updateTitle: "Figmosha {v} is out (this is {c}) — open the release notes",
@@ -814,6 +926,9 @@ const I18N = {
     ctxGenPrompt: "Склади контекст проєкту для цього файлу за скілом project-context: пройди файл (сторінки, змінні, стилі, компоненти, як названо шари) і запиши короткий конспект у контекст проєкту через h.projectSet. Потім коротко скажи, що записав.",
   },
   en: {
+    sum_chats: "{n} chats", sum_working: "{n} working", sum_needs: "{n} need you",
+    mini_needs: "{n} need you", mini_err: "{title} failed", mini_work: "{title} · {n} working", mini_done: "{n} done", mini_ready: "ready", mini_connecting: "connecting…", mini_outdated: "re-run plugin", mini_offline: "bridge disconnected",
+    hs_needs_you: "needs you", hs_error: "error", hs_holding: "working · holds the pen", hs_running: "working", hs_queued_pen: "waiting for the pen", hs_queued_slot: "waiting for a slot", hs_done_unseen: "done", hs_stopped: "stopped", hs_idle: "idle",
     connecting: "Connecting…", connected: "connected", error: "Error", reconnecting: "Reconnecting…",
     rerunBar: "New version: re-run plugin", updateBar: "New version {v}", updateBtn: "Update",
     updateTitle: "Figmosha {v} is out. You have {c}. Open the release notes",
@@ -860,6 +975,9 @@ const I18N = {
     ctxGenPrompt: "Draft the project context for this file with the project-context skill: go through the file (pages, variables, styles, components, how layers are named) and write a short summary into the project context with h.projectSet. Then say briefly what you wrote.",
   },
   vi: {
+    sum_chats: "{n} chat", sum_working: "{n} đang làm", sum_needs: "{n} cần bạn",
+    mini_needs: "{n} chat cần bạn", mini_err: "{title} lỗi", mini_work: "{title} · {n} đang làm", mini_done: "{n} chat xong", mini_ready: "sẵn sàng", mini_connecting: "đang kết nối…", mini_outdated: "chạy lại plugin", mini_offline: "mất kết nối bridge",
+    hs_needs_you: "cần bạn", hs_error: "lỗi", hs_holding: "đang làm · giữ bút", hs_running: "đang làm", hs_queued_pen: "chờ bút", hs_queued_slot: "chờ lượt", hs_done_unseen: "xong", hs_stopped: "đã dừng", hs_idle: "rảnh",
     connecting: "Connecting…", connected: "connected", error: "Error", reconnecting: "Reconnecting…",
     rerunBar: "New version: re-run plugin", updateBar: "New version {v}", updateBtn: "Update",
     updateTitle: "Figmosha {v} đã ra mắt. Bạn đang dùng {c}. Mở ghi chú phát hành",

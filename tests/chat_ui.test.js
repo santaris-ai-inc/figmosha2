@@ -6,6 +6,8 @@
 //      (result shapes, errors, logs, abort, timeout).
 //   2. ChatCore in <script id="chat-core">: text rendering, the state
 //      reducer and the slash commands.
+//   3. ChatsCore in <script id="chats-core">: the agent board's pure logic
+//      (groups, glyphs, clocks, step lines, the mini bar, header status).
 //
 // Window sizes are read from UI_MODES in code.js, so a size change does not
 // break a test; the tests check how the size follows the mode and the scale.
@@ -679,11 +681,103 @@ function slashTests() {
   check("a commands event replaces them", s.commands, [{ name: "b" }]);
 }
 
+// ─── 3. ChatsCore in ui.html ──────────────────────────────────────────────
+
+function loadChatsCore() {
+  const html = fs.readFileSync(path.join(ROOT, "plugin", "ui.html"), "utf8");
+  const m = html.match(/<script id="chats-core">([\s\S]*?)<\/script>/);
+  if (!m) return null;
+  return new Function(m[1] + "\nreturn ChatsCore;")();
+}
+
+// The I18N tables are in the main script; read the object literal out of it.
+function loadI18N() {
+  const html = fs.readFileSync(path.join(ROOT, "plugin", "ui.html"), "utf8");
+  const m = html.match(/\nconst I18N = (\{[\s\S]*?\n\});\nlet uiLang/);
+  return m ? new Function("return " + m[1])() : null;
+}
+
+function chatsCoreTests() {
+  const K = loadChatsCore();
+  truthy("ui.html has <script id=\"chats-core\"> with ChatsCore", K);
+  if (!K) return;
+  const tr = (k, v) => k + (v ? JSON.stringify(v) : "");
+  const c = (id, state, updated = 0, extra = {}) => Object.assign({ id, title: id, state, updated, phase: null, undo: 0 }, extra);
+  const run = c("run", "running", 5), hold = c("hold", "holding", 1), qpen = c("qpen", "queued_pen", 9);
+  const needs = c("needs", "needs_you"), err = c("err", "error"), idle = c("idle", "idle"), done = c("done", "done_unseen");
+  const stopped = c("stopped", "stopped", 3), qslot = c("qslot", "queued_slot");
+  const SAMPLE = [idle, done, run, err, needs, stopped];
+  const t = (ms) => ({ from: "turn", steps: [], ms, end: "done" });
+  const stoppedTurn = (ms) => ({ from: "turn", steps: [], ms, end: "stopped" });
+
+  check("GROUPS", K.GROUPS, ["needs_you", "error", "working", "queued_slot", "done", "earlier"]);
+  check("group order", K.group(SAMPLE).map((g) => g.key), ["needs_you", "error", "working", "done", "earlier"]);
+  check("queued_slot group sits after working", K.group([qslot, run]).map((g) => g.key), ["working", "queued_slot"]);
+  check("working keeps pen holder first", K.group([run, hold, qpen])[0].items.map((x) => x.id), ["hold", "run", "qpen"]);
+  check("same state: newest first", K.group([c("a", "running", 1), c("b", "running", 7)])[0].items.map((x) => x.id), ["b", "a"]);
+  check("earlier: stopped before idle", K.group([idle, stopped])[0].items.map((x) => x.id), ["stopped", "idle"]);
+  check("no chats, no groups", K.group([]), []);
+  check("glyph per state", ["needs_you", "error", "holding", "running", "queued_pen", "queued_slot", "done_unseen", "stopped", "idle"].map((s) => K.glyph(s).ch),
+        ["◷", "✕", "⠇", "⠇", "◷", "◷", "✓", "■", "·"]);
+  check("glyph tones", ["needs_you", "error", "running", "queued_slot", "done_unseen", "stopped", "idle"].map((s) => K.glyph(s).tone),
+        ["warn", "err", "text", "muted", "ok", "muted", "faint"]);
+  check("glyph of an unknown state is idle", K.glyph("nope"), K.glyph("idle"));
+
+  check("summary skips zeros", K.summary([idle, idle], tr), tr("sum_chats", { n: 2 }));
+  check("summary lists working and needs", K.summary([run, hold, needs, idle], tr),
+        [tr("sum_chats", { n: 4 }), tr("sum_working", { n: 2 }), tr("sum_needs", { n: 1 })].join(" · "));
+  check("clock under a minute", K.clock(12000), "[12s]");
+  check("clock over a minute", K.clock(65000), "[1m05]");
+  check("clock zero and negative", [K.clock(0), K.clock(-5)], ["[0s]", "[0s]"]);
+  check("usual is the median of done turns", K.usual([t(10e3), t(30e3), t(20e3), stoppedTurn(1e6)]), 20000);
+  check("usual without done turns", K.usual([stoppedTurn(5)]), 120000);
+  check("usual uses only the last 10 done turns", K.usual([t(999e3), ...Array.from({ length: 10 }, () => t(8e3))]), 8000);
+  check("long after twice the usual", K.isLong(0, 130001, 20000), true);
+  check("not long at twice the floor", K.isLong(0, 120000, 20000), false);
+  check("long follows a bigger usual", K.isLong(0, 130001, 90000), false);
+
+  check("step splits verb and object", K.stepLine({ k: "done", text: "Read naming rules", ms: 0 }).verb, "Read");
+  check("step object is the rest", K.stepLine({ k: "done", text: "Read naming rules", ms: 0 }).object, "naming rules");
+  check("done step without time says done", K.stepLine({ k: "done", text: "Read x", ms: 0 }).right, "[xong]");
+  check("step with time shows the clock", K.stepLine({ k: "done", text: "Read x", ms: 4000 }).right, "[4s]");
+  check("step leads and tones", ["thought", "done", "pen", "error", "stopped"].map((k) => { const s = K.stepLine({ k, text: "A b", ms: 1 }); return [s.lead, s.tone]; }),
+        [["◆", "muted"], ["✓", "ok"], ["◆", "muted"], ["✕", "err"], ["■", "muted"]]);
+  check("single word step has an empty object", K.stepLine({ k: "done", text: "Done", ms: 0 }).object, "");
+  const live = K.livePhase({ phase: "tool", text: "Reading styles", since: 1000, pen: null }, 5000, 20000);
+  check("live phase: clock from since", [live.verb, live.object, live.right, live.long], ["Reading", "styles", "[4s]", false]);
+  check("live phase turns long and warm", (({ long, tone }) => [long, tone])(K.livePhase({ phase: "thinking", text: "Thinking", since: 0 }, 130001, 20000)), [true, "warn"]);
+  check("pen_wait is a warm waiting line", (({ lead, tone }) => [lead, tone])(K.livePhase({ phase: "pen_wait", text: "Waiting designer", since: 0, pen: { holder: { id: "d", label: "designer" }, position: 1 } }, 1000, 20000)), ["◷", "warn"]);
+
+  check("mini: needs beats error", K.mini([needs, err], "ok").ch, "◷");
+  check("mini: error beats working", K.mini([run, err], "ok").ch, "✕");
+  check("mini: working beats done", K.mini([run, done], "ok").ch, "⠇");
+  check("mini: done beats idle", K.mini([done, idle], "ok").ch, "✓");
+  check("mini: ready with nothing going on", K.mini([idle], "ok", tr).text, tr("mini_ready"));
+  check("mini: offline when nobody needs you", K.mini([run], "offline").ch, "✕");
+  check("mini: connecting beats error", K.mini([err], "connecting").ch, "⠇");
+  check("mini: outdated asks for a re-run", K.mini([idle], "outdated").ch, "↻");
+  check("mini: needs you beats offline", K.mini([needs], "offline").ch, "◷");
+  check("mini: counts the chats that need you", K.mini([needs, c("n2", "needs_you")], "ok", tr).text, tr("mini_needs", { n: 2 }));
+
+  check("headStatus: tone follows the state", ["needs_you", "error", "running", "done_unseen", "idle"].map((s) => K.headStatus(c("x", s), tr).tone),
+        ["warn", "err", "text", "ok", "muted"]);
+  check("headStatus: text from I18N keys", K.headStatus(c("x", "holding"), tr).text, tr("hs_holding"));
+
+  // every new text exists in all three languages
+  const I = loadI18N();
+  truthy("I18N is readable from ui.html", I);
+  if (I) {
+    const keys = ["sum_chats", "sum_working", "sum_needs", "mini_needs", "mini_err", "mini_work", "mini_done", "mini_ready", "mini_connecting", "mini_outdated", "mini_offline",
+                  "hs_needs_you", "hs_error", "hs_holding", "hs_running", "hs_queued_pen", "hs_queued_slot", "hs_done_unseen", "hs_stopped", "hs_idle"];
+    for (const lang of ["uk", "en", "vi"]) check(`I18N ${lang} has the ChatsCore texts`, keys.filter((k) => typeof I[lang][k] !== "string"), []);
+  }
+}
+
 (async () => {
   for (const [name, fn] of [["window mode", modeTests], ["settings", settingsTests], ["notice", noticeTests],
                             ["identity", identityTests], ["context", contextTests], ["window", windowTests], ["settings edges", settingsEdgeTests],
                             ["notice edges", noticeEdgeTests], ["messages", miscMessageTests], ["exec", execTests],
-                            ["ChatCore", coreTests], ["slash commands", slashTests]]) {
+                            ["ChatCore", coreTests], ["ChatsCore", chatsCoreTests], ["slash commands", slashTests]]) {
     try { await fn(); } catch (e) { failed++; console.log(` FAIL  ${name} threw: ${e.stack}`); }
   }
   console.log(failed ? `\n${failed} failed` : "\nall passed");
