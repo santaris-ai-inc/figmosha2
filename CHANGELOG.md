@@ -28,8 +28,7 @@ code it started with, so new helpers won't exist until you do. If
   refused with 409 "This chat's turn is over: nothing ran." and never takes the pen; Stop and
   delete now end the agent's whole process group, Bash children included, and `/clear` frees a
   pen held by a chat with no turn. Two concurrent execs of one chat share one wait instead of
-  cancelling each other. A **named** terminal agent (`-A`) keeps its place in the pen line between
-  tries. A terminal exec that wrote sends `commit-undo` when it gives the pen back.
+  cancelling each other. A terminal exec that wrote sends `commit-undo` when it gives the pen back.
 - **At most 3 chats run at once** in a file; the next ones wait for a slot.
 - **Chat states and turn phases.** Live events `chats` (the list with each chat's state, phase
   and undo, the pen and the number running) and `phase` (what the turn is doing, and who it

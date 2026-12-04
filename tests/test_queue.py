@@ -517,29 +517,91 @@ def test_clear_frees_a_pen_held_by_a_chat_with_no_turn():
     run(go())
 
 
-def test_named_terminal_that_timed_out_keeps_its_place():
+def test_concurrent_execs_of_one_named_terminal_hold_the_pen_one_at_a_time():
     async def go():
         c = await make_client()
         async with GatedPlugin(c) as p:
             await hello(p, "A", "doc-a")
             pen = pen_of("doc-a")
-            assert await pen.acquire(CHAT2, CHAT2, 0)
-            r = await post(c, code="1", agent="designer", queue_timeout=0.05)
-            assert r.status == 503
-            later = asyncio.create_task(post(c, code="2", agent="other", queue_timeout=5))
-            await until(lambda: len(pen.state()["queue"]) == 2, what="line")
-            assert pen.state()["queue"][0]["id"] == "exec:designer"
-            retry = asyncio.create_task(post(c, code="3", agent="designer", queue_timeout=5))
-            await asyncio.sleep(0)
-            pen.release(CHAT2)
-            await until(lambda: len(p.held) == 1, what="exec")
-            assert p.held[0][1] == "3"                       # not "2": its place was kept
+            x = asyncio.create_task(post(c, code="X", agent="designer"))
+            await until(lambda: len(p.held) == 1, what="X running")
+            y = asyncio.create_task(post(c, code="Y", agent="designer"))
+            await until(lambda: len(pen.state()["queue"]) == 1, what="Y waits for the pen")
+            assert pen.state()["holder"] is not None
+            await settle()
+            assert p.seen_codes == ["X"]
             await p.release()
-            assert (await retry).status == 200
-            await until(lambda: len(p.held) == 1, what="the later one")
+            assert (await x).status == 200
+            await until(lambda: len(p.held) == 1, what="Y running")
+            assert p.seen_codes == ["X", "Y"]
             await p.release()
-            assert (await later).status == 200
+            assert (await y).status == 200
+            assert pen.state()["holder"] is None
         await c.close()
+    run(go())
+
+
+def test_no_commit_undo_while_a_chat_holds_the_pen_after_terminals_finish():
+    async def go():
+        c = await make_client()
+        async with GatedPlugin(c) as p:
+            await hello(p, "A", "doc-a")
+            pen = pen_of("doc-a")
+            x = asyncio.create_task(post(c, code="X", agent="designer"))
+            await until(lambda: len(p.held) == 1, what="X running")
+            y = asyncio.create_task(post(c, code="Y", agent="designer"))
+            chat_job = asyncio.create_task(post(c, code="C", agent=CHAT1, queue_timeout=5))
+            await until(lambda: len(pen.state()["queue"]) == 2, what="Y and the chat wait")
+            await p.release()
+            await x
+            await until(lambda: len(p.held) == 1, what="Y running")
+            assert pen.state()["holder"]["id"].startswith("exec:")
+            await p.release()
+            await y
+            r = await chat_job            # the chat got the pen after Y: told to re-read
+            assert r.status == 409 and (await r.json())["pen"] == "granted"
+            n = sum(1 for m in p.received if m.get("type") == "commit-undo")
+            assert pen.state()["holder"]["id"] == CHAT1
+            await settle()
+            assert sum(1 for m in p.received if m.get("type") == "commit-undo") == n
+            pen.release(CHAT1)
+        await c.close()
+    run(go())
+
+
+def test_one_of_two_execs_of_a_chat_leaving_keeps_the_other_in_line():
+    async def go():
+        c = TestClient(TestServer(bridge.build_app(), handler_cancellation=False))
+        await c.start_server()
+        old, bridge.PEN_SLICE = bridge.PEN_SLICE, 0.02
+        try:
+            async with GatedPlugin(c) as p:
+                await hello(p, "A", "doc-a")
+                pen = pen_of("doc-a")
+                assert await pen.acquire(CHAT2, CHAT2, 0)
+                orig = bridge._gone
+                first = asyncio.create_task(post(c, code="1", agent=CHAT1, queue_timeout=5))
+                second = asyncio.create_task(post(c, code="2", agent=CHAT1, queue_timeout=5))
+                await until(lambda: list(bridge.ACTIVE.values()) == [2], what="both in line")
+                target = []
+
+                def fake_gone(request):
+                    if not target:
+                        target.append(request)     # the first one the bridge looks at hangs up
+                    return request is target[0]
+                bridge._gone = fake_gone
+                try:
+                    await until(lambda: list(bridge.ACTIVE.values()) == [1], what="one left")
+                    await settle()
+                    assert [e["id"] for e in pen.state()["queue"]] == [CHAT1]   # the other keeps its place
+                finally:
+                    bridge._gone = orig
+                    pen.release(CHAT2)
+                    for j in (first, second):
+                        j.cancel()
+        finally:
+            bridge.PEN_SLICE = old
+            await c.close()
     run(go())
 
 

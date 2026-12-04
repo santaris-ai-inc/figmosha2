@@ -1694,7 +1694,8 @@ class Session:
                 _signal_tree(proc, kill=True)
                 await proc.wait()
             else:
-                _signal_tree(proc, kill=True)     # a Bash child may outlive the agent
+                if os.name != "nt":
+                    _signal_tree(proc, kill=True)     # a Bash child may outlive the agent
         if self.reader:
             try:
                 await asyncio.wait_for(self.reader, 2)

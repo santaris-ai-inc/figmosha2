@@ -2817,10 +2817,10 @@ def test_stop_while_waiting_for_a_slot_leaves_cleanly(chat_env):
                     await post(c, "/chat/stop", doc="dA", chat=waiting)
                     await until(lambda: states(t).get(waiting) == "stopped", what="stopped")
                     assert not chat.SESSIONS[("dA", waiting)].busy and not chat.SESSIONS[("dA", waiting)].sent
-                    for _ in range(3):
-                        release(chat_env)
-                        await until(lambda: not (chat_env / "release").exists(), what="release taken")
-                    await until(lambda: sum(1 for st in states(t).values() if st == "done_unseen") == 3, what="3 done")
+                    def three_done():
+                        release(chat_env)                  # keep letting the holds go until all are out
+                        return sum(1 for st in states(t).values() if st == "done_unseen") == 3
+                    await until(three_done, what="3 done")
                     assert chat._slots("dA")._value == chat.MAX_RUNNING
                     await post(c, "/chat/send", doc="dA", chat=waiting, text="say again")
                     await chat_idle(c, "dA", waiting, 1)
@@ -2905,6 +2905,7 @@ def test_turn_on_follows_the_turn_and_a_late_exec_is_refused(chat_env):
     run_for(go())
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
 def test_claude_runs_in_its_own_process_group(chat_env):
     async def go():
         async with bridge_client() as c:

@@ -382,6 +382,7 @@ def pen_key(conn_id):
     return _doc_key(conn_id)
 
 
+ACTIVE = {}      # (pen key, chat agent) -> its execs now in the handler, for chats that keep the pen
 PEN_SLICE = 1.0  # seconds; a pen wait checks that its caller is still there this often
 
 
@@ -846,13 +847,8 @@ async def exec_handler(request: web.Request) -> web.Response:
     cid = agent.split(":", 1)[1] if keeps else None
     if keeps and not chat.turn_on(own_doc, cid):
         return _turn_over()
-    # A named terminal keeps its place in line between tries; an unnamed one is one-shot.
-    if keeps:
-        who = agent
-    elif is_chat:
-        who = "exec:" + uuid.uuid4().hex
-    else:
-        who = "exec:" + agent if agent else "exec:" + uuid.uuid4().hex
+    # Only a chat that keeps the pen has a place in line between tries; every other exec is one-shot.
+    who = agent if keeps else "exec:" + uuid.uuid4().hex
     label = (chat.label_of(own_doc or (info.get("docSig") or ""), agent) if is_chat
              else (agent or "terminal"))
     # A chat waits one try at a time and polls again, so it never sits on a request longer than PEN_TRY.
@@ -870,6 +866,9 @@ async def exec_handler(request: web.Request) -> web.Response:
     q = QUEUE.setdefault(key, {"waiting": [], "running": None})
     me = {"agent": agent, "since": time.time()}
     q["waiting"].append(me)
+    akey = (p.key, who) if keeps else None
+    if akey:
+        ACTIVE[akey] = ACTIVE.get(akey, 0) + 1
     try:
         had = holder is not None and holder["id"] == who
         # In slices: without handler cancellation a caller that hung up is not
@@ -885,10 +884,11 @@ async def exec_handler(request: web.Request) -> web.Response:
             if keeps and not chat.turn_on(own_doc, cid):
                 break
         if _gone(request):
-            if granted and not had:
-                p.release(who)
-            else:
-                p.leave(who)
+            if not akey or ACTIVE.get(akey, 0) <= 1:    # not while a sibling exec of this chat still waits
+                if granted and not had:
+                    p.release(who)
+                else:
+                    p.leave(who)
             print("[pen] caller left while waiting for the pen")
             return web.json_response({"ok": False, "error": "caller disconnected"},
                                      status=499)
@@ -901,8 +901,8 @@ async def exec_handler(request: web.Request) -> web.Response:
         if not granted:
             st = p.state()
             now = (st["holder"] or {}).get("label") or "another caller"
-            again = ("send the same command again to keep your place in line" if keeps or agent
-                     else "send it again")
+            again = ("send the same command again to keep your place in line" if keeps
+                     else "try again")
             return web.json_response({
                 "ok": False,
                 "error": (f"pen busy: {now} is editing this file. Nothing was run; {again}."),
@@ -917,13 +917,17 @@ async def exec_handler(request: web.Request) -> web.Response:
         return await _run_locked(request, key, agent, target_ws, conn_id, code,
                                  timeout, queue_timeout, force, p, who, q, me)
     finally:
+        if akey:
+            ACTIVE[akey] -= 1
+            if ACTIVE[akey] <= 0:
+                del ACTIVE[akey]
         if me in q["waiting"]:   # every exit that did not reach _run_locked
             q["waiting"].remove(me)
         if not keeps and not over:
             if granted:
                 p.release(who)
-            elif not (agent and not is_chat):
-                p.leave(who)      # a named terminal keeps its place for PEN_KEEP
+            else:
+                p.leave(who)
             doc = info.get("docSig")
             if granted and doc and p.nwrites != writes0:
                 # it wrote and the pen goes back: every tab closes that step of undo
