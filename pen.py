@@ -27,11 +27,15 @@ class Pen:
 
     # ─── internals ────────────────────────────────────────────────────
     def _prune(self):
+        """Drop expired absent entries. Returns True when the queue changed."""
         now = time.monotonic()
-        self.queue = [e for e in self.queue
-                      if e["absent_until"] is None or e["absent_until"] > now]
+        kept = [e for e in self.queue
+                if e["absent_until"] is None or e["absent_until"] > now]
+        changed = len(kept) != len(self.queue)
+        self.queue = kept
         if self.reserved and not any(e["id"] == self.reserved for e in self.queue):
             self.reserved = None
+        return changed
 
     def _entry(self, who):
         return next((e for e in self.queue if e["id"] == who), None)
@@ -53,20 +57,36 @@ class Pen:
             self._timer = None
         self._prune()
         self.reserved = None
-        if self.holder or not self.queue:
-            return
-        head = self.queue[0]
-        if head["waiter"] is not None:
-            self._grant(head)
-            return
-        self.reserved = head["id"]
-        delay = max(0.0, head["absent_until"] - time.monotonic())
-        self._timer = asyncio.get_running_loop().call_later(delay, self._expire)
+        # a head whose waiter is already done (cancelled) has left
+        self.queue = [e for e in self.queue
+                      if e["waiter"] is None or not e["waiter"].done()]
+        if not self.holder and self.queue:
+            head = self.queue[0]
+            if head["waiter"] is not None:
+                self._grant(head)
+            else:
+                self.reserved = head["id"]
+        self._schedule()
 
-    def _expire(self):
+    def _schedule(self):
+        """One timer, at the earliest expiry of an absent entry."""
+        if self._timer:
+            self._timer.cancel()
+            self._timer = None
+        due = [e["absent_until"] for e in self.queue if e["absent_until"] is not None]
+        if due:
+            delay = max(0.0, min(due) - time.monotonic())
+            self._timer = asyncio.get_running_loop().call_later(delay, self._sweep)
+
+    def _sweep(self):
         self._timer = None
+        before = self.holder
+        changed = self._prune()
         if self.holder is None:
             self._advance()
+        else:
+            self._schedule()
+        if changed or self.holder is not before:
             self._notify()
 
     def _notify(self):
@@ -95,18 +115,27 @@ class Pen:
             self.queue.append(entry)
         entry["label"] = label
         entry["absent_until"] = None
+        old = entry["waiter"]
+        if old is not None and not old.done():
+            old.set_result(False)   # a second acquire by the same id replaces the first
         fut = asyncio.get_running_loop().create_future()
         entry["waiter"] = fut
         self._notify()
         try:
             return await asyncio.wait_for(fut, wait)
         except asyncio.TimeoutError:
+            if self.holder and self.holder["id"] == who:
+                self.release(who)   # granted just as the wait ran out: hand it back
+                return False
             if entry in self.queue and entry["waiter"] is fut:
                 entry["waiter"] = None
                 entry["absent_until"] = time.monotonic() + PEN_KEEP
+                self._schedule()
                 self._notify()
             return False
         except asyncio.CancelledError:
+            if self.holder and self.holder["id"] == who:
+                self.release(who)   # granted just as the caller left
             self.leave(who)
             raise
 

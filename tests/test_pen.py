@@ -178,3 +178,71 @@ def test_writes_keep_the_last_fifty():
         p.wrote(str(i))
     w = p.state()["writes"]
     assert len(w) == 50 and w[-1]["id"] == "59"
+
+
+def test_grant_then_cancel_does_not_keep_the_pen():
+    async def go():
+        p = pen.get("d")
+        await p.acquire("a", "A", 1)
+        b = await waiting(p, "b")
+        c = await waiting(p, "c")
+        p.release("a")      # b is granted, its task has not resumed yet
+        b.cancel()
+        assert await c is True
+        assert p.state()["holder"]["id"] == "c"
+    run(go())
+
+
+def test_grant_then_cancel_frees_the_pen_when_alone():
+    async def go():
+        p = pen.get("d")
+        await p.acquire("a", "A", 1)
+        b = await waiting(p, "b")
+        p.release("a")
+        b.cancel()
+        await asyncio.sleep(0)
+        assert p.state()["holder"] is None
+    run(go())
+
+
+def test_cancelled_waiter_is_never_made_holder():
+    async def go():
+        p = pen.get("d")
+        await p.acquire("a", "A", 1)
+        b = await waiting(p, "b")
+        b.cancel()
+        await asyncio.sleep(0)
+        p.queue.append({"id": "b", "label": "B", "waiter": b_fut(), "absent_until": None})
+        p.release("a")
+        assert p.state()["holder"] is None
+    def b_fut():
+        f = asyncio.get_running_loop().create_future()
+        f.cancel()
+        return f
+    run(go())
+
+
+def test_listener_sees_an_expired_place_while_pen_is_held(monkeypatch):
+    async def go():
+        monkeypatch.setattr(pen, "PEN_KEEP", 0.05)
+        seen = []
+        pen.on_change(lambda key, st: seen.append(st))
+        p = pen.get("d")
+        await p.acquire("a", "A", 1)
+        assert await p.acquire("b", "B", 0.01) is False
+        assert [e["id"] for e in seen[-1]["queue"]] == ["b"]
+        await asyncio.sleep(0.08)
+        assert seen[-1]["queue"] == [] and seen[-1]["holder"]["id"] == "a"
+    run(go())
+
+
+def test_second_acquire_by_same_id_does_not_orphan_the_first():
+    async def go():
+        p = pen.get("d")
+        await p.acquire("a", "A", 1)
+        b1 = await waiting(p, "b")
+        b2 = await waiting(p, "b")
+        assert await asyncio.wait_for(b1, 1) is False
+        p.release("a")
+        assert await b2 is True
+    run(go())
