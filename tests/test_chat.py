@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import bridge  # noqa: E402
 import chat    # noqa: E402
+import chats   # noqa: E402
 import project # noqa: E402
 
 FAKE = Path(__file__).resolve().parent / "fake_claude.py"
@@ -2143,3 +2144,101 @@ def test_a_skill_command_runs_with_the_selection(chat_env):
 
 def test_system_prompt_explains_the_pen():
     assert "pen busy" in chat.SYSTEM_PROMPT and "re-read" in chat.SYSTEM_PROMPT
+
+
+# ─── chats.py: many chats per file ────────────────────────────────────────
+
+def _legacy(doc="dL"):
+    msgs = [{"id": 1, "from": "me", "text": "Đổi tên layer trong Settings theo quy ước", "t": 1},
+            {"id": 2, "from": "claude", "text": "ok", "t": 2}]
+    chat._write_json(chat.DATA_DIR / "history" / f"{doc}.json", {"next_id": 3, "messages": msgs})
+    chat._write_json(chat.DATA_DIR / "sessions.json", {doc: "S", "other": "X"})
+    chat._write_json(chat.DATA_DIR / "sessions-codex.json", {doc: "T"})
+    return doc, msgs
+
+
+def test_new_file_gets_no_chat_until_one_is_made(chat_env):
+    ix = chats.Index(chat.DATA_DIR, "dN")
+    ix.ensure()
+    assert ix.chats == [] and ix.current is None
+
+
+def test_create_names_and_lists_chats(chat_env):
+    ix = chats.Index(chat.DATA_DIR, "dC")
+    a, b = ix.create(""), ix.create("")
+    assert chats.valid_chat(a["id"]) and chats.valid_chat(b["id"]) and a["id"] != b["id"]
+    assert [c["id"] for c in ix.chats] == [b["id"], a["id"]]
+    assert ix.current == b["id"]
+    assert set(a) == {"id", "title", "created", "updated", "done_at", "seen_at", "stopped", "ok"}
+
+
+def test_title_from_first_words():
+    assert chats.title_from("Đổi tên layer trong Settings theo quy ước") == "Đổi tên layer trong Settings theo"
+    long = chats.title_from("a" * 60)
+    assert long.endswith("…") and len(long) <= chats.TITLE_MAX + 1
+    assert chats.title_from("hi there") == "hi there"
+
+
+def test_legacy_history_becomes_the_first_chat(chat_env):
+    doc, msgs = _legacy()
+    ix = chats.Index(chat.DATA_DIR, doc)
+    ix.ensure()
+    assert len(ix.chats) == 1
+    cid = ix.chats[0]["id"]
+    assert json.loads(ix.history_file(cid).read_text(encoding="utf-8"))["messages"] == msgs
+    assert not (chat.DATA_DIR / "history" / f"{doc}.json").exists()
+    for name, sid in (("sessions.json", "S"), ("sessions-codex.json", "T")):
+        data = json.loads((chat.DATA_DIR / name).read_text())
+        assert data[f"{doc}:{cid}"] == sid and doc not in data
+    assert json.loads((chat.DATA_DIR / "sessions.json").read_text())["other"] == "X"
+    assert ix.chats[0]["title"] == chats.title_from(msgs[0]["text"])
+    assert chats.Index(chat.DATA_DIR, doc).chats[0]["id"] == cid
+
+
+def test_interrupted_migration_is_finished_not_repeated(chat_env):
+    doc, msgs = _legacy()
+    (chat.DATA_DIR / "history" / doc).mkdir()
+    (chat.DATA_DIR / "history" / doc / "cdeadbeef.json").write_text("{}")   # copied, index never written
+    ix = chats.Index(chat.DATA_DIR, doc)
+    ix.ensure()
+    ix.ensure()
+    assert len(ix.chats) == 1
+    assert json.loads(ix.history_file(ix.chats[0]["id"]).read_text())["messages"] == msgs
+    # killed after the index but before the sessions rename and the delete
+    doc2, _ = _legacy("dM")
+    first = chats.Index(chat.DATA_DIR, doc2)
+    first.ensure()
+    chat._write_json(chat.DATA_DIR / "sessions.json", {doc2: "S"})
+    chat._write_json(chat.DATA_DIR / "history" / f"{doc2}.json", {"messages": msgs})
+    again = chats.Index(chat.DATA_DIR, doc2)
+    again.ensure()
+    assert len(again.chats) == 1
+    assert json.loads((chat.DATA_DIR / "sessions.json").read_text())[f"{doc2}:{again.chats[0]['id']}"] == "S"
+
+
+def test_delete_removes_the_chat_and_its_history(chat_env):
+    ix = chats.Index(chat.DATA_DIR, "dD")
+    a, b = ix.create("a"), ix.create("b")
+    chat._write_json(ix.history_file(b["id"]), {"messages": []})
+    assert ix.delete(b["id"]) is True
+    assert not ix.history_file(b["id"]).exists()
+    assert ix.current == a["id"]
+    assert ix.delete(a["id"]) and ix.current is None
+    assert ix.delete(a["id"]) is False
+
+
+def test_index_survives_a_reload(chat_env):
+    ix = chats.Index(chat.DATA_DIR, "dR")
+    a = ix.create("one")
+    b = ix.create("two")
+    ix.touch(a["id"], ok=True)
+    ix.set_current(a["id"])
+    again = chats.Index(chat.DATA_DIR, "dR")
+    assert [(c["id"], c["title"]) for c in again.chats] == [(b["id"], "two"), (a["id"], "one")]
+    assert again.current == a["id"] and again.get(a["id"])["ok"] is True
+
+
+def test_bad_chat_ids_are_refused():
+    assert not chats.valid_chat("../x") and not chats.valid_chat("C12345678") and not chats.valid_chat(None)
+    with pytest.raises(ValueError):
+        chats.Index(Path("/nonexistent"), "d").history_file("../x")

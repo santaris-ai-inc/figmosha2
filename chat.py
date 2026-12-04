@@ -37,6 +37,7 @@ from pathlib import Path
 from aiohttp import web
 
 import project
+from chats import _write_json
 
 HERE = Path(__file__).resolve().parent
 
@@ -376,13 +377,6 @@ def activity_line(block):
 
 # ─── storage ──────────────────────────────────────────────────────────────
 
-def _write_json(path, data):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, path)
-
-
 def _read_json(path, default):
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -400,13 +394,18 @@ def _sessions(provider="claude"):
     return data if isinstance(data, dict) else {}
 
 
-def _save_session_id(doc, sid, provider="claude"):
+def _session_key(doc, chat=None):
+    return f"{doc}:{chat}" if chat else doc
+
+
+def _save_session_id(doc, sid, provider="claude", chat=None):
     data = _sessions(provider)
-    if data.get(doc) != sid:
+    key = _session_key(doc, chat)
+    if data.get(key) != sid:
         if sid is None:
-            data.pop(doc, None)
+            data.pop(key, None)
         else:
-            data[doc] = sid
+            data[key] = sid
         try:
             _write_json(_sessions_file(provider), data)
         except OSError as e:     # the chat goes on; only a restart forgets the session
