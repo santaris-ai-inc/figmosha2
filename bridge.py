@@ -32,6 +32,7 @@ import aiohttp
 from aiohttp import web, WSMsgType
 
 import chat
+import pen
 import project
 
 
@@ -374,6 +375,14 @@ def _doc_key(conn_id):
     info = PLUGINS.get(conn_id) or {}
     sig = info.get("docSig")
     return f"doc:{sig}" if sig else conn_id
+
+
+def pen_key(conn_id):
+    """The pen's key: the document's docSig (the chat layer's `doc`), else the conn id."""
+    return _doc_key(conn_id)
+
+
+CHAT_AGENT = re.compile(r"^chat:c[0-9a-f]{8}$")
 
 
 def _lock_for(key):
@@ -818,10 +827,61 @@ async def exec_handler(request: web.Request) -> web.Response:
         return await _dispatch(target_ws, conn_id, code, timeout, force)
 
     key = _doc_key(conn_id)
-    lock = _lock_for(key)
+    p = pen.get(pen_key(conn_id))
+    is_chat = bool(agent and CHAT_AGENT.match(agent))
+    who = agent if is_chat else "exec:" + uuid.uuid4().hex
+    label = agent if is_chat else (agent or "terminal")
+    # A chat holds the pen across its execs; it waits one try at a time and
+    # polls again, so it never sits on a request longer than PEN_TRY.
+    wait = min(queue_timeout, pen.PEN_TRY) if is_chat else queue_timeout
+    holder = p.holder
+    waited = is_chat and (
+        (holder is not None and holder["id"] != who)
+        or (p.reserved is not None and p.reserved != who)
+        or any(e["id"] == who for e in p.queue))
+    before = holder["label"] if holder else "another caller"
+    granted = False
+    # Visible in /status from the moment it queues for the pen, not only for the lock.
     q = QUEUE.setdefault(key, {"waiting": [], "running": None})
     me = {"agent": agent, "since": time.time()}
     q["waiting"].append(me)
+    try:
+        try:
+            granted = await p.acquire(who, label, wait)
+        finally:
+            if not granted:
+                q["waiting"].remove(me)
+        if not granted:
+            st = p.state()
+            now = (st["holder"] or {}).get("label") or "another caller"
+            return web.json_response({
+                "ok": False,
+                "error": (f"pen busy: {now} is editing this file. Nothing was run; "
+                          f"send the same command again to keep your place in line."),
+                "pen": st,
+            }, status=503)
+        if waited:
+            q["waiting"].remove(me)
+            return web.json_response({
+                "ok": False, "pen": "granted",
+                "error": (f"You now hold the pen. {before} changed the file while you "
+                          f"waited: re-read the nodes you need, then send your change again."),
+            }, status=409)
+        return await _run_locked(request, key, agent, target_ws, conn_id, code,
+                                 timeout, queue_timeout, force, p, who, q, me)
+    finally:
+        if not is_chat:
+            if granted:
+                p.release(who)
+            else:
+                p.leave(who)
+
+
+async def _run_locked(request, key, agent, target_ws, conn_id, code, timeout,
+                      queue_timeout, force, p, who, q, me) -> web.Response:
+    """The per-document lock and the run itself; the caller holds the pen and is in
+    q["waiting"] as `me` (since it began queueing for the pen)."""
+    lock = _lock_for(key)
     try:
         got = await _acquire(lock, queue_timeout)
     finally:
@@ -832,11 +892,11 @@ async def exec_handler(request: web.Request) -> web.Response:
         # Busy for longer than the caller agreed to wait. Nothing was sent to
         # the plugin, so retrying later is safe — unlike after a 504.
         holder = q["running"] or {}
-        who = holder.get("agent") or "another caller"
+        who_ = holder.get("agent") or "another caller"
         held = int(time.time() - holder["since"]) if holder else 0
         return web.json_response({
             "ok": False,
-            "error": (f"file busy: {who} has been running for {held}s and "
+            "error": (f"file busy: {who_} has been running for {held}s and "
                       f"{len(q['waiting'])} more are waiting — gave up after "
                       f"{queue_timeout:g}s in the queue. Nothing was run; retry later "
                       f"or raise queue_timeout."),
@@ -856,7 +916,8 @@ async def exec_handler(request: web.Request) -> web.Response:
                                      status=499)
         q["running"] = {"agent": agent, "since": time.time()}
         return await _dispatch(target_ws, conn_id, code, timeout, force,
-                               meta={"queued_ms": queued_ms})
+                               meta={"queued_ms": queued_ms},
+                               on_sent=lambda: p.wrote(who))
     finally:
         q["running"] = None
         lock.release()
@@ -935,7 +996,8 @@ def _abandon(rid, conn_id, timeout, target_ws):
     asyncio.get_running_loop().create_task(_send_abort(target_ws, rid))
 
 
-async def _dispatch(target_ws, conn_id, code, timeout, force, meta=None) -> web.Response:
+async def _dispatch(target_ws, conn_id, code, timeout, force, meta=None,
+                    on_sent=None) -> web.Response:
     """Send one exec to a plugin and await its reply. Caller holds the lock."""
     # Per document, not per connection: a timed-out script in one tab still
     # runs in the document a caller routed through another tab would write to.
@@ -985,6 +1047,9 @@ async def _dispatch(target_ws, conn_id, code, timeout, force, meta=None) -> web.
         except Exception as e:
             return web.json_response(
                 {"ok": False, "error": f"send to plugin failed: {e}"}, status=500)
+
+        if on_sent:
+            on_sent()
 
         try:
             result = await asyncio.wait_for(fut, timeout=timeout)

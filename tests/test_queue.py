@@ -102,8 +102,8 @@ def test_busy_file_gives_up_without_running():
             await until(lambda: p.seen_codes == ["long"], what="the first script runs")
             r = await post(c, code="impatient", agent="copywriter", queue_timeout=0.05)
             body = await r.json()
-            assert r.status == 503 and "file busy" in body["error"]
-            assert body["busy"]["running"] == "designer"
+            assert r.status == 503 and "busy" in body["error"]
+            assert body["pen"]["holder"]["label"] == "designer"
             await p.release()
             assert (await first).status == 200
             assert p.seen_codes == ["long"], "the impatient script must not run"
@@ -181,5 +181,146 @@ def test_status_shows_who_is_running_and_waiting():
             await p.release()
             await asyncio.gather(*jobs)
             assert await queue() == {"running": None, "waiting": []}
+        await c.close()
+    run(go())
+
+
+# ─── the pen ─────────────────────────────────────────────────────────
+CHAT1 = "chat:c1aaaaaaa"
+CHAT2 = "chat:c2bbbbbbb"
+
+
+def pen_of(sig):
+    return bridge.pen.get(f"doc:{sig}")
+
+
+def test_chat_keeps_the_pen_between_its_execs():
+    async def go():
+        c = await make_client()
+        async with GatedPlugin(c) as p:
+            await hello(p, "A", "doc-a")
+            job = asyncio.create_task(post(c, code="mine", agent=CHAT1))
+            await until(lambda: len(p.seen_codes) == 1, what="chat exec")
+            await p.release()
+            assert (await job).status == 200
+            r = await post(c, code="terminal", agent="terminal-x", queue_timeout=0.2)
+            body = await r.json()
+            assert r.status == 503
+            assert body["pen"]["holder"]["id"] == CHAT1
+            await settle()
+            assert p.seen_codes == ["mine"]
+        await c.close()
+    run(go())
+
+
+def test_terminal_exec_takes_and_returns_the_pen():
+    async def go():
+        c = await make_client()
+        async with GatedPlugin(c) as p:
+            await hello(p, "A", "doc-a")
+            for i in range(2):
+                job = asyncio.create_task(post(c, code=f"t{i}", agent="terminal-x"))
+                await until(lambda: len(p.held) == 1, what="exec")
+                assert pen_of("doc-a").state()["holder"] is not None
+                await p.release()
+                assert (await job).status == 200
+                assert pen_of("doc-a").state()["holder"] is None
+        await c.close()
+    run(go())
+
+
+def test_parallel_reads_never_wait_for_the_pen():
+    async def go():
+        c = await make_client()
+        async with GatedPlugin(c) as p:
+            await hello(p, "A", "doc-a")
+            assert await pen_of("doc-a").acquire(CHAT1, CHAT1, 0)
+            job = asyncio.create_task(post(c, code="read", agent="other", parallel=True))
+            await until(lambda: len(p.held) == 1, what="parallel exec")
+            await p.release()
+            assert (await job).status == 200
+        await c.close()
+    run(go())
+
+
+def test_chat_that_waited_is_told_to_reread_first():
+    async def go():
+        c = await make_client()
+        async with GatedPlugin(c) as p:
+            await hello(p, "A", "doc-a")
+            pen = pen_of("doc-a")
+            assert await pen.acquire(CHAT1, CHAT1, 0)
+            job = asyncio.create_task(post(c, code="W", agent=CHAT2))
+            await until(lambda: pen.state()["queue"], what="chat 2 queued")
+            pen.release(CHAT1)
+            r = await job
+            body = await r.json()
+            assert r.status == 409
+            assert body["pen"] == "granted" and "re-read" in body["error"]
+            await settle()
+            assert p.seen_codes == []
+            assert pen.state()["holder"]["id"] == CHAT2
+            job = asyncio.create_task(post(c, code="W", agent=CHAT2))
+            await until(lambda: len(p.held) == 1, what="chat 2 retry")
+            await p.release()
+            assert (await job).status == 200
+        await c.close()
+    run(go())
+
+
+def test_chat_pen_wait_is_capped_per_try():
+    async def go():
+        c = await make_client()
+        async with GatedPlugin(c) as p:
+            await hello(p, "A", "doc-a")
+            assert await pen_of("doc-a").acquire(CHAT1, CHAT1, 0)
+            t0 = asyncio.get_running_loop().time()
+            old, bridge.pen.PEN_TRY = bridge.pen.PEN_TRY, 0.05
+            try:
+                r = await post(c, code="W", agent=CHAT2, queue_timeout=5)
+            finally:
+                bridge.pen.PEN_TRY = old
+            body = await r.json()
+            assert r.status == 503
+            assert asyncio.get_running_loop().time() - t0 < 1
+            assert [e["id"] for e in body["pen"]["queue"]] == [CHAT2]
+        await c.close()
+    run(go())
+
+
+def test_terminal_that_hangs_up_while_waiting_leaves_the_queue():
+    async def go():
+        c = await make_client()
+        async with GatedPlugin(c) as p:
+            await hello(p, "A", "doc-a")
+            pen = pen_of("doc-a")
+            assert await pen.acquire(CHAT1, CHAT1, 0)
+            job = asyncio.create_task(post(c, code="T", agent="terminal-x"))
+            await until(lambda: any(e["id"].startswith("exec:") for e in pen.state()["queue"]),
+                        what="terminal queued")
+            job.cancel()
+            await until(lambda: not any(e["id"].startswith("exec:") for e in pen.state()["queue"]),
+                        what="terminal gone")
+            assert pen.state()["holder"]["id"] == CHAT1
+        await c.close()
+    run(go())
+
+
+def test_write_is_logged_on_the_pen():
+    async def go():
+        c = await make_client()
+        async with GatedPlugin(c) as p:
+            await hello(p, "A", "doc-a")
+            job = asyncio.create_task(post(c, code="w", agent=CHAT1))
+            await until(lambda: len(p.held) == 1, what="chat exec")
+            await p.release()
+            await job
+            writes = pen_of("doc-a").state()["writes"]
+            assert writes[-1]["id"] == CHAT1
+            job = asyncio.create_task(post(c, code="r", agent="other", parallel=True))
+            await until(lambda: len(p.held) == 1, what="parallel exec")
+            await p.release()
+            await job
+            assert pen_of("doc-a").state()["writes"] == writes
         await c.close()
     run(go())
