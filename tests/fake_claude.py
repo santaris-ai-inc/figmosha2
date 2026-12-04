@@ -17,6 +17,8 @@ What it does is chosen by the first word of the user's text:
     hold <text>         wait until the test drops the file `release` next to the log
                         ($FAKE_CLAUDE_LOG), then reply with <text>
     tool                one Bash tool call with a description, then "done"
+    tools               two Bash tool calls, then "done"
+    toolslow            one Bash tool call, then wait (up to 30 s) for an interrupt
     EXEC: <js>          run <js> through the bridge (POST $FAKE_BRIDGE/exec as $FIGMOSHA_AGENT, the
                         way the real agent runs figmosha.py exec) as a tool call, then say the outcome
     EXECHOLD: <js>      the same, then hold the turn like `hold` (the chat keeps the pen)
@@ -252,6 +254,16 @@ def turn(msg):
         out({"type": "user", "message": {"role": "user", "content": [
             {"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"}]}})
         say("done")
+    elif word in ("tools", "toolslow"):
+        for i in (1, 2) if word == "tools" else (1,):
+            out({"type": "assistant", "message": {"role": "assistant", "content": [
+                {"type": "tool_use", "id": f"toolu_{i}", "name": "Bash",
+                 "input": {"command": "dir", "description": f"Крок {i}"}}]}})
+            time.sleep(0.05)
+        if word == "tools":
+            say("done")
+        elif wait_for_interrupt(30):
+            result("error_during_execution")
     elif word == "slow":
         say("starting")
         if wait_for_interrupt(30):

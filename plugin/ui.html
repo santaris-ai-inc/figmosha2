@@ -1309,7 +1309,7 @@ function chatEvent(ev) {
   }
   if (chat.busy && !was.busy) { busySince = ev.kind === "history" && chat.activity.length ? chat.activity[0].t * 1000 : Date.now(); }
   if (!chat.busy || ev.kind === "history") stopping = false;  // fresh history: a stop may not have arrived
-  if (ev.kind === "message" && ev.message.from !== "me" && uiMode !== "chat") unread = true;
+  if (ev.kind === "message" && ev.message.from !== "me" && ev.message.from !== "turn" && uiMode !== "chat") unread = true;
   render();
   renderChat();
   renderCmds();
@@ -1477,6 +1477,7 @@ function remHtml(m) {
   }).join("");
 }
 function rowHtml(m, last, ans) {
+  if (m.from === "turn") return "";   // a turn record is no message; it is drawn as its own block later
   const quote = m.quote ? `<button type="button" class="mq" data-goto="${m.quote.id}"><b>${whoName(m.quote)}</b><span>${C.esc(m.quote.text)}</span></button>` : "";
   const imgs = (m.images || []).map((u) => `<img class="mimg" src="${C.esc(BRIDGE + u)}" alt="">`).join("");
   const acts = m.actions && m === last && m.from === "claude" && !chat.busy
@@ -1521,7 +1522,7 @@ function renderChat() {
   $c("cGlow").classList.toggle("on", chat.busy);
   const ans = {};
   chat.messages.forEach((x) => { if (x.answer) ans[x.answer.msg + "-" + x.answer.i] = x.text; });
-  const last = chat.messages[chat.messages.length - 1];
+  const last = chat.messages.filter((x) => x.from !== "turn").pop();
   let html = chat.messages.map((m) => rowHtml(m, last, ans)).join("");
   if (chat.stream) html += `<div class="mrow claude"><div class="msg claude stream">${C.renderText(chat.stream)}</div></div>`;
   // No chat yet: the same card as the welcome screen (docs/CHAT.md, Empty chat).

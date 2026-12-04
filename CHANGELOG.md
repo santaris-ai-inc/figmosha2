@@ -12,6 +12,7 @@ code it started with, so new helpers won't exist until you do. If
 
 ### Added
 
+- **Turn records and error kinds in chats.** Each agent turn ends with a `turn` message (its steps, time and how it ended); error messages carry a `kind` (and a limit's reset time as `until`). The bridge serves the Geist fonts at `GET /fonts/{name}`.
 - **Several chats in one file, one agent session each.** Every chat has its own history and
   its own agent process; chats are made, renamed, deleted and marked seen over HTTP
   (`/chat/new`, `/chat/rename`, `/chat/delete`, `/chat/seen`, `/chat/list`) and the socket.

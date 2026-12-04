@@ -88,7 +88,7 @@ def state_of(entry, messages, live):
         return "running"
     if _needs_you(messages):
         return "needs_you"
-    last = messages[-1] if messages else None
+    last = next((m for m in reversed(messages) if m.get("from") != "turn"), None)   # a turn record is no message
     if last and last.get("from") == "system" and last.get("error") is True:
         return "error"
     done = entry.get("done_at")

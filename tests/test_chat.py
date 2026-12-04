@@ -179,10 +179,14 @@ async def send(c, doc, text="", **extra):
     return r.status, await r.json()
 
 
-async def history(c, doc):
+async def history(c, doc, turns=False):
+    """The chat's history; turn records (from "turn") are left out unless turns=True."""
     r = await c.get("/chat", params={"doc": doc}, headers=PLUGIN)
     assert r.status == 200
-    return await r.json()
+    h = await r.json()
+    if not turns:
+        h["messages"] = [m for m in h["messages"] if m["from"] != "turn"]
+    return h
 
 
 async def idle_with(c, doc, n_claude):
@@ -376,11 +380,12 @@ def test_history_is_capped():
                     h = await history(c, "dA")
                     return h if not h["busy"] and h["messages"][-1]["text"] == f"r{i}" else None
                 h = await until(answered, what=f"reply r{i}")
-            assert len(h["messages"]) == 5                    # 8 written, oldest dropped
+            raw = await history(c, "dA", turns=True)
+            assert len(raw["messages"]) == 5                  # 12 written (turn records too), oldest dropped
             assert [m["text"] for m in h["messages"]][-2:] == ["say r3", "r3"]
         chat.reset()
         async with bridge_client() as c:
-            assert len((await history(c, "dA"))["messages"]) == 5   # the file is capped too
+            assert len((await history(c, "dA", turns=True))["messages"]) == 5   # the file is capped too
     run(go())
 
 
@@ -411,7 +416,8 @@ def test_same_file_in_two_tabs_both_see_the_chat():
                 await idle_with(c, "dA", 1)
                 for t in (t1, t2):
                     await until(lambda t=t: {"kind": "busy", "busy": False} in t.events)
-                    texts = [e["message"]["text"] for e in t.events if e["kind"] == "message"]
+                    texts = [e["message"]["text"] for e in t.events if e["kind"] == "message"
+                             and e["message"]["from"] != "turn"]
                     assert texts == ["say both", "both"]
     run(go())
 
@@ -684,6 +690,68 @@ def test_a_crash_is_reported_and_the_next_message_resumes(chat_env):
         assert len(s) == 2
         assert s[1]["argv"][s[1]["argv"].index("--resume") + 1] == s[0]["session"]
     run(go())
+
+
+# ─── turn records and error kinds ─────────────────────────────────────────
+
+def test_turn_record_lists_the_steps(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            await send(c, "dA", "tools")
+            await idle_with(c, "dA", 1)
+            m = (await history(c, "dA", turns=True))["messages"][-1]
+            assert m["from"] == "turn"
+            assert [s["k"] for s in m["steps"]] == ["done", "done"]
+            assert m["end"] == "done" and m["ms"] >= 0
+            assert all(s["ms"] >= 0 and s["text"] for s in m["steps"])
+    run(go())
+
+
+def test_turn_record_after_stop(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            await send(c, "dA", "toolslow")
+            await until(lambda: cur("dA").rec and cur("dA").rec["steps"], what="a tool step")
+            await c.post("/chat/stop", json={"doc": "dA"}, headers=PLUGIN)
+            await until(lambda: not cur("dA").busy, what="idle")
+            m = (await history(c, "dA", turns=True))["messages"][-1]
+            assert m["from"] == "turn" and m["end"] == "stopped"
+            assert [s["k"] for s in m["steps"]] == ["done", "stopped"]
+    run(go())
+
+
+def test_error_messages_carry_their_kind(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            await send(c, "dA", "apierr rate_limit Claude AI usage limit reached|resets 2pm")
+            async def done():
+                h = await history(c, "dA", turns=True)
+                return h if not h["busy"] and any(m["from"] == "turn" for m in h["messages"]) else None
+            h = await until(done, what="turn over")
+            err = [m for m in h["messages"] if m["from"] == "system"][-1]
+            assert err["kind"] == "rate_limit" and err["until"] == "14:00"
+            assert h["messages"][-1]["end"] == "error"
+            assert h["messages"][-1]["steps"][-1]["k"] == "error"
+    run(go())
+
+
+def test_crash_message_kind_is_died(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            await send(c, "dA", "crash")
+            async def done():
+                h = await history(c, "dA", turns=True)
+                return h if not h["busy"] and any(m["from"] == "turn" for m in h["messages"]) else None
+            h = await until(done, what="turn over")
+            err = [m for m in h["messages"] if m["from"] == "system"][-1]
+            assert err["kind"] == "died" and "until" not in err
+    run(go())
+
+
+@pytest.mark.parametrize("raw,want", [("resets 2pm", "14:00"), ("resets at 9:30 am", "09:30"),
+                                      ("resets 12am", "00:00"), ("resets 14:05", "14:05"), ("soon", None)])
+def test_limit_reset_time_is_24_hour(raw, want):
+    assert chat.reset_until(raw) == want
 
 
 def test_missing_claude_binary_is_a_clear_error():
@@ -2340,7 +2408,10 @@ async def chat_idle(c, doc, cid, n_claude):
     async def ok():
         r = await c.get("/chat", params={"doc": doc, "chat": cid}, headers=PLUGIN)
         h = await r.json()
-        return h if (not h["busy"] and len([m for m in h["messages"] if m["from"] == "claude"]) >= n_claude) else None
+        if h["busy"] or len([m for m in h["messages"] if m["from"] == "claude"]) < n_claude:
+            return None
+        h["messages"] = [m for m in h["messages"] if m["from"] != "turn"]
+        return h
     return await until(ok, what="chat idle with its answer")
 
 

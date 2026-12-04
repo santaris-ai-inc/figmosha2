@@ -355,6 +355,7 @@ GENERIC_ERROR = "Claude Code повернув помилку."
 GENERIC_ERROR_EN = "Claude Code returned an error."
 GENERIC_ERROR_VI = "Claude Code trả về lỗi."
 LOST_SESSION = "No conversation found"
+TURN_STEPS = 40         # steps a turn record keeps
 
 
 def error_text(kind, raw, lang="uk"):
@@ -366,6 +367,37 @@ def error_text(kind, raw, lang="uk"):
     if line is None:
         line = next((e[i] for e in ERRORS if e[1] and raw and re.search(e[1], raw, re.I)), generic)
     return f"{line}\n{raw}" if raw else line
+
+
+def error_kind(kind, raw):
+    """The ERRORS code a Claude Code error matches (by kind, then by text); "broken" when none does."""
+    raw = (raw or "").strip()
+    if kind and any(e[0] == kind for e in ERRORS):
+        return kind
+    return next((e[0] for e in ERRORS if e[1] and raw and re.search(e[1], raw, re.I)), "broken")
+
+
+RESETS = re.compile(r"resets?\s+(?:at\s+)?(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)", re.I)
+
+
+def reset_until(raw):
+    """"HH:MM" (24 h) of a limit error's "resets 2pm", None when the text has no such time."""
+    m = RESETS.search(raw or "")
+    if not m:
+        return None
+    t = m.group(1).lower().replace(" ", "")
+    pm = t.endswith("pm")
+    am = t.endswith("am")
+    t = t[:-2] if pm or am else t
+    h, _, mi = t.partition(":")
+    h, mi = int(h), int(mi or 0)
+    if (pm or am) and not 1 <= h <= 12 or h > 23 or mi > 59:
+        return None
+    if pm and h < 12:
+        h += 12
+    elif am and h == 12:
+        h = 0
+    return f"{h:02d}:{mi:02d}"
 
 
 def _basename(p):
@@ -897,6 +929,9 @@ class Session:
         self.stderr = []
         self.api_error = None       # kind of the API error Claude Code reported in this turn
         self.lost = False           # --resume found no such session
+        self.err_kind = None        # the kind of the error text the turn ended with
+        self.err_until = None       # "HH:MM" a rate limit resets at
+        self.rec = None             # the running turn's record: steps so far (see _rec_start)
         self.disk_warned = False
         self.session_id = _sessions().get(_session_key(doc, chat))            # Claude Code's session
         self.thread_id = _sessions("codex").get(_session_key(doc, chat))      # Codex's thread
@@ -966,7 +1001,7 @@ class Session:
             self.lang = lang
             # --resume keeps the old talk, and the agent follows its language more than
             # the system prompt. A chat with no agent reply yet needs no note.
-            self.lang_note = any(m.get("from") not in ("me", "system") for m in self.messages)
+            self.lang_note = any(m.get("from") not in ("me", "system", "turn") for m in self.messages)
             self.save()
 
     def t(self, key, **kw):
@@ -986,6 +1021,8 @@ class Session:
     async def add(self, frm, text, **extra):
         m = {"id": self.next_id, "from": frm, "text": text, "t": int(time.time())}
         m.update({k: v for k, v in extra.items() if v not in (None, [], "")})
+        if frm == "turn":
+            m["steps"] = extra.get("steps") or []     # a turn with no steps still has the list
         self.next_id += 1
         self.messages.append(m)
         if len(self.messages) > HISTORY_LIMIT:
@@ -1044,6 +1081,7 @@ class Session:
     async def push_phase(self):
         """Tell the tabs when the phase, its text or the pen line changed. `since` moves with the code."""
         code = phase_of(self)
+        self._rec_pen(code)
         if code is None:
             if self.phase_sent is not None:      # the turn is over: no phase
                 self.phase_sent = None
@@ -1059,6 +1097,71 @@ class Session:
             self.phase_at = int(time.time() * 1000)
         self.phase_sent = sent
         await self.push({"kind": "phase", "phase": code, "text": text, "since": self.phase_at, "pen": info})
+
+    # ── the turn's record: what it did, step by step (a `turn` message at the end) ──
+
+    def _rec_start(self):
+        self.rec = {"t0": int(time.time() * 1000), "steps": [], "open": None, "tools": False,
+                    "pen_at": None, "pen_who": None}
+
+    def _rec_add(self, step):
+        r = self.rec
+        if len(r["steps"]) < TURN_STEPS:
+            r["steps"].append(step)
+            return step
+        return None
+
+    def _rec_close(self, now):
+        r = self.rec
+        if r["open"] is not None:
+            r["open"][0]["ms"] = max(0, now - r["open"][1])
+            r["open"] = None
+
+    def _rec_activity(self, text):
+        """An activity line: a `done` step that lasts until the next one. The first one is
+        preceded by a `thought` step when the agent thought for a second or more."""
+        r = self.rec
+        if r is None:
+            return
+        now = int(time.time() * 1000)
+        self._rec_close(now)
+        if not r["tools"]:
+            r["tools"] = True
+            if now - r["t0"] >= 1000:
+                self._rec_add({"k": "thought", "text": "", "ms": now - r["t0"]})
+        step = self._rec_add({"k": "done", "text": text, "ms": 0})
+        if step is not None:
+            r["open"] = (step, now)
+
+    def _rec_pen(self, code):
+        """The wait for the pen becomes a `pen` step (text: who held it) when the wait ends."""
+        r = self.rec
+        if r is None:
+            return
+        if code == "pen_wait":
+            if r["pen_at"] is None:
+                info = self.pen_info()
+                r["pen_at"] = int(time.time() * 1000)
+                r["pen_who"] = (info or {}).get("holder") or ""
+        elif r["pen_at"] is not None:
+            now = int(time.time() * 1000)
+            self._rec_add({"k": "pen", "text": r["pen_who"], "ms": now - r["pen_at"]})
+            r["pen_at"] = None
+
+    def _rec_finish(self, error):
+        """The record message's fields; the turn is over."""
+        r = self.rec
+        now = int(time.time() * 1000)
+        self._rec_pen(None)
+        self._rec_close(now)
+        self.rec = None
+        end = "stopped" if self.stopping else "error" if error else "done"
+        if end == "stopped":
+            r["steps"].append({"k": "stopped", "text": "", "ms": 0})
+        elif end == "error":
+            r["steps"].append({"k": "error", "text": error.splitlines()[0], "ms": 0})
+        del r["steps"][TURN_STEPS:]
+        return {"steps": r["steps"], "ms": max(0, now - r["t0"]), "end": end}
 
     async def set_stage(self, stage, text=""):
         """The agent's own events: first sign of life, a tool call, writing the reply."""
@@ -1127,6 +1230,12 @@ class Session:
         self.proc.stdin.write((json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8"))
         await self.proc.stdin.drain()
 
+    def _err(self, kind, text, raw=None):
+        """An error line for the turn's end, remembering its kind (and a limit's reset time)."""
+        self.err_kind = kind
+        self.err_until = reset_until(raw) if kind == "rate_limit" else None
+        return text
+
     def _end_turn(self, error=None):
         if self.turn is not None and not self.turn.done():
             self.turn.set_result(error)
@@ -1174,7 +1283,7 @@ class Session:
                 if LOST_SESSION in tail:
                     self.lost = True
                 self._end_turn(None if self.stopping
-                               else self.t("died", code=code, tail=tail).strip())
+                               else self._err("died", self.t("died", code=code, tail=tail).strip()))
 
     async def _on_event(self, ev):
         await self.set_stage("thinking")
@@ -1207,6 +1316,7 @@ class Session:
                     line = activity_line(b)
                     self.activity.append({"text": line, "t": int(time.time())})
                     del self.activity[:-ACTIVITY_LIMIT]
+                    self._rec_activity(line)
                     await self.push({"kind": "activity", "text": line})
                     await self.set_stage("tool", line)
         elif t == "result":
@@ -1219,7 +1329,7 @@ class Session:
                     self.lost = True
                 sub = ev.get("subtype")
                 kind = self.api_error or (sub if sub not in ("success", "error_during_execution") else None)
-                err = error_text(kind, raw, self.lang)
+                err = self._err(error_kind(kind, raw), error_text(kind, raw, self.lang), raw)
             self.api_error = None
             self._end_turn(err)
 
@@ -1232,6 +1342,7 @@ class Session:
         elif sub == "status" and ev.get("status") == "compacting":
             line = self.t("compacting")
             self.activity.append({"text": line, "t": int(time.time())})
+            self._rec_activity(line)
             await self.push({"kind": "activity", "text": line})
         elif sub == "compact_boundary":
             await self.add("system", self.t("compacted"))
@@ -1294,17 +1405,17 @@ class Session:
             return await self.turn
         except FileNotFoundError as e:
             print(f"[chat] claude not found: {e!r} argv0={self._argv()[0][0]!r} cwd={WORKDIR}", file=sys.stderr, flush=True)
-            return self.t("no_claude", cmd=CLAUDE_CMD[0])
+            return self._err("no_claude", self.t("no_claude", cmd=CLAUDE_CMD[0]))
         except (OSError, ConnectionError) as e:
             if started:   # it died under the write: its own result or stderr says more
                 try:
                     return await asyncio.wait_for(asyncio.shield(self.turn), 5)
                 except asyncio.TimeoutError:
                     pass
-            return self.t("no_start", e=e)
+            return self._err("no_start", self.t("no_start", e=e))
         except Exception as e:        # never leave the chat busy
             print(f"[chat] turn failed: {e!r}", file=sys.stderr, flush=True)
-            return self.t("broken", e=e)
+            return self._err("broken", self.t("broken", e=e))
         finally:
             self.turn = None
 
@@ -1394,14 +1505,14 @@ class Session:
     async def _do_turn(self, job):
         """The agent's turn for one message. Returns the error or None."""
         if not providers():
-            return self.t("no_provider")
+            return self._err("no_provider", self.t("no_provider"))
         cfg = settings()
         if not self.stopping:
             await self._note_switch(cfg)
         error = None if self.stopping else await self._agent_turn(job, cfg)
         if self.lost and not self.stopping:
             await self._forget_session()
-            await self.add("system", self.t("lost"))
+            await self.add("system", self.t("lost"), kind="lost")
             error = await self._agent_turn(job, cfg)
         return error
 
@@ -1421,9 +1532,11 @@ class Session:
             await self.push_phase()
             got = await self._take_slot()
             error = None
+            self.err_kind = self.err_until = None
             try:
                 if got:
                     self.turn_t0 = time.time()
+                    self._rec_start()
                     await notify(self.doc)
                     error = await self._do_turn(job)
             finally:
@@ -1436,8 +1549,12 @@ class Session:
                 await self._commit_undo()
             index(self.doc).touch(self.chat, done_at=int(time.time()), stopped=self.stopping,
                                   ok=error is None)
+            record = self._rec_finish(error) if got and self.rec is not None else None
             if error:
-                await self.add("system", error, error=True)
+                await self.add("system", error, error=True, kind=self.err_kind or "broken",
+                               until=self.err_until)
+            if record:
+                await self.add("turn", "", **record)
             if self.inbox.empty():
                 self.stopping = False
                 await self.set_busy(False)
@@ -1524,7 +1641,7 @@ class Session:
                     **_GROUP)
             except OSError as e:
                 print(f"[chat] codex did not start: {e!r} argv0={argv[0]!r}", file=sys.stderr, flush=True)
-                return self.t("codex_no_start", e=e)
+                return self._err("no_start", self.t("codex_no_start", e=e))
             self.cproc = proc
             self.reader = asyncio.create_task(self._read_codex(proc))
             if self.stopping:         # Stop landed while codex was starting
@@ -1540,7 +1657,7 @@ class Session:
             return await self.turn
         except Exception as e:        # never leave the chat busy
             print(f"[chat] codex turn failed: {e!r}", file=sys.stderr, flush=True)
-            return self.t("broken", e=e)
+            return self._err("broken", self.t("broken", e=e))
         finally:
             if self.reader is not None and self.cproc is not None:
                 try:
@@ -1603,9 +1720,9 @@ class Session:
                 if self.stopping or self.lost:
                     self._end_turn(None)
                 elif self.codex_error:
-                    self._end_turn(self.codex_error)
+                    self._end_turn(self._err("broken", self.codex_error))
                 else:
-                    self._end_turn(self.t("codex_died", code=code, tail=tail).strip())
+                    self._end_turn(self._err("died", self.t("codex_died", code=code, tail=tail).strip()))
 
     def _codex_error_text(self, raw):
         """The error line, with the API error code and message from codex's JSON when it has one."""
@@ -1627,6 +1744,7 @@ class Session:
         line = line if len(line) <= 120 else line[:119] + "…"
         self.activity.append({"text": line, "t": int(time.time())})
         del self.activity[:-ACTIVITY_LIMIT]
+        self._rec_activity(line)
         await self.push({"kind": "activity", "text": line})
         await self.set_stage("tool", line)
 
@@ -1662,8 +1780,8 @@ class Session:
         elif t == "turn.failed":
             err = ev.get("error") if isinstance(ev.get("error"), dict) else {}
             msg = err.get("message") or self.codex_error or ""
-            self._end_turn(None if self.stopping else
-                           (self._codex_error_text(msg) if msg else self.t("codex_error")))
+            self._end_turn(None if self.stopping else self._err(
+                "broken", self._codex_error_text(msg) if msg else self.t("codex_error")))
         elif t == "turn.completed":
             self._end_turn(None)
 
@@ -1965,7 +2083,7 @@ async def _send(doc, body):
                     else s.t("photos_dropped", n=dropped), error=True)
 
     if not providers():                 # no agent on this computer: say how to get one
-        await s.add("system", s.t("no_provider"), error=True)
+        await s.add("system", s.t("no_provider"), error=True, kind="no_provider")
         return 200, {"ok": True, "id": m["id"]}
     provider = settings()["provider"]
     if cmd in CLEAR_COMMANDS:

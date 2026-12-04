@@ -278,7 +278,7 @@ def test_reply_that_lands_while_the_window_is_closed_is_in_history(chat_env):
                 await b.ws.send_str(json.dumps({"type": "chat-load"}))
                 await until(lambda: "history" in b.kinds(), what="history")
                 hist = next(e for e in b.events if e["kind"] == "history")
-                assert hist["busy"] is False and hist["messages"][-1]["text"] == "готово"
+                assert hist["busy"] is False and [m for m in hist["messages"] if m["from"] != "turn"][-1]["text"] == "готово"
     run(go())
 
 

@@ -84,6 +84,29 @@ async def make_client():
     return client
 
 
+# ─── fonts ────────────────────────────────────────────────────────────────
+
+def test_fonts_are_served_to_the_plugin():
+    async def go():
+        c = await make_client()
+        r = await c.get("/fonts/Geist-Variable.woff2")
+        assert r.status == 200
+        assert r.headers["Content-Type"] == "font/woff2"
+        assert "max-age" in r.headers["Cache-Control"]
+        assert (await r.read()).startswith(b"wOF2")
+        await c.close()
+    run(go())
+
+
+def test_fonts_route_refuses_other_paths():
+    async def go():
+        c = await make_client()
+        for path in ("/fonts/..%2Fbridge.py", "/fonts/x.ttf", "/fonts/OFL.txt", "/fonts/Missing.woff2"):
+            assert (await c.get(path)).status == 404, path
+        await c.close()
+    run(go())
+
+
 # ─── guard ────────────────────────────────────────────────────────────────
 
 def test_local_request_allowed():

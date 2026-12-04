@@ -1408,11 +1408,26 @@ async def _chat_from_plugin(ws, conn_id, m):
             await refuse(str(e))
 
 
+FONTS_DIR = HERE / "fonts"
+FONT_NAME = re.compile(r"^[A-Za-z-]+\.woff2$")
+
+
+async def font_handler(request: web.Request):
+    """The plugin UI's fonts (Geist). Static and read-only, so no guard; nothing outside fonts/."""
+    name = request.match_info["name"]
+    path = (FONTS_DIR / name).resolve() if FONT_NAME.match(name) else None
+    if path is None or path.parent != FONTS_DIR.resolve() or not path.is_file():
+        return web.Response(status=404, text="not found")
+    return web.Response(body=path.read_bytes(), content_type="font/woff2",
+                        headers={"Cache-Control": "max-age=31536000", "Access-Control-Allow-Origin": "*"})
+
+
 def build_app() -> web.Application:
     app = web.Application(client_max_size=16 * 1024 * 1024)
     app.router.add_get("/", root_handler)
     app.router.add_get("/status", status_handler)
     app.router.add_get("/targets", targets_handler)
+    app.router.add_get("/fonts/{name}", font_handler)
     app.router.add_post("/exec", exec_handler)
     app.router.add_post("/clear", clear_handler)
     app.router.add_get("/plugin", plugin_ws_handler)
