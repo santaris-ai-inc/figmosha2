@@ -16,11 +16,13 @@ code it started with, so new helpers won't exist until you do. If
   its own agent process; chats are made, renamed, deleted and marked seen over HTTP
   (`/chat/new`, `/chat/rename`, `/chat/delete`, `/chat/seen`, `/chat/list`) and the socket.
   A missing `chat` means the file's current chat, so older callers keep working.
-- **The pen: one writer per file.** An exec that writes goes through the file's pen. A chat
-  keeps the pen for its whole turn; a terminal agent keeps it for one exec. A caller that must
-  wait gets 503 `pen busy` (nothing ran; send it again to keep the place in line), and one that
+- **The pen: one writer per file.** An exec without `--parallel` goes through the file's pen. A
+  chat keeps the pen for its whole turn; a terminal agent keeps it for one exec. A caller waits for
+  the pen up to its `queue_timeout` (a chat in tries of at most 75 s) and gets 503 `pen busy` only
+  when that runs out (nothing ran; send it again to keep the place in line). A chat agent that
   waited and then got the pen gets 409 `pen: granted` (the file changed meanwhile, re-read and
-  send again). `/status` and `targets` show the holder and the line. See AGENTS.md.
+  send again); a terminal that waited simply runs. `/status` and `targets` show the holder and
+  the line. See AGENTS.md.
 - **At most 3 chats run at once** in a file; the next ones wait for a slot.
 - **Chat states and turn phases.** Live events `chats` (the list with each chat's state, phase
   and undo, the pen and the number running) and `phase` (what the turn is doing, and who it
