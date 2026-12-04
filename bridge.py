@@ -382,6 +382,14 @@ def pen_key(conn_id):
     return _doc_key(conn_id)
 
 
+PEN_SLICE = 1.0  # seconds; a pen wait checks that its caller is still there this often
+
+
+def _gone(request):
+    t = request.transport
+    return t is None or t.is_closing()
+
+
 CHAT_AGENT = re.compile(r"^chat:c[0-9a-f]{8}$")
 
 
@@ -846,11 +854,30 @@ async def exec_handler(request: web.Request) -> web.Response:
     me = {"agent": agent, "since": time.time()}
     q["waiting"].append(me)
     try:
+        had = holder is not None and holder["id"] == who
         try:
-            granted = await p.acquire(who, label, wait)
+            # In slices: without handler cancellation a caller that hung up is not
+            # told, so it must be noticed here or it would be granted the pen.
+            left = wait
+            while True:
+                step = min(PEN_SLICE, left)
+                granted = await p.acquire(who, label, step)
+                left -= step
+                if granted or left <= 0:
+                    break
+                if _gone(request):
+                    break
         finally:
             if not granted:
                 q["waiting"].remove(me)
+        if _gone(request):
+            if granted and not had:
+                p.release(who)
+            else:
+                p.leave(who)
+            print("[pen] caller left while waiting for the pen")
+            return web.json_response({"ok": False, "error": "caller disconnected"},
+                                     status=499)
         if not granted:
             st = p.state()
             now = (st["holder"] or {}).get("label") or "another caller"

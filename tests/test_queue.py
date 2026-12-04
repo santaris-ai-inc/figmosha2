@@ -6,6 +6,7 @@ import asyncio
 import json
 
 import bridge
+from aiohttp.test_utils import TestClient, TestServer
 from test_bridge import FakePlugin, make_client, run
 
 
@@ -289,19 +290,49 @@ def test_chat_pen_wait_is_capped_per_try():
 
 
 def test_terminal_that_hangs_up_while_waiting_leaves_the_queue():
+    """Server side must notice the hang-up itself: production runs without
+    handler cancellation, so the handler is never cancelled."""
+    async def go():
+        c = TestClient(TestServer(bridge.build_app(), handler_cancellation=False))
+        await c.start_server()
+        old, bridge.PEN_SLICE = bridge.PEN_SLICE, 0.02
+        try:
+            async with GatedPlugin(c) as p:
+                await hello(p, "A", "doc-a")
+                pen = pen_of("doc-a")
+                assert await pen.acquire(CHAT1, CHAT1, 0)
+                job = asyncio.create_task(post(c, code="T", agent="terminal-x"))
+                await until(lambda: any(e["id"].startswith("exec:") for e in pen.state()["queue"]),
+                            what="terminal queued")
+                job.cancel()
+                await until(lambda: not any(e["id"].startswith("exec:") for e in pen.state()["queue"]),
+                            what="terminal gone")
+                assert pen.state()["holder"]["id"] == CHAT1
+                pen.release(CHAT1)
+                await settle()
+                assert pen.state()["holder"] is None
+                assert p.seen_codes == []
+        finally:
+            bridge.PEN_SLICE = old
+            await c.close()
+    run(go())
+
+
+def test_real_file_busy_when_the_lock_is_held_without_the_pen():
     async def go():
         c = await make_client()
         async with GatedPlugin(c) as p:
             await hello(p, "A", "doc-a")
-            pen = pen_of("doc-a")
-            assert await pen.acquire(CHAT1, CHAT1, 0)
-            job = asyncio.create_task(post(c, code="T", agent="terminal-x"))
-            await until(lambda: any(e["id"].startswith("exec:") for e in pen.state()["queue"]),
-                        what="terminal queued")
-            job.cancel()
-            await until(lambda: not any(e["id"].startswith("exec:") for e in pen.state()["queue"]),
-                        what="terminal gone")
-            assert pen.state()["holder"]["id"] == CHAT1
+            lock = bridge._lock_for("doc:doc-a")
+            await lock.acquire()
+            try:
+                r = await post(c, code="x", agent="terminal-x", queue_timeout=0.05)
+                body = await r.json()
+                assert r.status == 503 and "file busy" in body["error"]
+                assert p.seen_codes == []
+                assert pen_of("doc-a").state()["holder"] is None
+            finally:
+                lock.release()
         await c.close()
     run(go())
 
