@@ -24,6 +24,7 @@ class Pen:
         self.writes: list = []
         self.reserved: Optional[str] = None
         self._timer = None
+        self._last = None              # the state listeners last heard about
 
     # ─── internals ────────────────────────────────────────────────────
     def _prune(self):
@@ -91,6 +92,11 @@ class Pen:
 
     def _notify(self):
         st = self.state()
+        seen = (st["holder"] and (st["holder"]["id"], st["holder"]["label"]),
+                tuple((e["id"], e["label"]) for e in st["queue"]))
+        if seen == self._last:
+            return   # nothing a listener can see has changed (writes do not count)
+        self._last = seen
         for fn in list(LISTENERS):
             try:
                 fn(self.key, st)

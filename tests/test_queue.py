@@ -355,3 +355,27 @@ def test_write_is_logged_on_the_pen():
             assert pen_of("doc-a").state()["writes"] == writes
         await c.close()
     run(go())
+
+
+def test_caller_granted_then_found_gone_leaves_no_trace():
+    async def go():
+        c = TestClient(TestServer(bridge.build_app(), handler_cancellation=False))
+        await c.start_server()
+        try:
+            async with GatedPlugin(c) as p:
+                await hello(p, "A", "doc-a")
+                key = "doc:doc-a"
+                pen = pen_of("doc-a")
+                orig = bridge._gone
+                bridge._gone = lambda request: True   # the caller is already gone
+                try:
+                    r = await post(c, code="T", agent="terminal-x")
+                finally:
+                    bridge._gone = orig
+                assert r.status == 499
+                assert bridge.QUEUE[key]["waiting"] == []
+                assert pen.state()["holder"] is None
+                assert p.seen_codes == []
+        finally:
+            await c.close()
+    run(go())

@@ -855,21 +855,17 @@ async def exec_handler(request: web.Request) -> web.Response:
     q["waiting"].append(me)
     try:
         had = holder is not None and holder["id"] == who
-        try:
-            # In slices: without handler cancellation a caller that hung up is not
-            # told, so it must be noticed here or it would be granted the pen.
-            left = wait
-            while True:
-                step = min(PEN_SLICE, left)
-                granted = await p.acquire(who, label, step)
-                left -= step
-                if granted or left <= 0:
-                    break
-                if _gone(request):
-                    break
-        finally:
-            if not granted:
-                q["waiting"].remove(me)
+        # In slices: without handler cancellation a caller that hung up is not
+        # told, so it must be noticed here or it would be granted the pen.
+        left = wait
+        while True:
+            step = min(PEN_SLICE, left)
+            granted = await p.acquire(who, label, step)
+            left -= step
+            if granted or left <= 0:
+                break
+            if _gone(request):
+                break
         if _gone(request):
             if granted and not had:
                 p.release(who)
@@ -888,7 +884,6 @@ async def exec_handler(request: web.Request) -> web.Response:
                 "pen": st,
             }, status=503)
         if waited:
-            q["waiting"].remove(me)
             return web.json_response({
                 "ok": False, "pen": "granted",
                 "error": (f"You now hold the pen. {before} changed the file while you "
@@ -897,6 +892,8 @@ async def exec_handler(request: web.Request) -> web.Response:
         return await _run_locked(request, key, agent, target_ws, conn_id, code,
                                  timeout, queue_timeout, force, p, who, q, me)
     finally:
+        if me in q["waiting"]:   # every exit that did not reach _run_locked
+            q["waiting"].remove(me)
         if not is_chat:
             if granted:
                 p.release(who)

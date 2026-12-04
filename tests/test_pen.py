@@ -246,3 +246,21 @@ def test_second_acquire_by_same_id_does_not_orphan_the_first():
         p.release("a")
         assert await b2 is True
     run(go())
+
+
+def test_retry_of_a_timed_out_waiter_is_not_a_new_event(monkeypatch):
+    async def go():
+        events = []
+        pen.on_change(lambda k, st: events.append(st))
+        p = pen.get("d")
+        await p.acquire("a", "A", 1)
+        assert await p.acquire("b", "B", 0.01) is False
+        n = len(events)
+        assert await p.acquire("b", "B", 0.01) is False
+        assert await p.acquire("b", "B", 0.01) is False
+        assert len(events) == n
+        assert ids(p) == ["b"]
+        p.release("a")
+        assert p.state()["holder"] is None and p.reserved == "b"
+        assert await p.acquire("b", "B", 0.01) is True
+    run(go())
