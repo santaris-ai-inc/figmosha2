@@ -920,6 +920,8 @@ class Session:
         return index(self.doc).history_file(self.chat)
 
     def save(self):
+        if not index(self.doc).get(self.chat):    # a deleted chat: its file must not come back
+            return True
         try:
             data = {"next_id": self.next_id, "messages": self.messages, "lang": self.lang}
             if self.lang_note:
@@ -1907,14 +1909,15 @@ async def manage(doc, op, body):
             return 400, {"ok": False, "error": "'title' must be text"}
         ix.rename(cid, title.strip()[:TITLE_LIMIT])
     elif op == "delete":
+        # Out of the index first: session() refuses the chat from here on, so nothing can start
+        # a new session while the old one is being stopped.
         s = SESSIONS.pop((doc, cid), None)
+        ix.delete(cid)
         if s is not None:
             await s.stop()
             await s.close()
-        ix.delete(cid)
     elif op == "seen":
-        ix.get(cid)["seen_at"] = int(time.time())
-        ix.save()
+        ix.mark_seen(cid)
     ev = chats_event(doc)
     if op != "list":
         await _push_doc(doc, ev)

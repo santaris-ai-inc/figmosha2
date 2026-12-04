@@ -2473,3 +2473,55 @@ def test_exec_from_a_chat_holds_the_pen_under_the_chat_title(chat_env):
                 assert holder["id"] == f"chat:{cid}" and holder["label"] == "Banner work"
                 job.cancel()
     run(go())
+
+
+def test_send_during_a_delete_is_refused_and_leaves_no_session(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            cid = await new_chat(c, "dA")
+            await post(c, "/chat/send", doc="dA", chat=cid, text="hold busy")
+            await until(lambda: cur("dA") and cur("dA").sent, what="turn held")
+            gone = asyncio.create_task(post(c, "/chat/delete", doc="dA", chat=cid))
+            await asyncio.sleep(0.2)                    # the delete is waiting for the turn to stop
+            status, out = await post(c, "/chat/send", doc="dA", chat=cid, text="say late")
+            assert status == 400 and out["error"] == chat.BAD_CHAT
+            assert (await gone)[0] == 200
+            assert ("dA", cid) not in chat.SESSIONS and not [s for s in chat.SESSIONS if s[0] == "dA"]
+            assert not (chat.DATA_DIR / "history" / "dA" / f"{cid}.json").exists()
+            release(chat_env)
+    run(go())
+
+
+def test_chat_send_over_the_socket_without_chat_uses_the_current_chat(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "dA") as t:
+                for i in range(3):
+                    await t.ws.send_str(json.dumps({"type": "chat-send", "text": f"say s{i}"}))
+                    await idle_with(c, "dA", i + 1)
+                rows = await chat_list(c, "dA")
+                assert len(rows) == 1
+                other = await new_chat(c, "dA")            # now current
+                await t.ws.send_str(json.dumps({"type": "chat-send", "chat": rows[0]["id"], "text": "say old"}))
+                await chat_idle(c, "dA", rows[0]["id"], 4)
+                await t.ws.send_str(json.dumps({"type": "chat-send", "text": "say new"}))
+                h = await chat_idle(c, "dA", other, 1)
+                assert [m["text"] for m in h["messages"]] == ["say new", "new"]
+                assert len(await chat_list(c, "dA")) == 2
+    run(go())
+
+
+def test_chat_stop_over_the_socket_targets_the_given_or_current_chat(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "dA") as t:
+                a, b = await new_chat(c, "dA"), await new_chat(c, "dA")      # b is current
+                for cid in (a, b):
+                    await t.ws.send_str(json.dumps({"type": "chat-send", "chat": cid, "text": "slow"}))
+                    await until(lambda: chat.SESSIONS.get(("dA", cid)) and chat.SESSIONS[("dA", cid)].sent)
+                await t.ws.send_str(json.dumps({"type": "chat-stop", "chat": a}))
+                await until(lambda: not chat.SESSIONS[("dA", a)].busy, what="a stopped")
+                assert chat.SESSIONS[("dA", b)].busy
+                await t.ws.send_str(json.dumps({"type": "chat-stop"}))          # the current chat
+                await until(lambda: not chat.SESSIONS[("dA", b)].busy, what="b stopped")
+    run(go())

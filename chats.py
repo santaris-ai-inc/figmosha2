@@ -203,6 +203,13 @@ class Index:
         e.update({k: v for k, v in fields.items() if k in e and k != "id"})
         self.save()
 
+    def mark_seen(self, cid):
+        e = self.get(cid)
+        if not e:
+            return False
+        e["seen_at"] = int(time.time())
+        return self.save()
+
     def set_current(self, cid):
         if self.get(cid):
             self.current = cid
