@@ -139,7 +139,7 @@ from pathlib import Path
 import pytest
 
 import chat
-from test_chat import (EVIL, FAKE, PLUGIN, PNG, Tab, bridge_client, chat_env,  # noqa: F401
+from test_chat import (cur, hfile, skey, fresh, EVIL, FAKE, PLUGIN, PNG, Tab, bridge_client, chat_env,  # noqa: F401
                        errored, errors, history, idle_with, idle_with_system, run, send,
                        release, starts, system, until)
 
@@ -868,8 +868,8 @@ def test_switching_provider_and_back_resumes_each_session(chat_env):
             h = await idle_with(c, "dA", 4)
             assert h["session"] == thread
             assert [m["text"] for m in h["messages"] if m["from"] == "claude"] == ["a", "b", "c", "d"]
-        assert chat._sessions()["dA"] == claude_sid
-        assert chat._sessions("codex")["dA"] == thread
+        assert chat._sessions()[skey("dA")] == claude_sid
+        assert chat._sessions("codex")[skey("dA")] == thread
         cs = starts(chat_env)                       # claude may stay up or restart: same session
         assert cs and all(flag(x["argv"], "--resume") == [claude_sid] for x in cs[1:])
         xs = codex_starts(chat_env)
@@ -893,7 +893,7 @@ def test_each_file_has_its_own_codex_thread(chat_env):
 
 def test_old_flat_sessions_file_is_read_as_claude(chat_env):
     async def go():
-        chat._write_json(chat.DATA_DIR / "sessions.json", {"dA": "old-flat"})
+        chat._write_json(chat.DATA_DIR / "sessions.json", {skey("dA"): "old-flat"})
         async with bridge_client() as c:
             assert (await history(c, "dA"))["session"] == "old-flat"
             await use_codex(c)
@@ -929,7 +929,7 @@ def test_a_settings_change_during_a_turn_applies_from_the_next_one(chat_env):
     async def go():
         async with bridge_client() as c:
             await send(c, "dA", "hold перша")
-            await until(lambda: chat.SESSIONS["dA"].busy, what="busy")
+            await until(lambda: cur("dA").busy, what="busy")
             await set_settings(c, effort="low")
             await send(c, "dA", "say друга")
             release(chat_env)
@@ -978,7 +978,7 @@ def test_codex_new_thread_argv_env_and_prompt(chat_env, monkeypatch):
         dev = next(v for v in x["config"] if v.startswith("developer_instructions="))
         assert "Reply in Ukrainian" in dev and "Banner" in dev
         assert Path(x["cwd"]).resolve() == chat.WORKDIR.resolve()
-        assert x["env"]["FIGMOSHA_TARGET"] == "dBanner" and x["env"]["FIGMOSHA_AGENT"] == "chat"
+        assert x["env"]["FIGMOSHA_TARGET"] == "dBanner" and x["env"]["FIGMOSHA_AGENT"] == f"chat:{chat.current_id('dBanner')}"
         assert x["env"]["FIGMOSHA_FILE"] == "Banner"
         for k in ("CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_CI", "CLAUDECODE"):
             assert x["env"][k] is None, k
@@ -993,7 +993,7 @@ def test_codex_runs_one_process_per_turn_and_resumes_its_thread(chat_env):
             await send(c, "dA", "say one")
             h = await idle_with(c, "dA", 1)
             thread = h["session"]
-            assert chat._sessions("codex")["dA"] == thread
+            assert chat._sessions("codex")[skey("dA")] == thread
             await send(c, "dA", "say two")
             await idle_with(c, "dA", 2)
         first, second = codex_starts(chat_env)
@@ -1089,7 +1089,7 @@ def test_codex_failures_are_reported_and_the_next_message_resumes(chat_env, word
 
 def test_codex_lost_thread_starts_a_new_one_and_answers(chat_env):
     async def go():
-        chat._save_session_id("dA", "gone-1", "codex")
+        chat._save_session_id("dA", "gone-1", "codex", chat.current_id("dA"))
         async with bridge_client() as c:
             await use_codex(c)
             await send(c, "dA", "say привіт")
@@ -1097,7 +1097,7 @@ def test_codex_lost_thread_starts_a_new_one_and_answers(chat_env):
             assert h["messages"][-1]["text"] == "привіт" and errors(h) == []
             assert [m["text"] for m in system(h)] == [chat.tr("uk", "lost")]
             assert h["session"] and h["session"] != "gone-1"
-        assert chat._sessions("codex")["dA"] == h["session"]
+        assert chat._sessions("codex")[skey("dA")] == h["session"]
         lost, fresh = codex_starts(chat_env)
         assert lost["resume"] and not fresh["resume"]
     run(go())
@@ -1116,7 +1116,7 @@ def test_codex_stop_terminates_the_turn_without_a_chat_line(chat_env):
                 t0 = time.monotonic()
                 r = await c.post("/chat/stop", json={"doc": "dA"}, headers=PLUGIN)
                 assert r.status == 200
-                await until(lambda: not chat.SESSIONS["dA"].busy, what="idle after stop")
+                await until(lambda: not cur("dA").busy, what="idle after stop")
                 assert time.monotonic() - t0 < chat.STOP_GRACE       # terminate, not the kill
                 h = await history(c, "dA")
                 assert [m["text"] for m in h["messages"]] == ["say first", "first", "slow"]
@@ -1146,7 +1146,7 @@ def test_codex_stop_kills_a_turn_that_ignores_terminate(chat_env, monkeypatch):
             rec = await until(lambda: next((r for r in codex_log(chat_env) if r.get("ignoring")), None),
                               what="hang started")
             await c.post("/chat/stop", json={"doc": "dA"}, headers=PLUGIN)
-            await until(lambda: not chat.SESSIONS["dA"].busy, timeout=4, what="idle after kill")
+            await until(lambda: not cur("dA").busy, timeout=4, what="idle after kill")
             if os.name != "nt":                                # os.kill(pid, 0) kills on Windows
                 await until(lambda: not alive(rec["pid"]), timeout=4, what="the hung codex is gone")
             h = await history(c, "dA")
@@ -1168,7 +1168,7 @@ def test_codex_stop_also_ends_the_wrapper_child(chat_env, monkeypatch):
             rec = await until(lambda: next((r for r in codex_log(chat_env) if r.get("kid")), None),
                               what="wrapped started")
             await c.post("/chat/stop", json={"doc": "dA"}, headers=PLUGIN)
-            await until(lambda: not chat.SESSIONS["dA"].busy, timeout=4, what="idle after kill")
+            await until(lambda: not cur("dA").busy, timeout=4, what="idle after kill")
             await until(lambda: not alive(rec["kid"]), timeout=4, what="the child is gone too")
     run(go())
 
@@ -1201,7 +1201,7 @@ def test_codex_clear_drops_only_the_codex_thread(chat_env):
             assert h["messages"][-1]["text"] == "Почав нову розмову. Codex не бачить попередні повідомлення."
             assert h["session"] is None
             assert "dA" not in chat._sessions("codex")
-            assert chat._sessions()["dA"] == claude_sid
+            assert chat._sessions()[skey("dA")] == claude_sid
             await send(c, "dA", "say c")
             await idle_with(c, "dA", 3)
         xs = codex_starts(chat_env)

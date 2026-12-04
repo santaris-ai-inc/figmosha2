@@ -103,7 +103,8 @@ Imported by `bridge.py`; `build_app()` adds its routes and runs
 
 Settings (tests override them):
 
-- `DATA_DIR` — `sessions.json` ({doc: session_id}), `history/<doc>.json`, `uploads/`,
+- `DATA_DIR` — `sessions.json` ({"<doc>:<chat>": session_id}), `history/<doc>/index.json` and
+  `history/<doc>/<chat>.json` (see `chats.py`), `uploads/`,
   `commands.json` (Claude's slash commands, one list for all files)
 - `CLAUDE_CMD` — default `["claude"]` (`FIGMOSHA_CLAUDE`)
 - `CODEX_CMD` — default `["codex"]` (`FIGMOSHA_CODEX`)
@@ -111,7 +112,10 @@ Settings (tests override them):
 - `WORKDIR` — default the repo folder
 - `STOP_GRACE` — seconds to wait after an interrupt before killing the process
 - `HISTORY_LIMIT` — messages kept per file (memory and disk)
-- `SESSIONS` — {doc: Session}; a Session has `.proc` and `.busy`
+- `SESSIONS` — {(doc, chat): Session}; a Session has `.chat`, `.agent` (`chat:<id>`, the
+  `FIGMOSHA_AGENT` of its process), `.proc` and `.busy`. One agent process per chat.
+- `index(doc)` — the file's `chats.Index`, one live instance per file; `session(doc, cid=None)`;
+  `label_of(doc, who)` — a chat's title for the pen, else the id
 
 Functions:
 
@@ -130,13 +134,23 @@ else 400.
 
 | route | body / query | answer |
 |---|---|---|
-| `GET /chat?doc=` | | `{ok, doc, messages, busy, activity, session, commands, lang, providers, settings, models}` |
+| `GET /chat?doc=&chat=` | | `{ok, doc, chat, messages, busy, activity, session, commands, lang, providers, settings, models}` |
 | `GET /chat/settings` | | `{ok, providers, settings, models}` |
 | `POST /chat/settings` | `{provider?, model?, effort?}` | the same shape; 400 with `error` on a bad value. Every tab gets a `settings` event |
 | `POST /chat/recheck` | | look for the agents again; the same shape; every tab gets a `settings` event |
-| `POST /chat/send` | `{doc, text, images?, quote?, answer?, lang?, context?}` | `{ok, id}`; 400 if no text and no image |
-| `POST /chat/stop` | `{doc}` | `{ok}`; harmless when idle |
+| `GET /chat/list?doc=` | | `{ok, current, chats: [{id, title, created, updated, done_at, seen_at, stopped, ok, busy}]}`, newest first |
+| `POST /chat/new` | `{doc, title?}` | `{ok, chat, current, chats}`; the new chat becomes current |
+| `POST /chat/rename` | `{doc, chat, title}` | `{ok, current, chats}` |
+| `POST /chat/delete` | `{doc, chat}` | stops a busy chat first, removes its history and session; `{ok, current, chats}` |
+| `POST /chat/seen` | `{doc, chat}` | sets `seen_at`; `{ok, current, chats}` |
+| `POST /chat/send` | `{doc, chat?, text, images?, quote?, answer?, lang?, context?}` | `{ok, id}`; 400 if no text and no image |
+| `POST /chat/stop` | `{doc, chat?}` | `{ok}`; harmless when idle |
 | `GET /chat/uploads/<file>` | | the saved image; no path escape |
+
+`chat` is optional everywhere: **a missing `chat` means the file's current chat** (the first chat is
+made when the file has none), so a plugin that predates chats keeps working. A `chat` that is not a
+chat of this file is 400 `'chat' must be a chat id of this file`. The mutating routes push a
+`chats` event (below) to the file's tabs.
 
 `providers` is `[{id, name, path, model, models}]`, found ones only, Claude Code first. A model is
 `{id, name, efforts, default_effort}`. `models` is the same lists by provider id. `session` and
@@ -273,7 +287,10 @@ skipped; a WS message over 16 MB closes the socket (photos are shrunk first).
 Pushed over the plugin WebSocket, only to tabs whose docSig is that file
 (two tabs of one file both get them):
 
-    {"type": "chat", "doc": "<docSig>", "event": {...}}
+    {"type": "chat", "doc": "<docSig>", "chat": "<chat id>", "event": {...}}
+
+Events of one chat (`message`, `busy`, `activity`, `delta`, `commands`, `history`) carry its `chat`.
+`chats` and `settings` are about the file, so they have no `chat`.
 
 | kind | fields | when |
 |---|---|---|
@@ -282,12 +299,29 @@ Pushed over the plugin WebSocket, only to tabs whose docSig is that file
 | `activity` | `text` | a tool call starts (stored entries also have `t`) |
 | `delta` | `text` | streamed text of the current reply |
 | `commands` | `commands` | Claude's command list changed |
+| `chats` | `current, chats` | the list changed (new, rename, delete, seen), or an answer to `chat-list` |
 | `settings` | `providers, settings, models, commands, error?` | the agent settings changed, a recheck, or an answer to `chat-settings`. Sent to every tab, each with its own doc |
 
 Socket messages from the plugin for the settings: `{type: "chat-settings"}` (get, answer to the
 asker), `{type: "chat-settings", provider?, model?, effort?}` (set; on a bad value only the asker
 gets the event with `error`), `{type: "chat-detect"}` or `{type: "chat-recheck"}` (look again).
 The plugin also accepts the kind `providers` with the same fields.
+
+Socket messages for chats, all with an optional `chat` (missing = the current chat):
+
+| message | fields | answer |
+|---|---|---|
+| `chat-load` | `chat?, lang?` | a `history` event of that chat; it becomes the file's current chat |
+| `chat-send` | `chat?, text, ...` | as `/chat/send`; an error is a `refused` event |
+| `chat-stop` | `chat?` | stops that chat's turn |
+| `chat-remember` | `chat?, mid, i, how` | marks a suggested fact |
+| `chat-list` | | a `chats` event to the asker |
+| `chat-new` | `title?` | `chats` event to every tab of the file; `current` is the new chat |
+| `chat-rename` | `chat, title` | `chats` event |
+| `chat-delete` | `chat` | `chats` event |
+| `chat-seen` | `chat` | `chats` event |
+
+A bad `chat` id is a `refused` event with the error above.
 
 Activity is kept only while busy (last 30) and cleared when the turn ends.
 

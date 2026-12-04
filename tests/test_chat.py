@@ -63,6 +63,27 @@ def chat_env(tmp_path, monkeypatch):
     chat.reset()
 
 
+def cur(doc):
+    """The live session of the file's current chat (None before it exists)."""
+    ix = chat._INDEXES.get(doc)
+    return chat.SESSIONS.get((doc, ix.current)) if ix else None
+
+
+def fresh(doc):
+    """A new Session on the file's current chat, loaded from disk (the one in SESSIONS stays)."""
+    return chat.Session(doc, chat.current_id(doc))
+
+
+def hfile(doc):
+    """The history file of the file's current chat (the chat is made when there is none)."""
+    return chat.index(doc).history_file(chat.current_id(doc))
+
+
+def skey(doc):
+    """The sessions.json key of the file's current chat."""
+    return f"{doc}:{chat.current_id(doc)}"
+
+
 def claude_log(tmp_path):
     f = tmp_path / "claude.jsonl"
     if not f.exists():
@@ -95,6 +116,7 @@ class Tab:
     def __init__(self, client, doc, name="Banner"):
         self.client, self.doc, self.name = client, doc, name
         self.events = []
+        self.frames = []
         self.ws = None
         self._task = None
 
@@ -120,6 +142,7 @@ class Tab:
                 await self.ws.send_str(json.dumps({"type": "pong"}))
             elif m.get("type") == "chat":
                 assert m["doc"] == self.doc
+                self.frames.append(m)
                 self.events.append(m["event"])
 
     def kinds(self):
@@ -266,7 +289,7 @@ def test_session_is_pointed_at_its_own_figma_file(chat_env):
                 await idle_with(c, "dBanner", 1)
         s = starts(chat_env)[0]
         assert s["env"]["FIGMOSHA_TARGET"] == "dBanner"   # figmosha.py calls go to this file
-        assert s["env"]["FIGMOSHA_AGENT"] == "chat"        # shown in the file's queue
+        assert s["env"]["FIGMOSHA_AGENT"] == f"chat:{chat.current_id('dBanner')}"        # shown in the file's queue
         assert s["env"]["FIGMOSHA_FILE"] == "Banner"       # the file's name, for Claude to read
         assert Path(s["cwd"]).resolve() == chat.WORKDIR.resolve()
     run(go())
@@ -572,7 +595,7 @@ def test_messages_sent_while_busy_are_answered_in_order(chat_env):
     async def go():
         async with bridge_client() as c:
             await send(c, "dA", "hold перша")
-            await until(lambda: chat.SESSIONS["dA"].sent, what="hold reached claude")
+            await until(lambda: cur("dA").sent, what="hold reached claude")
             await send(c, "dA", "say друга")
             release(chat_env)
             h = await idle_with(c, "dA", 2)
@@ -610,7 +633,7 @@ def test_stop_kills_a_session_that_ignores_the_interrupt(chat_env):
                                     for m in stdin_msgs(chat_env)), what="hang reached claude")
             t0 = time.monotonic()
             await c.post("/chat/stop", json={"doc": "dA"}, headers=PLUGIN)
-            await until(lambda: not chat.SESSIONS["dA"].busy, timeout=chat.STOP_GRACE + 4)
+            await until(lambda: not cur("dA").busy, timeout=chat.STOP_GRACE + 4)
             assert time.monotonic() - t0 < chat.STOP_GRACE + 4
             await send(c, "dA", "say back")
             h = await idle_with(c, "dA", 1)
@@ -673,7 +696,7 @@ def test_status_shows_chat_busy_per_file():
         async with bridge_client() as c:
             async with Tab(c, "dA"):
                 await send(c, "dA", "slow")
-                await until(lambda: chat.SESSIONS.get("dA") and chat.SESSIONS["dA"].busy)
+                await until(lambda: cur("dA") and cur("dA").busy)
                 st = await (await c.get("/status")).json()
                 f = next(x for x in st["files"] if x["doc"] == "dA")
                 assert f["chat"] == {"busy": True}
@@ -749,7 +772,7 @@ def test_clear_starts_a_new_session_and_keeps_the_history(chat_env):
         async with bridge_client() as c:
             await send(c, "dA", "say before")
             await idle_with(c, "dA", 1)
-            old = chat.SESSIONS["dA"].proc
+            old = cur("dA").proc
             status, body = await send(c, "dA", "/clear")
             assert status == 200 and body["ok"]
             h = await idle_with_system(c, "dA", 1)
@@ -757,7 +780,7 @@ def test_clear_starts_a_new_session_and_keeps_the_history(chat_env):
             note = h["messages"][-1]
             assert note["from"] == "system" and not note.get("error")
             assert h["session"] is None
-            assert "dA" not in json.loads((chat.DATA_DIR / "sessions.json").read_text(encoding="utf-8"))
+            assert skey("dA") not in json.loads((chat.DATA_DIR / "sessions.json").read_text(encoding="utf-8"))
             assert old.returncode is not None                    # the old process is gone
             await send(c, "dA", "say after")
             h = await idle_with(c, "dA", 2)
@@ -785,7 +808,7 @@ def test_clear_sent_while_busy_waits_for_the_turn(chat_env):
     async def go():
         async with bridge_client() as c:
             await send(c, "dA", "hold перша")
-            await until(lambda: chat.SESSIONS["dA"].sent, what="hold reached claude")
+            await until(lambda: cur("dA").sent, what="hold reached claude")
             await send(c, "dA", "/clear")
             await send(c, "dA", "say друга")
             release(chat_env)
@@ -1043,7 +1066,7 @@ def test_chat_send_over_the_socket_carries_the_language(chat_env):
                 await t.ws.send_str(json.dumps({"type": "chat-send", "text": "/exit", "lang": "en"}))
                 await idle_with_system(c, "dA", 1)
         assert starts(chat_env) == []          # no Claude for a terminal command
-        assert chat.SESSIONS["dA"].lang == "en"
+        assert cur("dA").lang == "en"
     run(go())
 
 
@@ -1330,7 +1353,7 @@ def test_slash_text_with_a_photo_is_a_normal_message(chat_env):
         async with bridge_client() as c:
             await send(c, "dA", "say a")
             await idle_with(c, "dA", 1)
-            sid = chat.SESSIONS["dA"].session_id
+            sid = cur("dA").session_id
             await send(c, "dA", "/clear", images=[f"data:image/png;base64,{PNG}"])
             h = await idle_with(c, "dA", 2)
             assert h["session"] == sid and system(h) == []
@@ -1399,7 +1422,7 @@ def _wrapper(tmp_path, on_resume):
 
 def _saved(doc, sid):
     chat.DATA_DIR.mkdir(parents=True, exist_ok=True)
-    (chat.DATA_DIR / "sessions.json").write_text(json.dumps({doc: sid}))
+    (chat.DATA_DIR / "sessions.json").write_text(json.dumps({skey(doc): sid}))
 
 
 def test_lost_session_seen_only_in_stderr_starts_a_new_one(chat_env):
@@ -1440,7 +1463,7 @@ def test_lost_session_process_that_stays_alive_is_killed(chat_env):
             assert h["messages"][-1]["text"] == "швидко" and errors(h) == []
             assert system(h)[0]["text"] == chat.tr("uk", "lost")
         saved = json.loads((chat.DATA_DIR / "sessions.json").read_text())
-        assert saved["dA"] == starts(chat_env)[0]["session"]
+        assert saved[skey("dA")] == starts(chat_env)[0]["session"]
     run(go())
 
 
@@ -1497,7 +1520,7 @@ def test_argv_carries_the_file_name_and_cleans_the_environment(monkeypatch):
     async def go():
         monkeypatch.setenv("CLAUDECODE", "1")
         with_peers(monkeypatch, (Peer(), ""), (Peer(), "Banner"))
-        argv, env = chat.Session("dA")._argv()
+        argv, env = fresh("dA")._argv()
         assert "CLAUDECODE" not in env                  # the bridge may run inside Claude Code
         assert env["PYTHONIOENCODING"] == "utf-8"
         assert env["FIGMOSHA_FILE"] == "Banner"          # the first tab with a name
@@ -1510,7 +1533,7 @@ def test_argv_carries_the_file_name_and_cleans_the_environment(monkeypatch):
 def test_argv_without_a_file_name_uses_the_doc_id(monkeypatch):
     async def go():
         with_peers(monkeypatch)
-        argv, env = chat.Session("dA")._argv()
+        argv, env = fresh("dA")._argv()
         assert env["FIGMOSHA_FILE"] == "" and env["FIGMOSHA_TARGET"] == "dA"
         assert '"dA"' in argv[argv.index("--append-system-prompt") + 1]
     run(go())
@@ -1518,8 +1541,8 @@ def test_argv_without_a_file_name_uses_the_doc_id(monkeypatch):
 
 def test_argv_resumes_the_saved_session_id():
     async def go():
-        chat._write_json(chat.DATA_DIR / "sessions.json", {"dA": "sess-saved", "dB": "other"})
-        s = chat.Session("dA")
+        chat._write_json(chat.DATA_DIR / "sessions.json", {skey("dA"): "sess-saved", "dB": "other"})
+        s = fresh("dA")
         assert s.session_id == "sess-saved"
         argv, _ = s._argv()
         assert argv[-2:] == ["--resume", "sess-saved"]
@@ -1536,7 +1559,7 @@ def test_claude_from_the_native_installer_is_found_off_the_path(tmp_path, monkey
     monkeypatch.setattr(chat, "CLAUDE_CMD", ["claude", "--x"])
     assert chat._home_claude("claude") == str(exe)
     assert chat._home_claude("other-cli") is None        # only the plain claude command
-    argv, _ = chat.Session("dA")._argv()
+    argv, _ = fresh("dA")._argv()
     assert argv[0] == str(exe) and argv[1] == "--x"
     (home / ".local" / "bin" / "claude.exe").write_text("")
     assert chat._home_claude("claude") == str(home / ".local" / "bin" / "claude.exe")  # Windows first
@@ -1551,12 +1574,12 @@ def test_a_new_session_id_mid_stream_is_saved_next_to_the_others(monkeypatch):
     async def go():
         with_peers(monkeypatch)
         chat._write_json(chat.DATA_DIR / "sessions.json", {"dB": "b-1"})
-        s = chat.Session("dA")
+        s = fresh("dA")
         await s._on_event({"type": "system", "subtype": "other", "session_id": "a-1"})
         await s._on_event({"type": "system", "subtype": "other", "session_id": "a-2"})
         assert s.session_id == "a-2"
-        assert json.loads((chat.DATA_DIR / "sessions.json").read_text()) == {"dB": "b-1", "dA": "a-2"}
-        chat._save_session_id("dA", None)
+        assert json.loads((chat.DATA_DIR / "sessions.json").read_text()) == {"dB": "b-1", skey("dA"): "a-2"}
+        chat._save_session_id("dA", None, chat=s.chat)
         assert json.loads((chat.DATA_DIR / "sessions.json").read_text()) == {"dB": "b-1"}
     run(go())
 
@@ -1566,16 +1589,16 @@ def test_a_new_session_id_mid_stream_is_saved_next_to_the_others(monkeypatch):
 def test_next_id_from_the_file_is_kept_when_it_is_ahead(monkeypatch):
     async def go():
         with_peers(monkeypatch)
-        f = chat.DATA_DIR / "history" / "dA.json"
+        f = hfile("dA")
         chat._write_json(f, {"next_id": 50, "messages": [{"id": 2, "from": "me", "text": "a", "t": 1}]})
-        s = chat.Session("dA")
+        s = fresh("dA")
         m = await s.add("me", "b", images=[], quote=None, answer="")
         assert m["id"] == 50
         assert set(m) == {"id", "from", "text", "t"}       # empty extras are not stored
         saved = json.loads(f.read_text(encoding="utf-8"))
         assert saved["next_id"] == 51 and [x["id"] for x in saved["messages"]] == [2, 50]
         chat._write_json(f, {"next_id": 1, "messages": [{"id": 7, "from": "me", "text": "a", "t": 1}]})
-        s = chat.Session("dA")
+        s = fresh("dA")
         assert (await s.add("me", "c"))["id"] == 8           # never reuses an id from the file
     run(go())
 
@@ -1586,9 +1609,9 @@ def test_a_broken_socket_does_not_stop_events_to_the_others(monkeypatch):
     async def go():
         bad, good = Peer(fail=True), Peer()
         with_peers(monkeypatch, (bad, "x"), (good, "x"))
-        s = chat.Session("dA")
+        s = fresh("dA")
         await s.push({"kind": "busy", "busy": True})
-        assert good.got == [{"type": "chat", "doc": "dA", "event": {"kind": "busy", "busy": True}}]
+        assert good.got == [{"type": "chat", "doc": "dA", "chat": chat.current_id("dA"), "event": {"kind": "busy", "busy": True}}]
     run(go())
 
 
@@ -1596,7 +1619,7 @@ def test_only_text_deltas_are_streamed(monkeypatch):
     async def go():
         p = Peer()
         with_peers(monkeypatch, (p, "x"))
-        s = chat.Session("dA")
+        s = fresh("dA")
         for e in ({"type": "content_block_start", "content_block": {"type": "text"}},
                   {"type": "content_block_delta", "delta": {"type": "input_json_delta", "partial_json": "{"}},
                   {"type": "content_block_delta", "delta": {"type": "thinking_delta", "thinking": "hm"}},
@@ -1610,7 +1633,7 @@ def test_activity_is_capped_and_cleared_when_idle(monkeypatch):
     async def go():
         p = Peer()
         with_peers(monkeypatch, (p, "x"))
-        s = chat.Session("dA")
+        s = fresh("dA")
         await s.set_busy(True)
         for i in range(chat.ACTIVITY_LIMIT + 5):
             await s._on_event({"type": "assistant", "message": {"content": [
@@ -1630,7 +1653,7 @@ def test_commands_event_only_when_the_list_changes(monkeypatch):
     async def go():
         p = Peer()
         with_peers(monkeypatch, (p, "x"))
-        s = chat.Session("dA")
+        s = fresh("dA")
         init = {"type": "system", "subtype": "init", "slash_commands": ["clear", "compact"]}
         await s._on_event(init)
         await s._on_event(init)
@@ -1643,7 +1666,7 @@ def test_commands_event_only_when_the_list_changes(monkeypatch):
 def test_api_error_kind_lasts_one_turn_only(monkeypatch):
     async def go():
         with_peers(monkeypatch)
-        s = chat.Session("dA")
+        s = fresh("dA")
         loop = asyncio.get_running_loop()
         s.turn = loop.create_future()
         await s._on_event({"type": "assistant", "error": "rate_limit", "is_api_error_message": True,
@@ -1660,7 +1683,7 @@ def test_api_error_kind_lasts_one_turn_only(monkeypatch):
 def test_error_result_while_stopping_is_silent(monkeypatch):
     async def go():
         with_peers(monkeypatch)
-        s = chat.Session("dA")
+        s = fresh("dA")
         s.turn = asyncio.get_running_loop().create_future()
         s.stopping = True
         await s._on_event({"type": "result", "subtype": "error_during_execution", "is_error": True})
@@ -1673,7 +1696,7 @@ def test_error_result_while_stopping_is_silent(monkeypatch):
 def test_an_output_line_over_the_limit_is_skipped(monkeypatch):
     async def go():
         with_peers(monkeypatch)
-        s = chat.Session("dA")
+        s = fresh("dA")
         s.turn = asyncio.get_running_loop().create_future()
         proc = FakeProc(out=b'{"type": "assistant", "x": "' + b"y" * 5000 + b'"}\n'
                         + line({"type": "assistant", "message": {"content": [{"type": "text", "text": "після"}]}})
@@ -1688,7 +1711,7 @@ def test_an_output_line_over_the_limit_is_skipped(monkeypatch):
 def test_exit_with_a_lost_session_on_stderr_marks_it_lost(monkeypatch):
     async def go():
         with_peers(monkeypatch)
-        s = chat.Session("dA")
+        s = fresh("dA")
         s.turn = asyncio.get_running_loop().create_future()
         proc = FakeProc(err=b"No conversation found with session ID: x\n", code=1)
         await s._read(proc)
@@ -1700,7 +1723,7 @@ def test_exit_with_a_lost_session_on_stderr_marks_it_lost(monkeypatch):
 def test_exit_while_stopping_ends_the_turn_without_an_error(monkeypatch):
     async def go():
         with_peers(monkeypatch)
-        s = chat.Session("dA")
+        s = fresh("dA")
         s.turn = asyncio.get_running_loop().create_future()
         s.stopping = True
         await s._read(FakeProc(err=b"killed\n", code=-9))
@@ -1770,11 +1793,11 @@ def test_stop_drops_the_queued_messages_too(chat_env):
     async def go():
         async with bridge_client() as c:
             await send(c, "dA", "slow")
-            await until(lambda: chat.SESSIONS["dA"].sent, what="slow reached claude")
+            await until(lambda: cur("dA").sent, what="slow reached claude")
             await send(c, "dA", "say в черзі")
-            assert chat.SESSIONS["dA"].inbox.qsize() == 1
+            assert cur("dA").inbox.qsize() == 1
             await c.post("/chat/stop", json={"doc": "dA"}, headers=PLUGIN)
-            await until(lambda: not chat.SESSIONS["dA"].busy, what="idle after stop")
+            await until(lambda: not cur("dA").busy, what="idle after stop")
             await send(c, "dA", "say далі")                    # the queue is in order: a dropped
             h = await idle_with(c, "dA", 2)                    # message would go before this one
             assert h["messages"][-1]["text"] == "далі"
@@ -1815,9 +1838,9 @@ def test_stop_on_an_idle_session_pushes_nothing(monkeypatch):
 def test_new_session_kills_a_process_that_will_not_exit(monkeypatch):
     async def go():
         with_peers(monkeypatch)
-        s = chat.Session("dA")
+        s = fresh("dA")
         s.session_id = "old"
-        chat._save_session_id("dA", "old")
+        chat._save_session_id("dA", "old", chat=s.chat)
         s.proc = await asyncio.create_subprocess_exec(
             sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)",
             stdin=asyncio.subprocess.PIPE)
@@ -1827,7 +1850,7 @@ def test_new_session_kills_a_process_that_will_not_exit(monkeypatch):
         assert time.monotonic() - t0 < 10                  # killed, not waited out (sleep 30)
         assert proc.returncode is not None
         assert s.proc is None and s.session_id is None
-        assert "dA" not in chat._sessions()
+        assert skey("dA") not in chat._sessions()
         assert s.messages[-1]["from"] == "system" and not s.messages[-1].get("error")
     run(go())
 
@@ -1835,7 +1858,7 @@ def test_new_session_kills_a_process_that_will_not_exit(monkeypatch):
 # ─── quotes and answers in the content ────────────────────────────────────
 
 def seed_history(messages):
-    chat._write_json(chat.DATA_DIR / "history" / "dA.json",
+    chat._write_json(hfile("dA"),
                      {"next_id": max(m["id"] for m in messages) + 1, "messages": messages})
 
 
@@ -2057,7 +2080,7 @@ def test_argv_loads_the_project_prompt_file_and_skills_folder(monkeypatch):
         with_peers(monkeypatch)
         project.set_project("dA", {"context": "Status bar is always an instance.",
                                    "skills": {"status-bar": "# Fix status bars\nSwap detached ones."}}, mine=True)
-        argv, _ = chat.Session("dA")._argv()
+        argv, _ = fresh("dA")._argv()
         prompt_file = Path(argv[argv.index("--append-system-prompt-file") + 1])
         assert "Status bar is always an instance." in prompt_file.read_text(encoding="utf-8")
         skills = Path(argv[argv.index("--add-dir") + 1]) / ".claude" / "skills"
@@ -2092,10 +2115,10 @@ def test_take_remember_takes_the_facts_out():
 
 def test_argv_keeps_the_designers_own_claude_setup_out(monkeypatch):
     with_peers(monkeypatch)
-    argv, _ = chat.Session("dA")._argv()
+    argv, _ = fresh("dA")._argv()
     assert argv[argv.index("--setting-sources") + 1] == "project,local"
     project.set_own_setup(True)
-    argv, _ = chat.Session("dA")._argv()
+    argv, _ = fresh("dA")._argv()
     assert "--setting-sources" not in argv
 
 
@@ -2115,10 +2138,10 @@ def test_remembered_marks_the_message(chat_env):
 def test_argv_turns_the_prompt_snapshot_off_and_falls_back_on_an_older_claude(monkeypatch):
     with_peers(monkeypatch)
     project.set_project("dA", {"context": "Use CV/Tokens."}, mine=True)
-    argv, _ = chat.Session("dA")._argv()
+    argv, _ = fresh("dA")._argv()
     assert argv[argv.index("--system-prompt-snapshot") + 1] == "off"   # a resume picks up a new context
     monkeypatch.setattr(chat, "CLAUDE_HELP", "--add-dir")             # an older Claude Code
-    argv, _ = chat.Session("dA")._argv()
+    argv, _ = fresh("dA")._argv()
     for flag in ("--system-prompt-snapshot", "--append-system-prompt-file", "--setting-sources", "--settings"):
         assert flag not in argv
     assert "Use CV/Tokens." in argv[argv.index("--append-system-prompt") + 1]
@@ -2257,13 +2280,15 @@ def test_create_before_ensure_never_drops_legacy_history(chat_env):
 
 def test_tail_of_migration_copies_when_history_is_missing(chat_env):
     doc, msgs = _legacy("dT")
-    ix = chats.Index(chat.DATA_DIR, doc)
-    ix.create("x")          # an index with a chat, legacy file still present, no history file
-    (chat.DATA_DIR / "history" / f"{doc}.json").write_text(json.dumps({"messages": msgs}))
-    cid = ix.chats[0]["id"]
-    assert not ix.history_file(cid).exists()
-    ix.ensure()
+    cid = "c0000abcd"
+    chats._write_json(chat.DATA_DIR / "history" / doc / "index.json",
+                      {"current": cid, "chats": [{"id": cid, "title": "x", "created": 1, "updated": 1,
+                                                   "done_at": None, "seen_at": None, "stopped": False, "ok": None}]})
+    legacy = chat.DATA_DIR / "history" / f"{doc}.json"
+    assert legacy.exists()
+    ix = chats.Index(chat.DATA_DIR, doc)        # the interrupted migration finishes here
     assert json.loads(ix.history_file(cid).read_text())["messages"] == msgs
+    assert not legacy.exists()
 
 
 def test_delete_forgets_the_chats_sessions(chat_env):
@@ -2279,3 +2304,172 @@ def test_delete_forgets_the_chats_sessions(chat_env):
 def test_bad_doc_is_refused(chat_env):
     with pytest.raises(ValueError):
         chats.Index(chat.DATA_DIR, "../x")
+
+
+# ─── one session per chat ─────────────────────────────────────────────────
+
+async def post(c, path, **body):
+    r = await c.post(path, json=body, headers=PLUGIN)
+    return r.status, await r.json()
+
+
+async def new_chat(c, doc, **kw):
+    status, out = await post(c, "/chat/new", doc=doc, **kw)
+    assert status == 200
+    return out["chat"]
+
+
+async def chat_list(c, doc):
+    r = await c.get("/chat/list", params={"doc": doc}, headers=PLUGIN)
+    assert r.status == 200
+    return (await r.json())["chats"]
+
+
+async def chat_idle(c, doc, cid, n_claude):
+    async def ok():
+        r = await c.get("/chat", params={"doc": doc, "chat": cid}, headers=PLUGIN)
+        h = await r.json()
+        return h if (not h["busy"] and len([m for m in h["messages"] if m["from"] == "claude"]) >= n_claude) else None
+    return await until(ok, what="chat idle with its answer")
+
+
+def test_two_chats_on_one_file_have_two_sessions(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            a, b = await new_chat(c, "dA"), await new_chat(c, "dA")
+            assert a != b
+            await post(c, "/chat/send", doc="dA", chat=a, text="say from a")
+            await post(c, "/chat/send", doc="dA", chat=b, text="say from b")
+            ha, hb = await chat_idle(c, "dA", a, 1), await chat_idle(c, "dA", b, 1)
+            assert [m["text"] for m in ha["messages"]] == ["say from a", "from a"]
+            assert [m["text"] for m in hb["messages"]] == ["say from b", "from b"]
+        s = starts(chat_env)
+        assert len(s) == 2
+        assert {x["env"]["FIGMOSHA_AGENT"] for x in s} == {f"chat:{a}", f"chat:{b}"}
+        assert s[0]["session"] != s[1]["session"]
+    run(go())
+
+
+def test_send_without_chat_goes_to_the_current_chat(chat_env):
+    async def go():
+        async with bridge_client() as c:       # an old plugin: it never sends "chat"
+            for i in range(3):
+                assert (await send(c, "dA", f"say r{i}"))[0] == 200
+                await idle_with(c, "dA", i + 1)
+            rows = await chat_list(c, "dA")
+            assert len(rows) == 1
+            h = await chat_idle(c, "dA", rows[0]["id"], 3)
+            assert [m["from"] for m in h["messages"]].count("me") == 3
+            assert rows[0]["title"]          # named after its first message
+    run(go())
+
+
+def test_events_carry_their_chat_id(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "dA") as t:
+                cid = await new_chat(c, "dA")
+                before = len(t.frames)
+                await post(c, "/chat/send", doc="dA", chat=cid, text="say hi")
+                await chat_idle(c, "dA", cid, 1)
+                await asyncio.sleep(0.1)
+                frames = t.frames[before:]
+                assert {"message", "busy"} <= {f["event"]["kind"] for f in frames}
+                assert all(f["chat"] == cid for f in frames)
+    run(go())
+
+
+def test_rename_and_delete_over_http(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            a, b = await new_chat(c, "dA"), await new_chat(c, "dA", title="second")
+            assert (await post(c, "/chat/rename", doc="dA", chat=a, title="Banner work"))[0] == 200
+            assert {r["id"]: r["title"] for r in await chat_list(c, "dA")} == {a: "Banner work", b: "second"}
+            assert (await post(c, "/chat/delete", doc="dA", chat=a))[0] == 200
+            assert [r["id"] for r in await chat_list(c, "dA")] == [b]
+            r = await c.get("/chat", params={"doc": "dA", "chat": a}, headers=PLUGIN)
+            assert r.status == 400 and (await r.json())["error"] == chat.BAD_CHAT
+    run(go())
+
+
+def test_delete_of_a_busy_chat_stops_it_first(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            cid = await new_chat(c, "dA")
+            await post(c, "/chat/send", doc="dA", chat=cid, text="hold busy")
+            await until(lambda: chat.SESSIONS.get(("dA", cid)) and chat.SESSIONS[("dA", cid)].sent, what="turn held")
+            proc = chat.SESSIONS[("dA", cid)].proc
+            assert (await post(c, "/chat/delete", doc="dA", chat=cid))[0] == 200
+            assert ("dA", cid) not in chat.SESSIONS and proc.returncode is not None
+            assert await chat_list(c, "dA") == []
+            release(chat_env)
+    run(go())
+
+
+def test_unknown_chat_id_is_refused(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            for path, extra in (("/chat/send", {"text": "say x"}), ("/chat/stop", {}), ("/chat/seen", {}),
+                                ("/chat/rename", {"title": "t"}), ("/chat/delete", {})):
+                status, out = await post(c, path, doc="dA", chat="c00000000", **extra)
+                assert status == 400 and out["error"] == chat.BAD_CHAT, path
+            assert await chat_list(c, "dA") == [] and starts(chat_env) == []
+    run(go())
+
+
+def test_resume_uses_that_chats_session(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            a, b = await new_chat(c, "dA"), await new_chat(c, "dA")
+            await post(c, "/chat/send", doc="dA", chat=a, text="say a")
+            await post(c, "/chat/send", doc="dA", chat=b, text="say b")
+            await chat_idle(c, "dA", a, 1)
+            await chat_idle(c, "dA", b, 1)
+        sid = {x["env"]["FIGMOSHA_AGENT"]: x["session"] for x in starts(chat_env)}
+        chat.reset()        # a bridge restart
+        async with bridge_client() as c:
+            await post(c, "/chat/send", doc="dA", chat=b, text="say again")
+            await chat_idle(c, "dA", b, 2)
+        last = starts(chat_env)[-1]
+        assert last["argv"][-2:] == ["--resume", sid[f"chat:{b}"]] and sid[f"chat:{a}"] != sid[f"chat:{b}"]
+    run(go())
+
+
+def test_plugin_manages_chats_over_the_socket(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "dA") as t:
+                await t.ws.send_str(json.dumps({"type": "chat-new", "title": "one"}))
+                ev = await until(lambda: next((e for e in t.events if e["kind"] == "chats"), None), what="list")
+                cid = ev["current"]
+                await t.ws.send_str(json.dumps({"type": "chat-rename", "chat": cid, "title": "uno"}))
+                await until(lambda: [e for e in t.events if e["kind"] == "chats"][-1]["chats"][0]["title"] == "uno")
+                await t.ws.send_str(json.dumps({"type": "chat-delete", "chat": "c00000000"}))
+                await until(lambda: any(e["kind"] == "refused" and e["error"] == chat.BAD_CHAT for e in t.events))
+                await t.ws.send_str(json.dumps({"type": "chat-load", "chat": cid}))
+                ev = await until(lambda: next((e for e in t.events if e["kind"] == "history"), None), what="history")
+                assert [f["chat"] for f in t.frames if f["event"]["kind"] == "history"] == [cid]
+    run(go())
+
+
+def test_pen_label_is_the_chat_title(chat_env):
+    ix = chat.index("dP")
+    cid = ix.create("")["id"]
+    assert chat.label_of("dP", f"chat:{cid}") == f"chat:{cid}"        # no title yet: the id
+    ix.rename(cid, "Banner work")
+    assert chat.label_of("dP", f"chat:{cid}") == "Banner work"
+    assert chat.label_of("dP", "chat:c00000000") == "chat:c00000000"  # unknown chat
+    assert chat.label_of("", f"chat:{cid}") == f"chat:{cid}"          # no doc id
+
+
+def test_exec_from_a_chat_holds_the_pen_under_the_chat_title(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "dP"):
+                cid = await new_chat(c, "dP", title="Banner work")
+                job = asyncio.create_task(c.post("/exec", json={
+                    "code": "1", "timeout": 2, "agent": f"chat:{cid}"}))
+                holder = await until(lambda: bridge.pen.get("doc:dP").state()["holder"], what="pen taken")
+                assert holder["id"] == f"chat:{cid}" and holder["label"] == "Banner work"
+                job.cancel()
+    run(go())

@@ -1143,8 +1143,8 @@ class ChatTab(FakePlugin):
 
 
 def test_chat_load_answers_with_a_history_event(monkeypatch):
-    monkeypatch.setattr(chat, "state", lambda doc, lang=None: {
-        "messages": [{"role": "user", "text": "Привіт"}], "busy": True,
+    monkeypatch.setattr(chat, "load", lambda doc, lang=None, cid=None: {
+        "chat": "c00000001", "messages": [{"role": "user", "text": "Привіт"}], "busy": True,
         "activity": "читаю файл", "commands": ["/help"], "session": "s1", "lang": "uk"})
 
     async def go():
@@ -1202,7 +1202,7 @@ def test_chat_send_accepted_sends_no_refusal(monkeypatch):
 def test_chat_stop_goes_to_that_document(monkeypatch):
     stopped = []
 
-    async def fake_stop(doc):
+    async def fake_stop(doc, cid=None):
         stopped.append(doc)
     monkeypatch.setattr(chat, "stop", fake_stop)
 
@@ -1598,9 +1598,9 @@ def test_bridge_idle_follows_the_queue_holder():
 
 
 def test_bridge_idle_follows_busy_chat_sessions(monkeypatch):
-    monkeypatch.setitem(chat.SESSIONS, "doc-a", types.SimpleNamespace(busy=False))
+    monkeypatch.setitem(chat.SESSIONS, ("doc-a", "c1"), types.SimpleNamespace(busy=False))
     assert bridge.bridge_idle() is True
-    monkeypatch.setitem(chat.SESSIONS, "doc-b", types.SimpleNamespace(busy=True))
+    monkeypatch.setitem(chat.SESSIONS, ("doc-b", "c1"), types.SimpleNamespace(busy=True))
     assert bridge.bridge_idle() is False
 
 
@@ -1913,7 +1913,7 @@ def test_bridge_is_busy_while_a_chat_message_is_being_stored(monkeypatch):
 
     async def go():
         s = Slow()
-        monkeypatch.setattr(chat, "session", lambda doc: s)
+        monkeypatch.setattr(chat, "session", lambda doc, cid=None: s)
         task = asyncio.create_task(chat.send("doc1", {"text": "hi"}))
         await asyncio.sleep(0.01)
         during = bridge.bridge_idle()

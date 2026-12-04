@@ -391,6 +391,8 @@ def _gone(request):
 
 
 CHAT_AGENT = re.compile(r"^chat:c[0-9a-f]{8}$")
+CHAT_TYPES = ("chat-load", "chat-send", "chat-stop", "chat-remember", "chat-list", "chat-new",
+              "chat-rename", "chat-delete", "chat-seen")
 
 
 def _lock_for(key):
@@ -635,7 +637,7 @@ async def plugin_ws_handler(request: web.Request):
                 await _send_update(ws)
                 await _broadcast_peers()
                 continue
-            if mtype in ("chat-load", "chat-send", "chat-stop", "chat-remember") or mtype in chat.SETTINGS_TYPES:
+            if mtype in CHAT_TYPES or mtype in chat.SETTINGS_TYPES:
                 await _chat_from_plugin(ws, conn_id, m)
                 continue
             if mtype in project.TYPES:
@@ -838,7 +840,7 @@ async def exec_handler(request: web.Request) -> web.Response:
     p = pen.get(pen_key(conn_id))
     is_chat = bool(agent and CHAT_AGENT.match(agent))
     who = agent if is_chat else "exec:" + uuid.uuid4().hex
-    label = agent if is_chat else (agent or "terminal")
+    label = chat.label_of((info.get("docSig") or ""), agent) if is_chat else (agent or "terminal")
     # A chat holds the pen across its execs; it waits one try at a time and
     # polls again, so it never sits on a request longer than PEN_TRY.
     wait = min(queue_timeout, pen.PEN_TRY) if is_chat else queue_timeout
@@ -1331,19 +1333,30 @@ async def _chat_from_plugin(ws, conn_id, m):
             if status != 200:
                 await refuse(out.get("error"))
         elif m["type"] == "chat-stop":
-            await chat.stop(doc)
+            cid = m.get("chat")
+            if cid is not None and not chat.index(doc).get(cid):
+                await refuse(chat.BAD_CHAT)
+            else:
+                await chat.stop(doc, cid)
         elif m["type"] == "chat-remember":
             await chat.remembered(doc, m)
+        elif m["type"] in ("chat-list", "chat-new", "chat-rename", "chat-delete", "chat-seen"):
+            status, out = await chat.manage(doc, m["type"][5:], m)
+            if status != 200:
+                await refuse(out.get("error"))
+            elif m["type"] == "chat-list":      # a read pushes to nobody else: answer this tab
+                await ws.send_str(json.dumps({"type": "chat", "doc": doc, "event": chat.chats_event(doc)},
+                                             ensure_ascii=False))
         else:
-            st = chat.state(doc, m.get("lang"))
-            await ws.send_str(json.dumps({"type": "chat", "doc": doc, "event": {
+            st = chat.load(doc, m.get("lang"), m.get("chat"))
+            await ws.send_str(json.dumps({"type": "chat", "doc": doc, "chat": st["chat"], "event": {
                 "kind": "history", "messages": st["messages"], "busy": st["busy"],
                 "activity": st["activity"], "commands": st["commands"], "lang": st["lang"],
                 **{k: st[k] for k in ("providers", "settings", "models") if k in st}}},
                 ensure_ascii=False))
     except Exception as e:   # a chat failure must not drop the plugin socket
         print(f"[chat] {m['type']} failed: {e!r}")
-        if m["type"] == "chat-send":
+        if m["type"] == "chat-send" or isinstance(e, chat.BadChat):
             await refuse(str(e))
 
 

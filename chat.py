@@ -37,6 +37,7 @@ from pathlib import Path
 from aiohttp import web
 
 import project
+import chats
 from chats import DOC_RE, _read_json, _write_json
 
 HERE = Path(__file__).resolve().parent
@@ -52,7 +53,8 @@ ACTIVITY_LIMIT = 30
 MAX_IMAGES = 8
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 
-SESSIONS = {}          # doc -> Session
+SESSIONS = {}          # (doc, chat) -> Session
+_INDEXES = {}          # doc -> chats.Index: exactly one live Index per file
 _FOUND = None          # detect_providers() result, kept until a recheck or reset()
 _MODELS = {}           # provider id -> [model item], read with _FOUND
 
@@ -265,6 +267,7 @@ def reset():
     """Forget all in-memory state. DATA_DIR stays (a restart keeps the history)."""
     global _FOUND
     SESSIONS.clear()
+    _INDEXES.clear()
     _FOUND = None
     _MODELS.clear()
     project.reset()
@@ -855,13 +858,13 @@ def claude_supports(flag):
     return flag in CLAUDE_HELP
 
 
-def _agent_env(name="", doc=None):
+def _agent_env(name="", doc=None, chat=None):
     """The bridge env for an agent: no markers of an agent the bridge itself runs in."""
     env = dict(os.environ)
     for k in ("CLAUDECODE", "CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_CI"):
         env.pop(k, None)
     if doc is not None:
-        env.update({"FIGMOSHA_TARGET": doc, "FIGMOSHA_AGENT": "chat",
+        env.update({"FIGMOSHA_TARGET": doc, "FIGMOSHA_AGENT": f"chat:{chat}" if chat else "chat",
                     "FIGMOSHA_FILE": name, "PYTHONIOENCODING": "utf-8"})
     return env
 
@@ -869,8 +872,10 @@ def _agent_env(name="", doc=None):
 # ─── session ──────────────────────────────────────────────────────────────
 
 class Session:
-    def __init__(self, doc):
+    def __init__(self, doc, chat):
         self.doc = doc
+        self.chat = chat
+        self.agent = f"chat:{chat}"
         self.proc = None
         self.busy = False
         self.stopping = False
@@ -884,8 +889,8 @@ class Session:
         self.api_error = None       # kind of the API error Claude Code reported in this turn
         self.lost = False           # --resume found no such session
         self.disk_warned = False
-        self.session_id = _sessions().get(doc)            # Claude Code's session
-        self.thread_id = _sessions("codex").get(doc)      # Codex's thread
+        self.session_id = _sessions().get(_session_key(doc, chat))            # Claude Code's session
+        self.thread_id = _sessions("codex").get(_session_key(doc, chat))      # Codex's thread
         self.cproc = None           # the running codex process (one per turn)
         self.running = None         # the provider of the running turn
         self.want = None            # (model, effort) for Claude, from the settings
@@ -912,7 +917,7 @@ class Session:
             self.last_agent = None
 
     def _history_file(self):
-        return DATA_DIR / "history" / f"{self.doc}.json"
+        return index(self.doc).history_file(self.chat)
 
     def save(self):
         try:
@@ -930,7 +935,7 @@ class Session:
     def state(self):
         st = settings_state()
         prov = st["settings"]["provider"]
-        return {"ok": True, "doc": self.doc, "messages": self.messages, "busy": self.busy,
+        return {"ok": True, "doc": self.doc, "chat": self.chat, "messages": self.messages, "busy": self.busy,
                 "activity": self.activity,
                 "session": self.thread_id if prov == "codex" else self.session_id,
                 "commands": commands_for(prov), "lang": self.lang,
@@ -952,7 +957,7 @@ class Session:
         return next((m for m in self.messages if m["id"] == mid), None)
 
     async def push(self, event):
-        msg = json.dumps({"type": "chat", "doc": self.doc, "event": event}, ensure_ascii=False)
+        msg = json.dumps({"type": "chat", "doc": self.doc, "chat": self.chat, "event": event}, ensure_ascii=False)
         for ws, _ in _peers(self.doc):
             try:
                 await ws.send_str(msg)
@@ -967,6 +972,10 @@ class Session:
         if len(self.messages) > HISTORY_LIMIT:
             del self.messages[:-HISTORY_LIMIT]
         saved = self.save()
+        if frm == "me":
+            ix = index(self.doc)
+            e = ix.get(self.chat)
+            ix.touch(self.chat, **({"title": chats.title_from(text)} if e and not e["title"] and text else {}))
         await self.push({"kind": "message", "message": m})
         if not saved and not self.disk_warned:    # once: the chat still works, from memory
             self.disk_warned = True
@@ -1015,7 +1024,7 @@ class Session:
         exe = argv[0]
         env = dict(os.environ)
         env.pop("CLAUDECODE", None)      # the bridge may itself run inside Claude Code
-        env.update({"FIGMOSHA_TARGET": self.doc, "FIGMOSHA_AGENT": "chat",
+        env.update({"FIGMOSHA_TARGET": self.doc, "FIGMOSHA_AGENT": self.agent,
                     "FIGMOSHA_FILE": name, "PYTHONIOENCODING": "utf-8"})
         return [exe] + argv[1:], _path_with(env, exe)
 
@@ -1093,7 +1102,7 @@ class Session:
         sid = ev.get("session_id")
         if sid and sid != self.session_id:
             self.session_id = sid
-            _save_session_id(self.doc, sid)
+            _save_session_id(self.doc, sid, chat=self.chat)
         t = ev.get("type")
         if t == "system":
             await self._on_system(ev)
@@ -1149,11 +1158,11 @@ class Session:
         """/clear: forget that provider's session (and end Claude). The chat history stays."""
         if provider == "codex":
             self.thread_id = None
-            _save_session_id(self.doc, None, "codex")
+            _save_session_id(self.doc, None, "codex", self.chat)
         else:
             await self._close_proc()
             self.session_id = None
-            _save_session_id(self.doc, None)
+            _save_session_id(self.doc, None, chat=self.chat)
         await self.add("system", self.t("cleared", agent="Codex" if provider == "codex" else "Claude"))
 
     async def _close_proc(self):
@@ -1221,7 +1230,7 @@ class Session:
         """--resume found nothing: end that process and start the next one fresh."""
         if self.running == "codex":
             self.thread_id = None
-            _save_session_id(self.doc, None, "codex")
+            _save_session_id(self.doc, None, "codex", self.chat)
             return
         proc = self.proc
         if proc is not None and proc.returncode is None:
@@ -1236,7 +1245,7 @@ class Session:
                 pass
         self.proc = None
         self.session_id = None
-        _save_session_id(self.doc, None)
+        _save_session_id(self.doc, None, chat=self.chat)
 
     async def _agent_turn(self, job, cfg):
         """One turn on the provider of the settings at the time the turn starts."""
@@ -1352,7 +1361,7 @@ class Session:
         if self.thread_id:
             argv.append(self.thread_id)
         argv.append("-")
-        return argv, _path_with(_agent_env(name, self.doc), argv[0])
+        return argv, _path_with(_agent_env(name, self.doc, self.chat), argv[0])
 
     async def _codex_turn(self, job, model, effort):
         """Start codex exec for one message, wait for the end. Returns the error or None."""
@@ -1482,7 +1491,7 @@ class Session:
             tid = ev.get("thread_id")
             if isinstance(tid, str) and tid and tid != self.thread_id:
                 self.thread_id = tid
-                _save_session_id(self.doc, tid, "codex")
+                _save_session_id(self.doc, tid, "codex", self.chat)
         elif t in ("item.started", "item.completed", "item.updated"):
             item = ev.get("item")
             if not isinstance(item, dict) or not isinstance(item.get("type"), str):
@@ -1608,11 +1617,51 @@ def codex_command(cmd):
     return m.group(2) if m and m.group(2).strip() else cmd
 
 
-def session(doc):
-    s = SESSIONS.get(doc)
+def index(doc):
+    ix = _INDEXES.get(doc)
+    if ix is None:
+        ix = _INDEXES[doc] = chats.Index(DATA_DIR, doc)
+    return ix
+
+
+class BadChat(ValueError):
+    """The chat id is not a chat of this file."""
+
+
+BAD_CHAT = "'chat' must be a chat id of this file"
+
+
+def current_id(doc):
+    """The file's current chat; the first chat is made when there is none."""
+    ix = index(doc)
+    if ix.current is None:
+        if ix.chats:
+            ix.set_current(ix.chats[0]["id"])
+        else:
+            ix.create()
+    return ix.current
+
+
+def session(doc, cid=None):
+    """The session of one chat; cid=None is the file's current chat. BadChat for a chat not in the file."""
+    if cid is None:
+        cid = current_id(doc)
+    elif not index(doc).get(cid):
+        raise BadChat(BAD_CHAT)
+    s = SESSIONS.get((doc, cid))
     if s is None:
-        s = SESSIONS[doc] = Session(doc)
+        s = SESSIONS[(doc, cid)] = Session(doc, cid)
     return s
+
+
+def label_of(doc, who):
+    """The pen label of an agent: its chat's title, else the id (who = "chat:<id>")."""
+    cid = who.split(":", 1)[1] if isinstance(who, str) and who.startswith("chat:") else who
+    try:
+        e = index(doc).get(cid)
+    except ValueError:
+        e = None
+    return (e or {}).get("title") or who
 
 
 async def shutdown(app=None):
@@ -1676,7 +1725,10 @@ async def _send(doc, body):
     if not text and not images:
         return 400, {"ok": False, "error": "empty message"}
 
-    s = session(doc)
+    try:
+        s = session(doc, body.get("chat"))
+    except BadChat:
+        return 400, {"ok": False, "error": BAD_CHAT}
     s.set_lang(body.get("lang"))
     quote = answer = None
     q_id, ans = body.get("quote"), body.get("answer")
@@ -1773,7 +1825,10 @@ async def remembered(doc, body):
     mid, i, how = body.get("mid"), body.get("i"), body.get("how")
     if type(mid) is not int or type(i) is not int or how not in REMEMBER_HOW or not valid_doc(doc):
         return False
-    s = session(doc)
+    try:
+        s = session(doc, body.get("chat"))
+    except BadChat:
+        return False
     m = s.find(mid)
     if not m or not (0 <= i < len(m.get("remember") or [])):
         return False
@@ -1783,21 +1838,87 @@ async def remembered(doc, body):
     return True
 
 
-async def stop(doc):
-    s = SESSIONS.get(doc)
+async def stop(doc, cid=None):
+    """Stop a chat's turn (cid=None: the current chat). Nothing running, or no such chat: nothing."""
+    ix = index(doc)
+    s = SESSIONS.get((doc, cid if cid is not None else ix.current))
     if s is not None:
         await s.stop()
 
 
-def state(doc, lang=None):
-    s = session(doc)
+def state(doc, lang=None, cid=None):
+    """One chat's state, which is the current chat when cid is None. BadChat for a foreign id."""
+    s = session(doc, cid)
     s.set_lang(lang)
     return s.state()
 
 
+def load(doc, lang=None, cid=None):
+    """state(), and that chat becomes the file's current one."""
+    st = state(doc, lang, cid)
+    index(doc).set_current(st["chat"])
+    return st
+
+
 def status_of(doc):
-    s = SESSIONS.get(doc)
-    return {"busy": s.busy} if s is not None else None
+    mine = [s for (d, _), s in SESSIONS.items() if d == doc]
+    return {"busy": any(s.busy for s in mine)} if mine else None
+
+
+# ─── managing the chats of a file ─────────────────────────────────────────
+
+TITLE_LIMIT = 80
+
+
+def chats_event(doc):
+    ix = index(doc)
+    rows = [dict(e, busy=bool(SESSIONS.get((doc, e["id"])) and SESSIONS[(doc, e["id"])].busy))
+            for e in ix.chats]
+    return {"kind": "chats", "current": ix.current, "chats": rows}
+
+
+async def _push_doc(doc, event):
+    msg = json.dumps({"type": "chat", "doc": doc, "event": event}, ensure_ascii=False)
+    for ws, _ in _peers(doc):
+        try:
+            await ws.send_str(msg)
+        except Exception:
+            pass
+
+
+async def manage(doc, op, body):
+    """list / new / rename / delete / seen on a file's chats. Returns (status, json);
+    every success also pushes the new list to the file's open tabs."""
+    if not valid_doc(doc):
+        return 400, {"ok": False, "error": "'doc' must be the file's doc id"}
+    ix = index(doc)
+    out = {}
+    if op in ("rename", "delete", "seen"):
+        cid = body.get("chat")
+        if not ix.get(cid):
+            return 400, {"ok": False, "error": BAD_CHAT}
+    if op == "new":
+        title = body.get("title")
+        title = title.strip()[:TITLE_LIMIT] if isinstance(title, str) else ""
+        out["chat"] = ix.create(title)["id"]
+    elif op == "rename":
+        title = body.get("title")
+        if not isinstance(title, str):
+            return 400, {"ok": False, "error": "'title' must be text"}
+        ix.rename(cid, title.strip()[:TITLE_LIMIT])
+    elif op == "delete":
+        s = SESSIONS.pop((doc, cid), None)
+        if s is not None:
+            await s.stop()
+            await s.close()
+        ix.delete(cid)
+    elif op == "seen":
+        ix.get(cid)["seen_at"] = int(time.time())
+        ix.save()
+    ev = chats_event(doc)
+    if op != "list":
+        await _push_doc(doc, ev)
+    return 200, {"ok": True, **out, "current": ev["current"], "chats": ev["chats"]}
 
 
 # ─── HTTP ─────────────────────────────────────────────────────────────────
@@ -1822,7 +1943,30 @@ async def history_handler(request):
     if not valid_doc(doc):
         return web.json_response({"ok": False, "error": "'doc' must be the file's doc id"},
                                  status=400)
-    return web.json_response(state(doc))
+    try:
+        return web.json_response(state(doc, None, request.query.get("chat")))
+    except BadChat:
+        return web.json_response({"ok": False, "error": BAD_CHAT}, status=400)
+
+
+async def list_handler(request):
+    blocked = _blocked(request)
+    if blocked is not None:
+        return blocked
+    doc = request.query.get("doc")
+    status, out = await manage(doc, "list", {})
+    return web.json_response(out, status=status)
+
+
+def _manage_handler(op):
+    async def handler(request):
+        blocked = _blocked(request)
+        if blocked is not None:
+            return blocked
+        body = await _body(request)
+        status, out = await manage(body.get("doc"), op, body)
+        return web.json_response(out, status=status)
+    return handler
 
 
 async def send_handler(request):
@@ -1843,7 +1987,10 @@ async def stop_handler(request):
     if not valid_doc(doc):
         return web.json_response({"ok": False, "error": "'doc' must be the file's doc id"},
                                  status=400)
-    await stop(doc)
+    cid = body.get("chat")
+    if cid is not None and not index(doc).get(cid):
+        return web.json_response({"ok": False, "error": BAD_CHAT}, status=400)
+    await stop(doc, cid)
     return web.json_response({"ok": True})
 
 
@@ -1930,6 +2077,9 @@ def setup(app, *, guard, peers, tabs=None):
     if tabs is not None:
         _tabs = tabs
     app.router.add_get("/chat", history_handler)
+    app.router.add_get("/chat/list", list_handler)
+    for op in ("new", "rename", "delete", "seen"):
+        app.router.add_post(f"/chat/{op}", _manage_handler(op))
     app.router.add_get("/chat/settings", settings_handler)
     app.router.add_post("/chat/settings", settings_handler)
     app.router.add_post("/chat/recheck", recheck_handler)

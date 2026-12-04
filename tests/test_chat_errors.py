@@ -18,7 +18,7 @@ import time
 import pytest
 
 import chat
-from test_chat import (PLUGIN, PNG, Tab, bridge_client, chat_env, errored, errors,  # noqa: F401
+from test_chat import (cur, hfile, skey, fresh, PLUGIN, PNG, Tab, bridge_client, chat_env, errored, errors,  # noqa: F401
                        history, idle_with, release, run, send, starts, system, until)
 
 DASHES_QUOTES = re.compile(r"[—–\"«»„“”‘’]")
@@ -155,8 +155,8 @@ def test_process_dying_while_idle_is_silent_and_the_next_message_resumes(chat_en
         async with bridge_client() as c:
             await send(c, "dA", "say перша")
             await idle_with(c, "dA", 1)
-            chat.SESSIONS["dA"].proc.kill()
-            await until(lambda: chat.SESSIONS["dA"].proc is None, what="process gone")
+            cur("dA").proc.kill()
+            await until(lambda: cur("dA").proc is None, what="process gone")
             h = await still_works(c, "dA", 2)
             assert errors(h) == []
         s = starts(chat_env)
@@ -196,7 +196,7 @@ def test_missing_claude_binary_says_how_to_fix_it():
 def test_lost_session_starts_a_new_one_and_answers(chat_env):
     async def go():
         chat.DATA_DIR.mkdir(parents=True)
-        (chat.DATA_DIR / "sessions.json").write_text(json.dumps({"dA": "gone-123"}))
+        (chat.DATA_DIR / "sessions.json").write_text(json.dumps({skey("dA"): "gone-123"}))
         async with bridge_client() as c:
             await send(c, "dA", "say привіт")
             h = await idle_with(c, "dA", 1)
@@ -208,7 +208,7 @@ def test_lost_session_starts_a_new_one_and_answers(chat_env):
         assert len(s) == 2
         assert "--resume" in s[0]["argv"] and "--resume" not in s[1]["argv"]
         saved = json.loads((chat.DATA_DIR / "sessions.json").read_text())
-        assert saved["dA"] == s[1]["session"]
+        assert saved[skey("dA")] == s[1]["session"]
     run(go())
 
 
@@ -222,7 +222,7 @@ def test_stop_while_claude_is_still_starting(chat_env, monkeypatch):
             await asyncio.sleep(0.05)
             t0 = time.monotonic()
             await c.post("/chat/stop", json={"doc": "dA"}, headers=PLUGIN)
-            await until(lambda: not chat.SESSIONS["dA"].busy, what="idle after stop")
+            await until(lambda: not cur("dA").busy, what="idle after stop")
             assert time.monotonic() - t0 < 3
             h = await history(c, "dA")
             assert [m["from"] for m in h["messages"]] == ["me"] and errors(h) == []
@@ -235,11 +235,11 @@ def test_stop_twice_then_send_again():
     async def go():
         async with bridge_client() as c:
             await send(c, "dA", "slow")
-            await until(lambda: chat.SESSIONS["dA"].sent, what="slow reached claude")
+            await until(lambda: cur("dA").sent, what="slow reached claude")
             await asyncio.gather(
                 c.post("/chat/stop", json={"doc": "dA"}, headers=PLUGIN),
                 c.post("/chat/stop", json={"doc": "dA"}, headers=PLUGIN))
-            await until(lambda: not chat.SESSIONS["dA"].busy, what="idle after stop")
+            await until(lambda: not cur("dA").busy, what="idle after stop")
             h = await still_works(c, "dA", 1)
             assert errors(h) == []
     run(go())
@@ -271,9 +271,9 @@ def test_reply_that_lands_while_the_window_is_closed_is_in_history(chat_env):
         async with bridge_client() as c:
             async with Tab(c, "dA") as a:
                 await a.ws.send_str(json.dumps({"type": "chat-send", "text": "hold готово"}))
-                await until(lambda: chat.SESSIONS.get("dA") and chat.SESSIONS["dA"].busy)
+                await until(lambda: cur("dA") and cur("dA").busy)
             release(chat_env)                     # the window is closed now
-            await until(lambda: not chat.SESSIONS["dA"].busy, what="turn ends with no window")
+            await until(lambda: not cur("dA").busy, what="turn ends with no window")
             async with Tab(c, "dA") as b:
                 await b.ws.send_str(json.dumps({"type": "chat-load"}))
                 await until(lambda: "history" in b.kinds(), what="history")
@@ -286,8 +286,8 @@ def test_bridge_restart_mid_turn_leaves_a_note():
     async def go():
         async with bridge_client() as c:
             await send(c, "dA", "hang")           # ignores stdin close: must be killed
-            await until(lambda: chat.SESSIONS["dA"].sent, what="hang reached claude")
-            proc = chat.SESSIONS["dA"].proc
+            await until(lambda: cur("dA").sent, what="hang reached claude")
+            proc = cur("dA").proc
             t0 = time.monotonic()
         assert time.monotonic() - t0 < 8
         assert proc.returncode is not None
@@ -375,8 +375,8 @@ def test_photo_that_cannot_be_saved_is_dropped_with_a_note():
 
 def test_corrupt_history_file_starts_a_clean_chat():
     async def go():
-        f = chat.DATA_DIR / "history" / "dA.json"
-        f.parent.mkdir(parents=True)
+        f = hfile("dA")
+        f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text('{"next_id": 4, "messages": [{"id"')
         async with bridge_client() as c:
             assert (await history(c, "dA"))["messages"] == []
@@ -387,8 +387,8 @@ def test_corrupt_history_file_starts_a_clean_chat():
 
 def test_history_file_with_wrong_shapes_still_loads():
     async def go():
-        f = chat.DATA_DIR / "history" / "dA.json"
-        f.parent.mkdir(parents=True)
+        f = hfile("dA")
+        f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(json.dumps({"next_id": "x", "messages": [1, "a", None,
                                                               {"id": 3, "from": "me", "text": "ok", "t": 1}]}))
         async with bridge_client() as c:
@@ -408,7 +408,7 @@ def test_corrupt_sessions_file_starts_a_new_session(chat_env):
         async with bridge_client() as c:
             await still_works(c, "dA", 1)
         assert "--resume" not in starts(chat_env)[0]["argv"]
-        assert json.loads((chat.DATA_DIR / "sessions.json").read_text())["dA"]
+        assert json.loads((chat.DATA_DIR / "sessions.json").read_text())[skey("dA")]
     run(go())
 
 
