@@ -57,6 +57,7 @@ MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_RUNNING = 3        # turns running at once in one file; the next ones wait for a slot
 SESSIONS = {}          # (doc, chat) -> Session
 SLOTS = {}             # doc -> asyncio.Semaphore(MAX_RUNNING)
+_HISTORY = {}          # (doc, chat) -> (file stamp, messages): a chat with no session is read once
 _SENT = {}             # doc -> the chats event its tabs were last sent
 _TASKS = set()         # fire-and-forget pushes, kept so they are not collected half way
 _INDEXES = {}          # doc -> chats.Index: exactly one live Index per file
@@ -274,6 +275,7 @@ def reset():
     SESSIONS.clear()
     SLOTS.clear()
     _SENT.clear()
+    _HISTORY.clear()
     _INDEXES.clear()
     _FOUND = None
     _MODELS.clear()
@@ -906,6 +908,7 @@ class Session:
         self.picked = False         # the worker took a message and has not finished it
         self.slot_wait = False      # the turn waits for a run slot (MAX_RUNNING turns run at once)
         self.slot_fut = None        # that wait, so Stop can end it
+        self.slot_stopped = False   # Stop ended that wait (a cancel of the worker itself is not that)
         self.stage = "starting"     # starting | thinking | tool | writing: what the agent is doing
         self.stage_text = ""        # the tool's activity line
         self.phase_at = 0           # epoch ms the current phase code began
@@ -1042,7 +1045,10 @@ class Session:
         """Tell the tabs when the phase, its text or the pen line changed. `since` moves with the code."""
         code = phase_of(self)
         if code is None:
-            self.phase_sent = None
+            if self.phase_sent is not None:      # the turn is over: no phase
+                self.phase_sent = None
+                await self.push({"kind": "phase", "phase": None, "text": "", "since": int(time.time() * 1000),
+                                 "pen": None})
             return
         text = self.stage_text if code in ("tool", "pen_held") else ""
         info = self.pen_info() if code == "pen_wait" else None
@@ -1359,13 +1365,13 @@ class Session:
             await fut
             return True
         except asyncio.CancelledError:
-            if asyncio.current_task().cancelling():     # the worker itself is being closed
+            if not self.slot_stopped:       # the worker itself is being closed
                 if fut.done() and not fut.cancelled():
                     sem.release()
                 raise
             return False
         finally:
-            self.slot_wait, self.slot_fut = False, None
+            self.slot_wait, self.slot_fut, self.slot_stopped = False, None, False
 
     def _hand_back_pen(self):
         """The turn is over: give the pen back and leave its line. True when the chat held it."""
@@ -1453,7 +1459,7 @@ class Session:
             await self.set_busy(False)
             return
         if self.slot_fut is not None:       # waiting for a run slot: that wait ends at once
-            self.slot_fut.cancel()
+            self.slot_stopped = self.slot_fut.cancel()
             await self.push_phase()
             return
         if turn is None:              # picked up, not started: the worker skips it
@@ -1834,9 +1840,20 @@ def _messages_of(doc, cid):
     s = SESSIONS.get((doc, cid))
     if s is not None:
         return s.messages
-    h = _read_json(index(doc).history_file(cid), {})
+    f = index(doc).history_file(cid)
+    try:
+        st = f.stat()
+        stamp = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return []
+    hit = _HISTORY.get((doc, cid))
+    if hit and hit[0] == stamp:
+        return hit[1]
+    h = _read_json(f, {})
     msgs = h.get("messages") if isinstance(h, dict) else None
-    return [m for m in msgs if isinstance(m, dict)] if isinstance(msgs, list) else []
+    msgs = [m for m in msgs if isinstance(m, dict)] if isinstance(msgs, list) else []
+    _HISTORY[(doc, cid)] = (stamp, msgs)
+    return msgs
 
 
 def _undo_of(doc, s, writes):
