@@ -217,6 +217,7 @@
   .gmenu button { height:30px; padding:0 10px; border:0; border-radius:var(--r-sm); background:transparent; color:var(--text); font:inherit; font-size:13px; text-align:left; cursor:pointer; }
   .gmenu button:hover, .gmenu button:focus-visible { background:var(--hover); outline:none; }
   .gmenu button[data-m="delete"] { color:var(--err); }
+  .gmenu button.sure { font-weight:600; background:var(--err-soft); }
   /* steps of a turn (24 high), the live line, the turn footer */
   .gstep { flex:none; display:flex; align-items:center; gap:8px; height:24px; font-size:12px; color:var(--muted); }
   .gstep .gl { flex:none; width:14px; text-align:center; font-family:var(--font-mono); }
@@ -1026,7 +1027,7 @@ const I18N = {
     placeholderNew: "Напиши, що зробити: це відкриє новий чат", untitled: "Без назви", listNew: "Новий чат", listSearch: "Пошук чатів", listSearchPh: "Знайти чат", listBack: "До списку чатів", listMore: "Ще", listEmptyH: "Що робити з цим файлом?", listEmptyP: "Напиши нижче: відкриється новий чат", listNone: "Нічого не знайдено", grp_needs_you: "Чекають на тебе", grp_error: "Помилки", grp_working: "Працюють", grp_queued_slot: "У черзі", grp_done: "Готово", grp_earlier: "Раніше",
     t_now: "щойно", t_yesterday: "Вчора", sub_holding: "тримає перо", sub_queue: "чекає на перо · {n}-й", sub_offline: "міст не відповідає", sub_terminal: "термінал", gl_more: "… ще {n} · Дивитись усі", gl_actions: "Дії", gl_search_text: "Шукати в тексті чатів", gl_assign: "Нове завдання: “{q}”", band_off: "міст не відповідає · те, що ти пишеш, лишається", band_retry: "Спробувати ще", band_full: "{n}/3 чатів працюють · новий чат чекатиме", band_outdated: "є нова версія плагіна · запусти плагін знову", ph_starting: "Починаю", ph_tool: "Працюю у Figma", ph_pen_wait: "Чекаю на перо", ph_pen_held: "Тримаю перо",
     step_done: "[готово]", step_error: "[помилка]", step_stopped: "[стоп]", long_suffix: "довше, ніж зазвичай",
-    turn: "хід", steps_n: "{n} кроків", pen_wait_line: "Чекаю на перо · {who} править · {n}-й", see: "Дивитись", resume: "Продовжити", undo_mine: "⌘Z скасує весь цей хід", undo_after: "{who} змінював після цього ходу · ⌘Z спершу скасує його правки", chat_gone: "Цей чат видалено деінде", menu_rename: "Перейменувати", menu_delete: "Видалити чат", title_label: "Назва чату",
+    turn: "хід", steps_n: "{n} кроків", pen_wait_line: "Чекаю на перо · {who} править · {n}-й", see: "Дивитись", resume: "Продовжити", undo_mine: "⌘Z скасує весь цей хід", undo_after: "{who} змінював після цього ходу · ⌘Z спершу скасує його правки", chat_gone: "Цей чат видалено деінде", menu_rename: "Перейменувати", menu_delete: "Видалити чат", menu_delete_sure: "Точно видалити?",  title_label: "Назва чату",
     sum_chats: "{n} чатів", sum_working: "{n} працюють", sum_needs: "{n} чекають на тебе",
     mini_needs: "{n} чекають на тебе", mini_err: "{title}: помилка", mini_work: "{title} · {n} працюють", mini_done: "{n} готово", mini_ready: "готово до роботи", mini_connecting: "підключаюсь…", mini_outdated: "перезапусти плагін", mini_offline: "міст не відповідає",
     hs_needs_you: "чекає на тебе", hs_error: "помилка", hs_holding: "працює · тримає перо", hs_running: "працює", hs_queued_pen: "чекає на перо", hs_queued_slot: "чекає на чергу", hs_done_unseen: "готово", hs_stopped: "зупинено", hs_idle: "вільний",
@@ -1079,7 +1080,7 @@ const I18N = {
     placeholderNew: "Tell Claude what to do: this opens a new chat", untitled: "Untitled", listNew: "New chat", listSearch: "Search chats", listSearchPh: "Find a chat", listBack: "Back to the chats", listMore: "More", listEmptyH: "What to do with this file?", listEmptyP: "Type below: a new chat opens", listNone: "Nothing found", grp_needs_you: "Waiting for you", grp_error: "Errors", grp_working: "Working", grp_queued_slot: "Queued", grp_done: "Done", grp_earlier: "Earlier",
     t_now: "now", t_yesterday: "Yesterday", sub_holding: "holding the pen", sub_queue: "waiting for the pen · #{n}", sub_offline: "bridge disconnected", sub_terminal: "terminal", gl_more: "… {n} more chats · See all", gl_actions: "Actions", gl_search_text: "Search inside chats", gl_assign: "New task: “{q}”", band_off: "bridge disconnected · what you type is kept", band_retry: "Retry", band_full: "{n}/3 chats running · a new chat waits its turn", band_outdated: "new plugin version · run the plugin again", ph_starting: "Starting", ph_tool: "Working in Figma", ph_pen_wait: "Waiting for the pen", ph_pen_held: "Holding the pen",
     step_done: "[done]", step_error: "[error]", step_stopped: "[stopped]", long_suffix: "longer than usual",
-    turn: "turn", steps_n: "{n} steps", pen_wait_line: "Waiting for the pen · {who} is editing · #{n}", see: "See", resume: "Continue", undo_mine: "⌘Z undoes this whole turn", undo_after: "{who} edited after this turn · ⌘Z undoes that chat's first", chat_gone: "This chat was deleted elsewhere", menu_rename: "Rename", menu_delete: "Delete chat", title_label: "Chat title",
+    turn: "turn", steps_n: "{n} steps", pen_wait_line: "Waiting for the pen · {who} is editing · #{n}", see: "See", resume: "Continue", undo_mine: "⌘Z undoes this whole turn", undo_after: "{who} edited after this turn · ⌘Z undoes that chat's first", chat_gone: "This chat was deleted elsewhere", menu_rename: "Rename", menu_delete: "Delete chat", menu_delete_sure: "Really delete?",  title_label: "Chat title",
     sum_chats: "{n} chats", sum_working: "{n} working", sum_needs: "{n} need you",
     mini_needs: "{n} need you", mini_err: "{title} failed", mini_work: "{title} · {n} working", mini_done: "{n} done", mini_ready: "ready", mini_connecting: "connecting…", mini_outdated: "re-run plugin", mini_offline: "bridge disconnected",
     hs_needs_you: "needs you", hs_error: "error", hs_holding: "working · holds the pen", hs_running: "working", hs_queued_pen: "waiting for the pen", hs_queued_slot: "waiting for a slot", hs_done_unseen: "done", hs_stopped: "stopped", hs_idle: "idle",
@@ -1132,7 +1133,7 @@ const I18N = {
     placeholderNew: "Nói cho Claude biết cần làm gì: sẽ mở một chat mới", untitled: "Chưa đặt tên", listNew: "Chat mới", listSearch: "Tìm chat", listSearchPh: "Tìm một chat", listBack: "Về danh sách chat", listMore: "Thêm", listEmptyH: "Làm gì với file này?", listEmptyP: "Gõ ở ô bên dưới: sẽ mở chat mới", listNone: "Không tìm thấy gì", grp_needs_you: "Đang chờ bạn", grp_error: "Lỗi", grp_working: "Đang chạy", grp_queued_slot: "Đang xếp hàng", grp_done: "Xong", grp_earlier: "Trước đó",
     t_now: "vừa xong", t_yesterday: "Hôm qua", sub_holding: "giữ bút", sub_queue: "chờ bút · thứ {n}", sub_offline: "mất kết nối", sub_terminal: "terminal", gl_more: "… {n} chat nữa · Xem tất cả", gl_actions: "Hành động", gl_search_text: "Tìm trong nội dung chat", gl_assign: "Giao việc mới: “{q}”", band_off: "mất kết nối bridge · tin bạn gõ vẫn giữ", band_retry: "Thử lại", band_full: "{n}/3 chat đang chạy · chat mới sẽ chờ lượt", band_outdated: "có bản plugin mới · chạy lại plugin", ph_starting: "Đang bắt đầu", ph_tool: "Đang làm trong Figma", ph_pen_wait: "Đang chờ bút", ph_pen_held: "Đang giữ bút",
     step_done: "[xong]", step_error: "[lỗi]", step_stopped: "[dừng]", long_suffix: "lâu hơn thường lệ",
-    turn: "lượt", steps_n: "{n} bước", pen_wait_line: "Chờ bút · {who} đang sửa · thứ {n}", see: "Xem", resume: "Làm tiếp", undo_mine: "⌘Z hoàn tác cả lượt này", undo_after: "{who} đã sửa sau lượt này · ⌘Z sẽ hoàn tác của chat đó trước", chat_gone: "Chat này đã bị xoá ở nơi khác", menu_rename: "Đổi tên", menu_delete: "Xoá chat", title_label: "Tên chat",
+    turn: "lượt", steps_n: "{n} bước", pen_wait_line: "Chờ bút · {who} đang sửa · thứ {n}", see: "Xem", resume: "Làm tiếp", undo_mine: "⌘Z hoàn tác cả lượt này", undo_after: "{who} đã sửa sau lượt này · ⌘Z sẽ hoàn tác của chat đó trước", chat_gone: "Chat này đã bị xoá ở nơi khác", menu_rename: "Đổi tên", menu_delete: "Xoá chat", menu_delete_sure: "Xoá thật?",  title_label: "Tên chat",
     sum_chats: "{n} chat", sum_working: "{n} đang làm", sum_needs: "{n} cần bạn",
     mini_needs: "{n} chat cần bạn", mini_err: "{title} lỗi", mini_work: "{title} · {n} đang làm", mini_done: "{n} chat xong", mini_ready: "sẵn sàng", mini_connecting: "đang kết nối…", mini_outdated: "chạy lại plugin", mini_offline: "mất kết nối bridge",
     hs_needs_you: "cần bạn", hs_error: "lỗi", hs_holding: "đang làm · giữ bút", hs_running: "đang làm", hs_queued_pen: "chờ bút", hs_queued_slot: "chờ lượt", hs_done_unseen: "xong", hs_stopped: "đã dừng", hs_idle: "rảnh",
@@ -1881,29 +1882,52 @@ function editTitle() {
   inp.focus(); inp.select();
 }
 function cancelTitleEdit() { if (titleEdit) { const i = titleEdit; titleEdit = null; i.remove(); $c("gTitle").hidden = false; } }
-const closeMenu = () => { $c("gMenu").hidden = true; $c("gMore").setAttribute("aria-expanded", "false"); };
+// Two-step confirm without a modal: the first click turns the item into the sure-label for 3 s, the second click acts.
+let sureBtn = null, sureTimer = null;
+function disarm() {
+  clearTimeout(sureTimer); sureTimer = null;
+  if (sureBtn) { sureBtn.textContent = sureBtn._idle; sureBtn.classList.remove("sure"); sureBtn = null; }
+}
+function confirmClick(btn, idle, sure, act) {
+  if (sureBtn === btn) { disarm(); act(); return; }
+  disarm();
+  btn._idle = idle; btn.textContent = sure; btn.classList.add("sure"); sureBtn = btn;
+  sureTimer = setTimeout(disarm, 3000);
+}
+const closeMenu = () => { disarm(); $c("gMenu").hidden = true; $c("gMore").setAttribute("aria-expanded", "false"); };
 function toggleMenu() {
   const m = $c("gMenu"), open = m.hidden;
+  if (!open) { closeMenu(); return; }
   m.hidden = !open; $c("gMore").setAttribute("aria-expanded", String(open));
   if (open) m.querySelector("button").focus();
 }
-function menuAct(what) {
-  closeMenu();
-  if (what === "rename") editTitle();
-  else if (what === "delete" && openId) { wsSend({ type: "chat-delete", chat: openId }); showList(); }
+function menuAct(what, btn) {
+  if (what === "rename") { closeMenu(); editTitle(); }
+  else if (what === "delete" && openId) {
+    confirmClick(btn, t("menu_delete"), t("menu_delete_sure"), () => {
+      const id = openId;
+      closeMenu();
+      wsSend({ type: "chat-delete", chat: id });
+      chats = chats.filter((c) => c.id !== id); delete loaded[id];
+      showList();
+    });
+  }
 }
 // After a finished turn: the Continue chip, and what Cmd+Z will undo (T10 own write, T11 a later writer).
 function renderThreadFoot() {
   const chip = $c("cChip"), note = $c("cNote");
   const ms = view === "thread" ? chat.messages : [], lastMsg = ms[ms.length - 1];
-  const show = !!lastMsg && lastMsg.from === "turn" && (lastMsg.end === "done" || lastMsg.end === "stopped") && !chat.busy && !phaseEv;
+  const idle = !chat.busy && !phaseEv;
+  const show = idle && !!lastMsg && lastMsg.from === "turn" && (lastMsg.end === "done" || lastMsg.end === "stopped");
   chip.hidden = !show;
   if (show) chip.textContent = t("resume");
+  // The undo notes follow the row once the chat is idle, whatever the last turn ended with (an error turn may have written).
   const r = openRow(), u = r && r.undo;
-  const text = !show ? "" : u === "mine" ? t("undo_mine") : u && u.after ? t("undo_after", { who: u.after === "terminal" ? t("sub_terminal") : u.after }) : "";
+  const text = !(idle && ms.some((m) => m.from === "turn")) ? "" : u === "mine" ? t("undo_mine") : u && u.after ? t("undo_after", { who: u.after === "terminal" ? t("sub_terminal") : u.after }) : "";
   note.hidden = !text; note.textContent = text;
   note.classList.toggle("warn", !!(u && u.after));
 }
+let startTimer = null;
 const SPIN = '<span class="spin"><i>⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏</i></span>';
 // What the live line shows now: the bridge's phase, or (no phase event yet) one worked out from the chat.
 function liveInfo() {
@@ -1931,6 +1955,9 @@ function liveInfo() {
 function renderLive() {
   const row = $c("cTyping"), L = liveInfo();
   row.hidden = !L;
+  if (L && L.quiet && L.ph === "starting" && !startTimer) {   // the starting line shows at 300 ms, not at the next tick
+    startTimer = setTimeout(() => { startTimer = null; renderLive(); }, Math.max(1, 300 - (Date.now() - phaseEv.since)));
+  }
   $c("cGlow").classList.toggle("on", !!L && L.ph !== "pen_wait");
   if (!L) return;
   row.classList.toggle("quiet", L.quiet);
@@ -1991,10 +2018,10 @@ function wireScreens() {
   $c("gBack").onclick = () => showList();
   $c("gTitle").onclick = editTitle;
   $c("gMore").onclick = toggleMenu;
-  $c("gMenu").addEventListener("click", (e) => { const b = e.target.closest("[data-m]"); if (b) menuAct(b.dataset.m); });
+  $c("gMenu").addEventListener("click", (e) => { const b = e.target.closest("[data-m]"); if (b) menuAct(b.dataset.m, b); });
   document.addEventListener("click", (e) => { if (!$c("gMenu").hidden && !e.target.closest("#gMenu, #gMore")) closeMenu(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$c("gMenu").hidden) { closeMenu(); $c("gMore").focus(); } });
-  $c("cChip").onclick = () => { if (openId) wsSend({ type: "chat-send", chat: openId, text: t("resume") }); };
+  $c("cChip").onclick = () => { if (openId && !wsSend({ type: "chat-send", chat: openId, text: t("resume") })) toast(t("noBridge")); };
   $c("cTyping").addEventListener("click", (e) => { const b = e.target.closest(".gsee"); if (b) openChat(b.dataset.chat); });
   cMsgs.addEventListener("click", (e) => {
     const f = e.target.closest(".gfold"); if (!f) return;

@@ -56,6 +56,9 @@ async function open({ chats = [row(A), row(B)], last, mode = "chat", lastFirst =
         const real = w.setTimeout.bind(w), realClear = w.clearTimeout.bind(w);
         w.setTimeout = (fn, ms, ...a) => { if (ms >= 150) { held.push({ fn, ms, a }); return -held.length; } return real(fn, ms, ...a); };
         w.clearTimeout = (id) => { if (id < 0) held[-id - 1] = null; else realClear(id); };
+        const realIv = w.setInterval.bind(w), realClearIv = w.clearInterval.bind(w);
+        w.setInterval = (fn, ms, ...a) => { if (ms >= 150) { held.push({ fn, ms, a, every: true }); return -held.length; } return realIv(fn, ms, ...a); };
+        w.clearInterval = (id) => { if (id < 0) held[-id - 1] = null; else realClearIv(id); };
         w.Date.now = () => clock.t;
       }
     },
@@ -68,7 +71,7 @@ async function open({ chats = [row(A), row(B)], last, mode = "chat", lastFirst =
   const p = {
     w, d, sent, posted, errors, push, pm, ws, sockets,
     now: () => clock.t, advance: (ms) => { clock.t += ms; },
-    fire(ms) { held.filter((h) => h && h.ms === ms).forEach((h) => { held[held.indexOf(h)] = null; h.fn(...h.a); }); },
+    fire(ms) { held.filter((h) => h && h.ms === ms).forEach((h) => { if (!h.every) held[held.indexOf(h)] = null; h.fn(...h.a); }); },
     key(k, o = {}, target = d.body) { target.dispatchEvent(new w.KeyboardEvent("keydown", Object.assign({ key: k, bubbles: true, cancelable: true }, o))); },
     $: (s) => d.querySelector(s), $$: (s) => [...d.querySelectorAll(s)],
     tr: (key, vars) => w.eval("t")(key, vars),
@@ -651,8 +654,8 @@ async function headerAndMenu() {
   p.click(p.$("#gMore")); p.click(p.$("#gMore"));
   check("More again closes the menu", p.$("#gMenu").hidden, true);
   p.click(p.$("#gMore"));
-  p.click(p.$('#gMenu [data-m="delete"]'));
-  check("Delete sends chat-delete and returns to the list", [p.last("chat-delete"), p.view()], [{ type: "chat-delete", chat: A }, "list"]);
+  p.click(p.$('#gMenu [data-m="delete"]')); p.click(p.$('#gMenu [data-m="delete"]'));
+  check("Delete (confirmed) sends chat-delete and returns to the list", [p.last("chat-delete"), p.view()], [{ type: "chat-delete", chat: A }, "list"]);
   check("no script errors", p.errors, []);
 }
 
@@ -671,6 +674,77 @@ async function deletedElsewhere() {
   check("once it appeared, its disappearance does", p.view(), "list");
 }
 
+async function confirmDelete() {
+  let p = await thread({});
+  p.click(p.$("#gMore"));
+  const del = () => p.$('#gMenu [data-m="delete"]');
+  p.click(del());
+  check("the first click sends nothing and asks again", [p.of("chat-delete").length, txt(del()), p.view()], [0, p.tr("menu_delete_sure"), "thread"]);
+  p.click(del());
+  check("a second click within 3 s deletes and returns to the list", [p.last("chat-delete"), p.view()], [{ type: "chat-delete", chat: A }, "list"]);
+  check("the deleted chat is gone from the list at once", [p.row(A), p.get("chats.some((c) => c.id === '" + A + "')")], [null, false]);
+
+  p = await thread({});
+  p.click(p.$("#gMore")); p.click(del());
+  p.advance(3000); p.fire(3000);
+  check("after 3 s the item reverts", txt(del()), p.tr("menu_delete"));
+  p.click(del());
+  check("and the next click does not send", [p.of("chat-delete").length, txt(del())], [0, p.tr("menu_delete_sure")]);
+  p.click(p.$("#gMore"));
+  p.click(p.$("#gMore"));
+  check("closing the menu reverts it", txt(del()), p.tr("menu_delete"));
+}
+
+async function hostileThread() {
+  const evil = "<img src=x onerror=alert(1)>";
+  let p = await thread({ messages: [me(1, "go"), cl(2, "ok"), turnRec(3, [{ k: "done", text: evil + " frames", ms: 1000 }], 2000)] });
+  check("a step text is literal", [p.$$("#cMsgs img").length, p.thread().includes(evil)], [0, true]);
+  p = await thread({ busy: true });
+  phase(p, "tool", evil, 1000);
+  check("a phase text is literal", [p.$$("#gThread img").length, txt(p.$("#cStep")).includes(evil)], [0, true]);
+  p.push({ kind: "chats", current: A, chats: [row(A, { state: "queued_pen" })], pen: { holder: { id: "chat:" + B, label: evil }, queue: [] }, running: 1 });
+  phase(p, "pen_wait", "", 1000, { holder: evil, position: 1 });
+  check("a pen holder label is literal", [p.$$("#gThread img").length, txt(p.$("#cStep")).includes(evil)], [0, true]);
+  check("no script errors", p.errors, []);
+}
+
+async function sharedTick() {
+  let p = await thread({ busy: true });
+  phase(p, "thinking", "", 12000);
+  check("before the tick", live(p).right, p.get("ChatsCore.clock(12000)"));
+  p.advance(5000); p.fire(1000);
+  check("the shared 1 s interval moves the clock", live(p).right, p.get("ChatsCore.clock(17000)"));
+  p.click(p.$("#gBack"));
+  p.$("#cTime").textContent = "sentinel"; p.$("#cMsgs").innerHTML = "<i>s</i>";
+  p.advance(5000); p.fire(1000);
+  check("on the list the tick leaves the thread alone", [txt(p.$("#cTime")), p.$("#cMsgs").innerHTML], ["sentinel", "<i>s</i>"]);
+  p = await thread({});
+  p.$("#cTime").textContent = "sentinel";
+  p.fire(1000);
+  check("with no phase the tick leaves it alone", txt(p.$("#cTime")), "sentinel");
+}
+
+async function foldedMinors() {
+  let p = await thread({ busy: true });
+  phase(p, "starting", "", 100);
+  check("starting is quiet at first", live(p).quiet, true);
+  p.advance(250); p.fire(200);
+  check("one re-render at 300 ms, not at the next tick", live(p).quiet, false);
+
+  p = await thread({ messages: [me(1, "go"), turnRec(2, [{ k: "error", text: "Failed", ms: 0 }], 3000, "error")] });
+  p.lastRow({ undo: { after: BTITLE } });
+  check("an error turn may have written: T11 shows", [p.$("#cNote").hidden, txt(p.$("#cNote"))], [false, p.tr("undo_after", { who: BTITLE })]);
+  p.lastRow({ undo: "mine" });
+  check("and T10", txt(p.$("#cNote")), p.tr("undo_mine"));
+  check("an error turn offers no Continue chip", p.$("#cChip").hidden, true);
+
+  p = await thread({ messages: [me(1, "go"), turnRec(2, [], 1000)] });
+  p.ws().close();
+  p.click(p.$("#cChip"));
+  check("Continue with no bridge says so", [p.$("#cToast").classList.contains("on"), txt(p.$("#cToast"))], [true, p.tr("noBridge")]);
+  check("the stop button's label comes from I18N", p.$("#cStop").title, p.tr("stop"));
+}
+
 async function outside() {
   const p = await open({ mode: "bar" });
   p.push(p.say("while closed"), B);
@@ -680,7 +754,7 @@ async function outside() {
 
 (async () => {
   for (const [name, fn] of [["startup", startup], ["navigation", navigation], ["listEvents", listEvents], ["search", search],
-                            ["explicitChat", explicitChat], ["newChat", newChat], ["sendsFromOutside", sendsFromOutside], ["firstRun", firstRun], ["doubleNew", doubleNew], ["listNormal", listNormal], ["holdingAndQueue", holdingAndQueue], ["terminalHolder", terminalHolder], ["skeleton", skeleton], ["emptyAndChips", emptyAndChips], ["findIt", findIt], ["bands", bands], ["foldEarlier", foldEarlier], ["hostileTitle", hostileTitle], ["composerDispatch", composerDispatch], ["restoreOnlyOnTheList", restoreOnlyOnTheList], ["answerKeyHandler", answerKeyHandler], ["liveLine", liveLine], ["reducedMotion", reducedMotion], ["turnRecords", turnRecords], ["doneFooter", doneFooter], ["headerAndMenu", headerAndMenu], ["deletedElsewhere", deletedElsewhere], ["outside", outside]]) {
+                            ["explicitChat", explicitChat], ["newChat", newChat], ["sendsFromOutside", sendsFromOutside], ["firstRun", firstRun], ["doubleNew", doubleNew], ["listNormal", listNormal], ["holdingAndQueue", holdingAndQueue], ["terminalHolder", terminalHolder], ["skeleton", skeleton], ["emptyAndChips", emptyAndChips], ["findIt", findIt], ["bands", bands], ["foldEarlier", foldEarlier], ["hostileTitle", hostileTitle], ["composerDispatch", composerDispatch], ["restoreOnlyOnTheList", restoreOnlyOnTheList], ["answerKeyHandler", answerKeyHandler], ["liveLine", liveLine], ["reducedMotion", reducedMotion], ["turnRecords", turnRecords], ["doneFooter", doneFooter], ["headerAndMenu", headerAndMenu], ["deletedElsewhere", deletedElsewhere], ["confirmDelete", confirmDelete], ["hostileThread", hostileThread], ["sharedTick", sharedTick], ["foldedMinors", foldedMinors], ["outside", outside]]) {
     console.log("\n" + name);
     try { await fn(); } catch (e) { failed++; console.log(" FAIL " + name + " threw: " + (e && e.stack || e)); }
   }
