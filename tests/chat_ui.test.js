@@ -56,7 +56,8 @@ function loadPlugin(opt = {}) {
       async getAsync(k) { if (off === true || off === "get") throw new Error("off"); return store[k]; },
       async setAsync(k, v) { if (off === true || off === "set") throw new Error("off"); store[k] = v; calls.set.push([k, v]); },
     },
-    currentPage: opt.page || { id: "0:1", name: "Page 1", type: "PAGE", selection: opt.selection || [] },
+    currentPage: opt.page || fakePage("0:1", opt.selection || [], opt.tree || []),
+    viewport: { scrollAndZoomIntoView(ns) { calls.zoomed = ns.map((n) => n.id); } },
     on(ev, fn) { (calls.on[ev] = calls.on[ev] || []).push(fn); },
     openExternal(u) { calls.opened.push(u); },
     notify(text, o) { calls.notified.push({ text, o }); if (opt.notifyOff) throw new Error("no notify"); return { cancel() {} }; },
@@ -76,9 +77,22 @@ function loadPlugin(opt = {}) {
   }
   // opt.clock: code.js's own timers run on that fake clock (scripts in an exec keep the real one).
   const c = opt.clock || { setTimeout, clearTimeout, setInterval, clearInterval };
-  const HELPERS = new Function("figma", "__html__", "setTimeout", "clearTimeout", "setInterval", "clearInterval",
-    SRC + "\nreturn HELPERS;")(figma, "<html>", c.setTimeout, c.clearTimeout, c.setInterval, c.clearInterval);
+  // opt.date: a fake clock whose now() is code.js's Date.now() (new Date() stays real).
+  const FakeDate = opt.date ? Object.assign(function (...a) { return new Date(...a); }, { now: () => opt.date.now() }) : Date;
+  const HELPERS = new Function("figma", "__html__", "setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date",
+    SRC + "\nreturn HELPERS;")(figma, "<html>", c.setTimeout, c.clearTimeout, c.setInterval, c.clearInterval, FakeDate);
   return { figma, calls, store, pluginData, HELPERS };
+}
+
+// A page with a node tree, a selection and nodechange listeners. fire() delivers one event to them.
+function fakePage(id, selection, tree) {
+  const handlers = { nodechange: [] };
+  return {
+    id, name: id === "0:1" ? "Page 1" : "Page " + id, type: "PAGE", selection, children: tree, handlers,
+    on(ev, fn) { (handlers[ev] = handlers[ev] || []).push(fn); },
+    off(ev, fn) { handlers[ev] = (handlers[ev] || []).filter((f) => f !== fn); },
+    fire(nodeChanges) { for (const f of [...handlers.nodechange]) f({ nodeChanges }); },
+  };
 }
 
 // A fake clock for code.js timers: tick(ms) moves it on and runs what is due. No real wait.
@@ -90,6 +104,7 @@ function fakeClock() {
     clearTimeout(t) { const i = q.indexOf(t); if (i >= 0) q.splice(i, 1); },
     setInterval() { return 0; },
     clearInterval() {},
+    now() { return now; },
     async tick(ms) {
       now += ms;
       for (;;) {
@@ -625,6 +640,111 @@ async function execTests() {
   check("a message without type does not run code", p.calls.posted.length, n);
 }
 
+// Changes: what an exec did to the open page is reported with the rids of the execs that may own it.
+async function changeTests() {
+  const node = (id, name, kids = []) => ({ id, name, children: kids });
+  const tree = () => [node("1:2", "Frame 12", [node("1:3", "Title")]), node("1:4", "Card")];
+  const clock = fakeClock();
+  const nodes = { "1:2": node("1:2", "Frame 12"), "1:4": node("1:4", "Card") };
+  const p = loadPlugin({ clock, date: clock, tree: tree(), nodes });
+  await tick();
+  const page = p.figma.currentPage;
+  const lastChanges = () => ofType(p, "changes").pop();
+  const cacheOf = async (extra = {}) => {      // names the cache knows, seen through a rename's `from`
+    const ids = ["1:2", "1:3", "1:4"];
+    const out = [];
+    for (const id of ids) {
+      p.calls.posted.length = 0;
+      page.fire([{ type: "PROPERTY_CHANGE", id, node: { id, name: "x" }, properties: ["name"] }]);
+      out.push(lastChanges().items[0].from);
+    }
+    return out;
+  };
+
+  truthy("the listener is on the open page", page.handlers.nodechange.length === 1);
+  check("a rename before any snap has no old name", (page.fire([{ type: "PROPERTY_CHANGE", id: "9:9", node: { id: "9:9", name: "n" }, properties: ["name"] }]), lastChanges().items[0].from), null);
+
+  await send(p, { type: "exec", id: "r0", code: "return 1", snap: true });
+  check("snap caches every name of the page", await cacheOf(), ["Frame 12", "Title", "Card"]);
+
+  // rename: old name from the cache, then the cache follows
+  await clock.tick(5000);
+  p.calls.posted.length = 0;
+  page.fire([{ type: "PROPERTY_CHANGE", id: "1:2", node: { id: "1:2", name: "Settings/Row/Toggle" }, properties: ["name"] }]);
+  check("a rename reports the old and the new name", lastChanges().items[0], { id: "1:2", kind: "rename", from: "x", to: "Settings/Row/Toggle" });
+  page.fire([{ type: "PROPERTY_CHANGE", id: "1:2", node: { id: "1:2", name: "Y" }, properties: ["name"] }]);
+  check("the cache keeps the newest name", lastChanges().items[0].from, "Settings/Row/Toggle");
+
+  // create, delete, edit
+  p.calls.posted.length = 0;
+  page.fire([{ type: "CREATE", id: "5:1", node: { id: "5:1", name: "New" } },
+             { type: "DELETE", id: "1:4", node: { id: "1:4", name: "gone" } },
+             { type: "PROPERTY_CHANGE", id: "1:3", node: { id: "1:3", name: "Title" }, properties: ["fills", "x", "fills"] }]);
+  check("create, delete and edit items", lastChanges().items, [
+    { id: "5:1", kind: "create", from: null, to: "New" },
+    { id: "1:4", kind: "delete", from: "x", to: null },
+    { id: "1:3", kind: "edit", from: "x", to: "Title", props: ["fills", "x"] }]);
+  check("a change by another user is not reported", (p.calls.posted.length = 0, page.fire([{ type: "CREATE", id: "6:1", node: { id: "6:1", name: "r" }, origin: "REMOTE" }]), ofType(p, "changes").length), 0);
+
+  // rids: running execs, and ended ones for one second of the sandbox clock
+  p.calls.posted.length = 0;
+  let open;
+  p.HELPERS.__gate = new Promise((r) => { open = r; });
+  const running = send(p, { type: "exec", id: "r1", code: "await h.__gate; return 1" });
+  page.fire([{ type: "CREATE", id: "7:1", node: { id: "7:1", name: "a" } }]);
+  check("a change during an exec carries its id", lastChanges().rids, ["r1"]);
+  open(); await running;
+  page.fire([{ type: "CREATE", id: "7:2", node: { id: "7:2", name: "b" } }]);
+  check("just after the exec the id is still carried", lastChanges().rids, ["r1"]);
+  await clock.tick(900);
+  page.fire([{ type: "CREATE", id: "7:3", node: { id: "7:3", name: "c" } }]);
+  check("900 ms after, still carried", lastChanges().rids, ["r1"]);
+  await clock.tick(200);
+  page.fire([{ type: "CREATE", id: "7:4", node: { id: "7:4", name: "d" } }]);
+  check("past 1 s the change has no rid", lastChanges().rids, []);
+
+  // a flood: items are capped per message, the count is true
+  p.calls.posted.length = 0;
+  page.fire(Array.from({ length: 1000 }, (_, i) => ({ type: "CREATE", id: "8:" + i, node: { id: "8:" + i, name: "n" + i } })));
+  const flood = lastChanges();
+  check("a flood: n is the true count, items are capped", [flood.n, flood.items.length < flood.n, flood.items.length > 0], [1000, true, true]);
+
+  // the cache is capped
+  const big = Array.from({ length: 20050 }, (_, i) => node("b:" + i, "n" + i));
+  const pb = loadPlugin({ tree: big });
+  await tick();
+  await send(pb, { type: "exec", id: "b", code: "return 1", snap: true });
+  pb.figma.currentPage.fire([{ type: "PROPERTY_CHANGE", id: "b:19999", node: { id: "b:19999", name: "z" }, properties: ["name"] },
+                             { type: "PROPERTY_CHANGE", id: "b:20040", node: { id: "b:20040", name: "z" }, properties: ["name"] }]);
+  check("the name cache stops at 20000 nodes", ofType(pb, "changes").pop().items.map((i) => i.from), ["n19999", null]);
+
+  // another page: the cache and the listener move
+  const other = fakePage("0:2", [], [node("2:1", "Other")]);
+  const old = p.figma.currentPage;
+  p.figma.currentPage = other;
+  for (const f of p.calls.on.currentpagechange) f();
+  check("the old page is not listened to any more", old.handlers.nodechange.length, 0);
+  check("the new page is", other.handlers.nodechange.length, 1);
+  p.calls.posted.length = 0;
+  other.fire([{ type: "PROPERTY_CHANGE", id: "1:2", node: { id: "1:2", name: "q" }, properties: ["name"] }]);
+  check("the cache of the old page is gone", lastChanges().items[0].from, null);
+  check("the page-change handler for the context still runs", p.calls.on.currentpagechange.length >= 2, true);
+
+  // select
+  p.figma.currentPage = page;
+  p.calls.posted.length = 0;
+  await send(p, { type: "select", ids: ["1:2", "9:9", 5] });
+  check("select picks the live nodes", [page.selection.map((n) => n.id), p.calls.zoomed], [["1:2"], ["1:2"]]);
+  check("select answers how many", ofType(p, "selected"), [{ type: "selected", n: 1 }]);
+  await send(p, { type: "select", ids: "nope" });
+  check("a bad select clears nothing and answers 0", ofType(p, "selected").pop(), { type: "selected", n: 0 });
+
+  // ui.html relays snap and select
+  const ui = fs.readFileSync(path.join(ROOT, "plugin", "ui.html"), "utf8");
+  truthy("ui.html passes snap with an exec", /pm\.snap = true/.test(ui));
+  truthy("ui.html passes select down", /msg\.type === "select"[\s\S]{0,200}type: "select", ids: msg\.ids/.test(ui));
+}
+
 // ─── 2. ChatCore in ui.html ───────────────────────────────────────────────
 
 function loadCore() {
@@ -876,7 +996,7 @@ function chatsCoreTests() {
 (async () => {
   for (const [name, fn] of [["window mode", modeTests], ["settings", settingsTests], ["notice", noticeTests], ["last chat", lastChatTests],
                             ["identity", identityTests], ["context", contextTests], ["window", windowTests], ["settings edges", settingsEdgeTests],
-                            ["notice edges", noticeEdgeTests], ["notify", notifyTests], ["messages", miscMessageTests], ["exec", execTests],
+                            ["notice edges", noticeEdgeTests], ["notify", notifyTests], ["messages", miscMessageTests], ["exec", execTests], ["changes", changeTests],
                             ["ChatCore", coreTests], ["ChatsCore", chatsCoreTests], ["slash commands", slashTests]]) {
     try { await fn(); } catch (e) { failed++; console.log(` FAIL  ${name} threw: ${e.stack}`); }
   }

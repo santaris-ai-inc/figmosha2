@@ -1575,6 +1575,13 @@ async function relay() {
   await wait(5);
   check("exec goes to code.js with its timeout", p.of("exec").pop(), { type: "exec", id: "abcdef123456", code: "return 1", timeout: 5000 });
   check("exec sets the busy state on the body", p.d.body.classList.contains("busy"), true);
+  p.bridge({ type: "exec", id: "abcdef123457", code: "return 1", timeout: 5000, snap: true });
+  check("snap rides along with an exec", p.of("exec").pop().snap, true);
+  p.pm({ type: "result", id: "abcdef123457", value: 1 });      // keep the busy state of the checks below
+  p.bridge({ type: "select", ids: ["1:2", "1:3"] });
+  check("select goes to code.js", p.of("select").pop(), { type: "select", ids: ["1:2", "1:3"] });
+  p.pm({ type: "changes", rids: ["r"], items: [], n: 0 });
+  check("changes go up to the bridge", p.sentOf("changes").length, 1);
   p.bridge({ type: "abort", id: "abcdef123456" });
   check("abort goes to code.js", p.of("abort").pop(), { type: "abort", id: "abcdef123456" });
   p.bridge({ type: "commit-undo" });
