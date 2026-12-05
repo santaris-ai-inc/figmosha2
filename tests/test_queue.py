@@ -7,6 +7,7 @@ import json
 
 import bridge
 import chat
+import chats as chats_mod
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 from test_bridge import FakePlugin, make_client, run
@@ -719,7 +720,10 @@ def test_ask_chat_cannot_write_another_file_either(modes):
             r = await post(c, code="other", agent=CHAT1, target="B")
             assert r.status == 403
             await settle()
+            await settle()
             assert b.seen_codes == [] and pen_of("doc-b").state()["holder"] is None
+            assert pen_of("doc-b").state()["queue"] == [] and pen_of("doc-a").state()["holder"] is None
+            assert not bridge.ACTIVE
         await c.close()
     run(go())
 
@@ -736,26 +740,50 @@ def test_turn_over_is_answered_before_the_mode(modes):
     run(go())
 
 
-def test_edit_to_ask_mid_turn_keeps_writing_and_the_pen_until_the_turn_ends(modes):
+@pytest.fixture
+def real_chat(tmp_path, monkeypatch):
+    """A chat with a real stored mode (the index on disk, changed through chat.set_mode) and a real
+    Session; begin_turn copies the stored mode into turn_mode as Session._do_turn does at turn start."""
+    monkeypatch.setattr(chat, "SESSIONS", {})
+    monkeypatch.setattr(chat, "DATA_DIR", tmp_path / "chat-data")
+    monkeypatch.setattr(chat, "_INDEXES", {})
+    monkeypatch.setattr(chat, "on_pen", lambda key, state: None)
+    cid = chat.index("doc-a").create("t")["id"]
+    agent = "chat:" + cid
+    live_chat(agent)
+    s = chat.SESSIONS[("doc-a", cid)] = chat.Session("doc-a", cid)    # turn_mode "edit" until a turn starts
+
+    def begin_turn():
+        s.turn_mode = chats_mod.mode_of(chat.index("doc-a").get(cid))
+
+    async def switch(mode):
+        status, _ = await chat.set_mode("doc-a", cid, mode)
+        assert status == 200
+    return agent, begin_turn, switch
+
+
+def test_edit_to_ask_mid_turn_keeps_writing_and_the_pen_until_the_turn_ends(real_chat):
+    agent, begin_turn, switch = real_chat
+
     async def go():
         c = await make_client()
         async with GatedPlugin(c) as p:
             await hello(p, "A", "doc-a")
-            modes(CHAT1, "edit")                            # turn_mode is fixed at the turn's start
-            job = asyncio.create_task(post(c, code="one", agent=CHAT1))
+            begin_turn()                                    # a turn starts in Edit
+            job = asyncio.create_task(post(c, code="one", agent=agent))
             await until(lambda: len(p.held) == 1, what="first write")
             await p.release()
             assert (await job).status == 200
-            # the designer switches to Ask now: the session keeps the mode this turn started with
-            assert chat.can_write("doc-a", CHAT1) == (True, None)
-            job = asyncio.create_task(post(c, code="two", agent=CHAT1))
-            await until(lambda: len(p.held) == 1, what="second write")
+            await switch("ask")                             # the designer switches while the turn runs
+            assert chats_mod.mode_of(chat.index("doc-a").get(agent[5:])) == "ask"
+            job = asyncio.create_task(post(c, code="two", agent=agent))
+            await until(lambda: len(p.held) == 1, what="second write, same turn")
             await p.release()
             assert (await job).status == 200
-            assert pen_of("doc-a").state()["holder"]["id"] == CHAT1     # kept until the turn ends
-            bridge.pen.get("doc:doc-a").release(CHAT1)
-            modes(CHAT1, "ask")                             # the next turn starts in Ask
-            r = await post(c, code="three", agent=CHAT1)
+            assert pen_of("doc-a").state()["holder"]["id"] == agent     # kept until the turn ends
+            pen_of("doc-a").release(agent)                  # the turn ends
+            begin_turn()                                    # the next turn starts in Ask
+            r = await post(c, code="three", agent=agent)
             assert r.status == 403 and (await r.json())["read_only"] == "ask"
             await settle()
             assert p.seen_codes == ["one", "two"]
@@ -763,17 +791,20 @@ def test_edit_to_ask_mid_turn_keeps_writing_and_the_pen_until_the_turn_ends(mode
     run(go())
 
 
-def test_ask_to_edit_mid_turn_still_refuses_until_the_next_turn(modes):
+def test_ask_to_edit_mid_turn_still_refuses_until_the_next_turn(real_chat):
+    agent, begin_turn, switch = real_chat
+
     async def go():
         c = await make_client()
         async with GatedPlugin(c) as p:
             await hello(p, "A", "doc-a")
-            modes(CHAT1, "ask")
-            assert (await post(c, code="one", agent=CHAT1)).status == 403
-            # switched to Edit during the turn: Session.turn_mode is unchanged, so still refused
-            assert (await post(c, code="two", agent=CHAT1)).status == 403
-            modes(CHAT1, "edit")                            # the next turn
-            job = asyncio.create_task(post(c, code="three", agent=CHAT1))
+            await switch("ask")
+            begin_turn()                                    # a turn starts in Ask
+            assert (await post(c, code="one", agent=agent)).status == 403
+            await switch("edit")                            # switched while the turn runs
+            assert (await post(c, code="two", agent=agent)).status == 403
+            begin_turn()                                    # the next turn starts in Edit
+            job = asyncio.create_task(post(c, code="three", agent=agent))
             await until(lambda: len(p.held) == 1, what="write in the next turn")
             await p.release()
             assert (await job).status == 200

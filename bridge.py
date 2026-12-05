@@ -848,7 +848,7 @@ async def exec_handler(request: web.Request) -> web.Response:
     if keeps and not chat.turn_on(own_doc, cid):
         return _turn_over()
     if is_chat:
-        ok, mode = chat.can_write(own_doc, agent)
+        ok, mode = chat.can_write(agent)
         if not ok:
             return _read_only(mode)
     # Only a chat that keeps the pen has a place in line between tries; every other exec is one-shot.
