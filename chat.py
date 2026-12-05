@@ -1156,11 +1156,11 @@ class Session:
         self._rec_close(now)
         self.rec = None
         end = "stopped" if self.stopping else "error" if error else "done"
-        if end == "stopped":
-            r["steps"].append({"k": "stopped", "text": "", "ms": 0})
-        elif end == "error":
-            r["steps"].append({"k": "error", "text": error.splitlines()[0], "ms": 0})
-        del r["steps"][TURN_STEPS:]
+        last = ({"k": "stopped", "text": "", "ms": 0} if end == "stopped"
+                else {"k": "error", "text": error.splitlines()[0], "ms": 0} if end == "error" else None)
+        if last is not None:
+            del r["steps"][TURN_STEPS - 1:]     # the terminal step always fits: an earlier one makes room
+            r["steps"].append(last)
         return {"steps": r["steps"], "ms": max(0, now - r["t0"]), "end": end}
 
     async def set_stage(self, stage, text=""):

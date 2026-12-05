@@ -2535,6 +2535,20 @@ def test_plugin_manages_chats_over_the_socket(chat_env):
     run(go())
 
 
+def test_chat_new_tells_the_requesting_tab_which_chat_opened(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "dA") as t, Tab(c, "dA") as other:
+                await t.ws.send_str(json.dumps({"type": "chat-new", "title": "one"}))
+                await until(lambda: any(e["kind"] == "opened" for e in t.events), what="opened")
+                f = next(f for f in t.frames if f["event"]["kind"] == "opened")
+                cid = chat.index("dA").current
+                assert f["chat"] == cid and f["event"]["chat"] == cid
+                await until(lambda: "chats" in other.kinds(), what="list on the other tab")
+                assert "opened" not in other.kinds()
+    run(go())
+
+
 def test_pen_label_is_the_chat_title(chat_env):
     ix = chat.index("dP")
     cid = ix.create("")["id"]
@@ -2629,6 +2643,7 @@ ME = {"id": 1, "from": "me", "text": "x"}
 ASK = {"id": 2, "from": "claude", "text": "?", "questions": ["which?"]}
 SAY = {"id": 2, "from": "claude", "text": "ok"}
 BAD = {"id": 3, "from": "system", "text": "boom", "error": True}
+TURN = {"id": 4, "from": "turn", "steps": [], "ms": 0, "end": "done"}
 
 
 @pytest.mark.parametrize("msgs,live,entry,want", [
@@ -2651,12 +2666,28 @@ BAD = {"id": 3, "from": "system", "text": "boom", "error": True}
     ([ME, ASK], _live(), _entry(done_at=10, seen_at=5, ok=True), "needs_you"),     # beats done_unseen
     ([ME, BAD], _live(), _entry(stopped=True), "error"),                           # beats stopped
     ([ME, BAD], _live(), _entry(done_at=10, seen_at=5), "error"),                  # beats done_unseen
+    ([ME, ASK, TURN], _live(), _entry(), "needs_you"),                             # a turn record is no reply
+    ([ME, BAD, TURN], _live(), _entry(), "error"),
     ([ME, ASK], _live(busy=True, holding=True), _entry(), "holding"),              # busy: no needs_you
     ([ME], _live(busy=True, holding=True, slot_wait=True), _entry(), "holding"),   # beats the waits
     ([ME], _live(busy=True, pen_wait=True, slot_wait=True), _entry(), "queued_pen"),
 ])
 def test_state_of(msgs, live, entry, want):
     assert chats.state_of(entry, msgs, live) == want
+
+
+def test_a_full_turn_record_keeps_its_terminal_step(chat_env):
+    s = chat.session("dT", chat.index("dT").create("")["id"])
+    for end, stopping in (("stopped", True), ("error", False)):
+        s._rec_start()
+        for i in range(chat.TURN_STEPS + 5):
+            s._rec_add({"k": "done", "text": f"s{i}", "ms": 0})
+        s.stopping = stopping
+        rec = s._rec_finish("boom\nmore" if end == "error" else None)
+        assert rec["end"] == end
+        assert len(rec["steps"]) == chat.TURN_STEPS
+        assert rec["steps"][-1]["k"] == end
+        assert rec["steps"][0]["text"] == "s0"
 
 
 def run_for(coro, seconds=30):
