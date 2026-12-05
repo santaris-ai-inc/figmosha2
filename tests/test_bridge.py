@@ -84,6 +84,29 @@ async def make_client():
     return client
 
 
+# ─── fonts ────────────────────────────────────────────────────────────────
+
+def test_fonts_are_served_to_the_plugin():
+    async def go():
+        c = await make_client()
+        r = await c.get("/fonts/Geist-Variable.woff2")
+        assert r.status == 200
+        assert r.headers["Content-Type"] == "font/woff2"
+        assert "max-age" in r.headers["Cache-Control"]
+        assert (await r.read()).startswith(b"wOF2")
+        await c.close()
+    run(go())
+
+
+def test_fonts_route_refuses_other_paths():
+    async def go():
+        c = await make_client()
+        for path in ("/fonts/..%2Fbridge.py", "/fonts/x.ttf", "/fonts/OFL.txt", "/fonts/Missing.woff2"):
+            assert (await c.get(path)).status == 404, path
+        await c.close()
+    run(go())
+
+
 # ─── guard ────────────────────────────────────────────────────────────────
 
 def test_local_request_allowed():
@@ -1143,8 +1166,8 @@ class ChatTab(FakePlugin):
 
 
 def test_chat_load_answers_with_a_history_event(monkeypatch):
-    monkeypatch.setattr(chat, "state", lambda doc, lang=None: {
-        "messages": [{"role": "user", "text": "Привіт"}], "busy": True,
+    monkeypatch.setattr(chat, "load", lambda doc, lang=None, cid=None: {
+        "chat": "c00000001", "messages": [{"role": "user", "text": "Привіт"}], "busy": True,
         "activity": "читаю файл", "commands": ["/help"], "session": "s1", "lang": "uk"})
 
     async def go():
@@ -1157,7 +1180,7 @@ def test_chat_load_answers_with_a_history_event(monkeypatch):
             assert msg["doc"] == "docChat"
             assert msg["event"] == {"kind": "history",
                                     "messages": [{"role": "user", "text": "Привіт"}],
-                                    "busy": True, "activity": "читаю файл",
+                                    "busy": True, "activity": "читаю файл", "phase": None, "ctx": None,
                                     "commands": ["/help"], "lang": "uk"}
         await c.close()
     run(go())
@@ -1174,7 +1197,22 @@ def test_chat_send_refused_by_chat_is_reported_to_the_window(monkeypatch):
             await hello(t, "F", "docChat")
             await t.ws.send_str(json.dumps({"type": "chat-send", "text": ""}))
             await asyncio.sleep(0.1)
-            assert t.chat_events() == [{"kind": "refused", "error": "empty message"}]
+            assert t.chat_events() == [{"kind": "refused", "error": "empty message", "for": "chat-send"}]
+        await c.close()
+    run(go())
+
+
+def test_a_refusal_names_its_request_and_chat():
+    async def go():
+        c = await make_client()
+        async with ChatTab(c) as t:
+            await hello(t, "F", "docChat")
+            await t.ws.send_str(json.dumps({"type": "chat-seen", "chat": "c0nosuchx"}))
+            await t.ws.send_str(json.dumps({"type": "chat-stop", "chat": "c0nosuchx"}))
+            await asyncio.sleep(0.1)
+            msgs = [m for m in t.received if m.get("type") == "chat"]
+            assert [(m["event"]["kind"], m["event"]["for"], m["chat"]) for m in msgs] == [
+                ("refused", "chat-seen", "c0nosuchx"), ("refused", "chat-stop", "c0nosuchx")]
         await c.close()
     run(go())
 
@@ -1202,7 +1240,7 @@ def test_chat_send_accepted_sends_no_refusal(monkeypatch):
 def test_chat_stop_goes_to_that_document(monkeypatch):
     stopped = []
 
-    async def fake_stop(doc):
+    async def fake_stop(doc, cid=None):
         stopped.append(doc)
     monkeypatch.setattr(chat, "stop", fake_stop)
 
@@ -1598,9 +1636,9 @@ def test_bridge_idle_follows_the_queue_holder():
 
 
 def test_bridge_idle_follows_busy_chat_sessions(monkeypatch):
-    monkeypatch.setitem(chat.SESSIONS, "doc-a", types.SimpleNamespace(busy=False))
+    monkeypatch.setitem(chat.SESSIONS, ("doc-a", "c1"), types.SimpleNamespace(busy=False))
     assert bridge.bridge_idle() is True
-    monkeypatch.setitem(chat.SESSIONS, "doc-b", types.SimpleNamespace(busy=True))
+    monkeypatch.setitem(chat.SESSIONS, ("doc-b", "c1"), types.SimpleNamespace(busy=True))
     assert bridge.bridge_idle() is False
 
 
@@ -1906,6 +1944,9 @@ def test_bridge_is_busy_while_a_chat_message_is_being_stored(monkeypatch):
         def t(self, key, **kw):
             return key
 
+        async def replace_pending(self):
+            pass
+
         async def add(self, *a, **kw):
             await self.gate.wait()
             return {"id": 1}
@@ -1913,7 +1954,7 @@ def test_bridge_is_busy_while_a_chat_message_is_being_stored(monkeypatch):
 
     async def go():
         s = Slow()
-        monkeypatch.setattr(chat, "session", lambda doc: s)
+        monkeypatch.setattr(chat, "session", lambda doc, cid=None: s)
         task = asyncio.create_task(chat.send("doc1", {"text": "hi"}))
         await asyncio.sleep(0.01)
         during = bridge.bridge_idle()

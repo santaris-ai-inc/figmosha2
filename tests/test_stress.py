@@ -245,7 +245,7 @@ def test_chaos_mix_leaves_no_leaked_lock():
                 if kind in ("write", "impatient", "hangup") and res.status == 200:
                     ok_writes += 1
                 if kind == "impatient" and res.status == 503:
-                    assert "file busy" in (await res.json())["error"]
+                    assert "busy" in (await res.json())["error"]
             impatient_ran = [t for t in p.ran if t and t.startswith("i")]
             busy = sum(1 for k, r in zip(kinds, results)
                        if k == "impatient" and not isinstance(r, BaseException) and r.status == 503)

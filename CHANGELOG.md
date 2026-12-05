@@ -10,6 +10,62 @@ code it started with, so new helpers won't exist until you do. If
 
 ## [Unreleased]
 
+### Added
+
+- **A mode and a thinking level per chat.** `chats` rows carry `mode` (`edit`, `plan` or `ask`; a new chat takes the mode of the last used one) and `level` (`null`, `fast` or `deep`). Set them with the `chat-mode` socket message or `POST /chat/mode {doc, chat, mode?, level?}` (a bad value is a 400). `plan` and `ask` add a read-only sentence to the system prompt and restart Claude with `--resume`; `fast` runs Sonnet at low effort, `deep` Opus at high effort (Codex: its default model at low or high). `null` keeps the general settings. A change during a turn waits for the next one.
+- **Ask and unapproved Plan chats can only read.** A non-`parallel` exec from a chat whose turn runs in `ask` mode, or in `plan` mode before the plan is approved, is refused with HTTP 403 `{ok: false, read_only: "ask"|"plan", error}` ("...it can only read. Use --parallel to read; ask the designer to switch to Edit to change the file."). Nothing runs and the pen is not touched. The chat's own mode applies on any file it targets, as the turn started it; terminals and `parallel` reads are never limited.
+- **Plans and the approve / redo gate.** In Plan mode the agent ends with a ```` ```plan ```` block (one step per line, at most 12; numbers and bullets are dropped). The message is stored with `plan: [str]` and `plan_state: "pending"`; a newer plan, feedback (a plain `chat-send`, not an answer to a question) or a redo turns older pending ones into `"replaced"`. `chat-plan {chat, msg, action: "approve"|"redo"}` over the socket, or `POST /chat/plan {doc, chat, msg, action}`, answers 400 for a bad request and 409 `{ok: false, error: "plan is not pending"}` when `msg` is not the chat's newest pending plan or the chat is busy. An approval stores a `me` message with `plan_of` and starts the one turn that may write (`Session.plan_ok`); its turn record gets a `plan` step. The agent is asked to write `▸ i/N` before each step: the line is removed from the text, and the `phase` event, `history`'s phase and the `chats` row carry `step: [i, N]` (row `step` is `null` when idle or unknown). A plan block outside an unapproved Plan turn is hidden and makes no gate.
+- **Changes per turn, and a catch for read-only chats that write.** The plugin watches node changes on the open page (names cached for up to 20 000 nodes) and the bridge credits each change to the chat exec that made it, within 1 s of the exec ending. Every turn record now carries `changes` (`n`, up to 50 `items`, `page_only: true`) and an `edit` step. An Ask chat, or a Plan chat before approval, whose read-only exec is followed by changes is stopped, with a `read_only_wrote` system message. A chat's first write of each hold of the pen asks the plugin to rebuild its name cache (`snap`), and a `select` message selects nodes by id. Re-run the plugin.
+- **Context use per chat.** Each Claude chat has `ctx`, 0-100: `round(100 * (input + cache_read + cache_creation tokens) / window)` of the last main-agent assistant message (a subagent's messages are ignored). The window is the largest `contextWindow` in the last `result`'s `modelUsage`, 200 000 until then. A `{kind: "ctx", pct}` event goes to the chat's tabs when the value changes; `history` and each `chats` row carry `ctx`, kept in the chat's index entry at turn end (`null` when unknown, always for Codex).
+- **Mode menu, plan gate, changes card and context meter in the plugin.** The composer's mode button opens a menu of the three modes and the two thinking levels (Codex shows its default model and effort); ⇧Tab cycles Edit, Plan, Ask; a row's ⋯ menu has Change mode too. A pending plan is the gate (Approve, Feedback, Rewrite), then folds to one line; a chat with a pending plan is `needs_you` (`chats.state_of`). A turn that changed layers draws a card of up to six changes with Select on canvas, and a View changes chip. The header shows a ten-cell context meter (hidden for Codex), the live step of an approved plan, and what a read-only chat did when it wrote. Held offline text comes back to the composer when its chat is opened while the bridge is away, is dropped when the chat is deleted, and leaves the queue only after the send worked.
+
+- **Text typed while the bridge is away is held and sent on reconnect.** The composer's plain text (not an answer, a button or a photo) is kept by the plugin with a toast, and goes to the chat it was typed for once the bridge is back and that chat is loaded (from the list, to a new chat). The `history` event and `GET /chat` carry the current `phase`, so a chat opened while it waits for the pen shows who holds it; a `refused` event names the request it answers (`for`), and the chats list reaches the tabs at most every 250 ms during a burst of tool calls.
+- **Error notes, the lost-bridge line, the mini bar and `figma.notify`.** An error message is drawn by its `kind`: a usage limit shows a red band with the reset time (and, on the list, that waiting chats will not run) and the Continue chip; a crash shows its exit code with a folded log and Run again; a missing login shows `$ claude /login` and Send again; a lost session is a gray note. A bridge lost in the middle of a turn turns the live line into `✕ connection lost · localhost:8787 [retry in 2s]` with a band; it clears on reconnect. The collapsed plugin (220×28) shows `Figmosha`, a glyph and one line, and a click opens the chat that needs the designer (the list when several do, else the chat opened last). A chat that becomes done, needs you or fails while the plugin is the bar raises one `figma.notify` with an Open button. `chats` rows of a chat in error carry `err: {kind, until}`.
+
+- **Pill composer, numbered questions, confirm cards and the peek.** The composer is a pill: `+` (selection, photo, workflows, project context), the box, a disabled mode button and a round send button that turns into Stop while the agent works (and a spinner while it stops). A key-hint line follows the phase; `Esc Esc` stops, `⌘Enter` stops and then sends, and a message sent while a turn runs shows as a queued chip until the agent takes it. A question card says who asks (`◷ Claude hỏi · 1/3`), numbers its options (keys 1-4, `Esc` lets Claude choose) and keeps the answered card as a record. The agent names options with `Question? | A | B — reason | C` in the `questions` block; stored questions stay plain strings unless options were given (then `{q, opts: [{t, why}]}`), and `ask.opts` of a row comes from them first. Another chat that needs the designer peeks above the composer (keys 1/2 answer it). Every list row has a `⋯` menu with Rename (in place) and Delete (two clicks).
+- **The chat screen shows what the agent does.** Each turn is a group of step rows (from 4 steps an older turn folds into "N steps") and a footer with the turn's own time; the live line follows the phase (thinking, tool, pen wait with a See link, stopping, a long-run warning) and the reply streams in with a cursor. The header renames in place and has a small menu (Rename, Delete chat); a finished turn offers Continue and says what `⌘Z` will undo, or who edited after it. A chat deleted in another window sends the thread back to the list.
+- **The chat list is an agent board.** Rows show a state glyph, the title, a mono sub line and the time; the first chat that needs the designer shows its question with two numbered answers (click, or key 1/2). Pen holders that are not chats of the file show as a terminal line, a lost bridge, a full set of slots and an old plugin build get a band, an empty file shows chips for the project's workflows, and from 6 chats there is a search (`⌘K`) that can also look inside the chats opened this session. `chats` rows carry `sub` and `ask`. Texts sent from the list while the new chat is on its way are kept and sent in order; if `opened` never comes they go back to the composer.
+- **Chat list and thread in the plugin.** The plugin opens on the file's chats (grouped by what needs the designer first) and a row opens its thread; a message sent from the list starts a new chat. After `chat-new` the bridge sends the asking tab `opened` with the new chat's id, and `chat-list` also answers with the agent settings. A plugin closed on a thread reopens it within 10 minutes. A turn record keeps its final `stopped` or `error` step even when it already has 40 steps.
+- **Turn records and error kinds in chats.** Each agent turn ends with a `turn` message (its steps, time and how it ended); error messages carry a `kind` (and a limit's reset time as `until`). The bridge serves the Geist fonts at `GET /fonts/{name}`.
+- **Several chats in one file, one agent session each.** Every chat has its own history and
+  its own agent process; chats are made, renamed, deleted and marked seen over HTTP
+  (`/chat/new`, `/chat/rename`, `/chat/delete`, `/chat/seen`, `/chat/list`) and the socket.
+  A missing `chat` means the file's current chat, so older callers keep working.
+- **The pen: one writer per file.** An exec without `--parallel` goes through the file's pen. A
+  chat keeps the pen for its whole turn; a terminal agent keeps it for one exec. A caller waits for
+  the pen up to its `queue_timeout` (a chat in tries of at most 75 s) and gets 503 `pen busy` only
+  when that runs out (nothing ran; send it again to keep the place in line). A chat agent that
+  waited and then got the pen gets 409 `pen: granted` (the file changed meanwhile, re-read and
+  send again); a terminal that waited simply runs. `/status` and `targets` show the holder and
+  the line. See AGENTS.md.
+- **A chat's pen is its own file's, and its turn's.** An exec by a chat on another file is
+  one-shot like a terminal's. A chat exec outside a running turn (stopped, finished, deleted) is
+  refused with 409 "This chat's turn is over: nothing ran." and never takes the pen; Stop and
+  delete now end the agent's whole process group, Bash children included, and `/clear` frees a
+  pen held by a chat with no turn. Two concurrent execs of one chat share one wait instead of
+  cancelling each other. A terminal exec that wrote sends `commit-undo` when it gives the pen back.
+- **At most 3 chats run at once** in a file; the next ones wait for a slot.
+- **Chat states and turn phases.** Live events `chats` (the list with each chat's state, phase
+  and undo, the pen and the number running) and `phase` (what the turn is doing, and who it
+  waits behind). See docs/CHAT.md, Live events.
+- **One undo step per turn.** After a turn that held the pen the bridge sends `commit-undo`,
+  and the plugin calls `figma.commitUndo()`, so one Cmd+Z takes back one turn.
+
+### Fixed
+
+- **An approved plan stays approved.** Approving switches the chat to Edit mode (also from Ask), so an answer, "continue", a rerun or a queued message after it can write instead of getting a read-only 403.
+- **A read-only violation no longer blames the wrong chat or drops your queue.** No violation is reported while a write exec on the same file ran in the last 5 seconds; a stop for a violation keeps the queued messages, and the turn's record counts the same layers as the note, so you can select them before pressing ⌘Z.
+- **The bridge no longer keeps every finished exec in memory** (the recent-exec list is pruned after each exec).
+- **English layer counts** read "1 layer" and "N layers"; a chat with a plan waiting for approval is always marked as needing you; the changes card shows a rename with an unknown old name as one line; "Allow editing" shows only on the newest read-only note.
+
+### Changed
+
+- **Chat UI v4.** The plugin chat has the v4 look: two screens (the list and the thread), a pill
+  composer, step rows, the new mini bar, Geist and Geist Mono, light and dark. There is no Undo button
+  (the plugin API has no undo command): the thread says what `⌘Z` will undo.
+- **The history moves to `history/<doc>/`**, one folder per file with an index and one file per
+  chat. The old single history is migrated once and is never dropped.
+
 ## [2.9.0] — 2026-12-01
 
 ### Added

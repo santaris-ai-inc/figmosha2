@@ -7,7 +7,7 @@ figma.showUI(__html__, { width: 220, height: 28, title: "Figmosha", themeColors:
 // disk and asks for a re-Run when they differ, because a running plugin keeps
 // the code it started with. Bump it on every change to plugin/ —
 // python3 tools/bump_plugin.py does it (or the tools/pre-commit hook).
-const PLUGIN_VERSION = "2026-12-01.7";
+const PLUGIN_VERSION = "2026-12-05.17";
 
 // Tell the UI which file we're in, so it can register this connection with the
 // bridge by name (figma.root.name). The bridge routes --target by that name.
@@ -97,6 +97,7 @@ try {
   if (typeof figma.on === "function") {
     figma.on("selectionchange", postContext);
     figma.on("currentpagechange", postContext);
+    figma.on("currentpagechange", rebindChanges);
   }
 } catch (e) { /* old Figma */ }
 
@@ -273,6 +274,28 @@ async function setUiMode(mode, store) {
   }
   figma.ui.postMessage({ type: "ui-mode", mode });
 }
+// A chat that finishes while the plugin is the thin bar: one toast, 4 s, with a button that opens
+// the chat window and tells the UI which chat. The UI decides when (once per chat state change).
+const OPEN_LABEL = { uk: "Відкрити", en: "Open", vi: "Mở" };
+const NOTIFY_MAX = 120;
+function notifyChat(msg) {
+  if (uiMode !== "bar" || typeof figma.notify !== "function") return;
+  const chat = typeof msg.chat === "string" && CHAT_ID.test(msg.chat) ? msg.chat : null;
+  const text = typeof msg.text === "string" ? msg.text.replace(/\s+/g, " ").trim().slice(0, NOTIFY_MAX) : "";
+  if (!chat || !text) return;
+  try {
+    figma.notify(text, {
+      timeout: 4000,
+      button: {
+        text: OPEN_LABEL[uiLang] || OPEN_LABEL.uk,
+        // A plain function: a returned Promise would make Figma think the toast should stay open.
+        action: () => {
+          setUiMode("chat").then(() => figma.ui.postMessage({ type: "open-chat", chat })).catch(() => {});
+        },
+      },
+    });
+  } catch (e) { /* notify off: the bar still shows it */ }
+}
 // Welcome screen: shown once per Figma FILE, so the flag lives in the file
 // (figma.root pluginData, like figmosha-doc), not in clientStorage. Any
 // non-empty value means seen. If the flag can not be read, it is not shown.
@@ -343,6 +366,31 @@ async function skipNotice(kind, version) {
   try { await figma.clientStorage.setAsync(SKIP_KEY, s); } catch (e) { /* storage off */ }
 }
 postSkips();
+
+// The chat that was open in each file, and when it was last seen open. The UI tells every change
+// (a thread opens, the list shows) and repeats it once a minute while a thread is open, so `at` is
+// about when the plugin closed. A run within REOPEN_MS of it opens that chat again; later, the list.
+const LAST_CHAT_KEY = "figmosha-last-chat";
+const REOPEN_MS = 10 * 60 * 1000;
+const CHAT_ID = /^c[0-9a-f]{8}$/;
+async function readLastChats() {
+  let all = null;
+  try { all = await figma.clientStorage.getAsync(LAST_CHAT_KEY); } catch (e) { /* storage off */ }
+  return all && typeof all === "object" ? all : {};
+}
+async function setLastChat(chat) {
+  const doc = docSignature();
+  if (!doc) return;
+  const all = await readLastChats(), now = Date.now();
+  if (typeof chat === "string" && CHAT_ID.test(chat)) all[doc] = { chat, at: now }; else delete all[doc];
+  for (const k of Object.keys(all)) if (!all[k] || !(now - all[k].at < 24 * 3600 * 1000)) delete all[k];
+  try { await figma.clientStorage.setAsync(LAST_CHAT_KEY, all); } catch (e) { /* storage off */ }
+}
+async function postLastChat() {
+  const e = (await readLastChats())[docSignature()];
+  const fresh = e && CHAT_ID.test(e.chat) && Date.now() - e.at < REOPEN_MS;
+  figma.ui.postMessage({ type: "chat-last", chat: fresh ? e.chat : null });
+}
 
 // ─── project context (docs/PROJECT.md) ───────────────────────────────────
 // Shared with everyone who opens the file: shared plugin data on the document,
@@ -843,6 +891,119 @@ const HELPERS = {
 
 // ──────────────────────────────────────────────────────────────────────────
 
+// ── Change tracking: what each exec changed on the open page ──
+// A `nodechange` event reaches the sandbox after the script that caused it has ended, so an
+// item is credited to the execs running now or ended within CHANGE_WINDOW_MS (sandbox clock).
+// The bridge decides which of those rids owns it (docs/CHAT.md). Only the open page is watched.
+const NAME_CAP = 20000;          // nodes of the open page whose names are cached
+const CHANGE_WINDOW_MS = 1000;
+const CHANGE_ITEMS_MAX = 200;    // items per message; `n` always carries the true count
+const NAMES = new Map();         // node id -> name, for the old name of a rename or a delete
+const RUNNING = new Set();       // rids of the execs now running
+const ENDED = [];                // {rid, at} of the execs that ended within the window
+let watchedPage = null;
+
+function snapNames() {
+  NAMES.clear();
+  const stack = [figma.currentPage];
+  while (stack.length && NAMES.size < NAME_CAP) {
+    const node = stack.pop();
+    const kids = node && node.children;
+    if (!kids) continue;
+    for (let i = 0; i < kids.length && NAMES.size < NAME_CAP; i++) {
+      NAMES.set(kids[i].id, kids[i].name);
+      stack.push(kids[i]);
+    }
+  }
+}
+
+// A new id is refused at the cap; one already cached still follows its renames.
+function cacheName(id, name) {
+  if (NAMES.has(id) || NAMES.size < NAME_CAP) NAMES.set(id, name);
+}
+
+function changeRids() {
+  const now = Date.now();
+  while (ENDED.length && now - ENDED[0].at > CHANGE_WINDOW_MS) ENDED.shift();
+  return [...ENDED.map((e) => e.rid), ...RUNNING].filter((r, i, a) => a.indexOf(r) === i);
+}
+
+function onNodeChange(ev) {
+  const changes = (ev && ev.nodeChanges) || [];
+  const items = [];
+  const edits = new Map();       // node id -> its edit item (one per node per event)
+  let n = 0;
+  for (const c of changes) {
+    if (!c || c.origin === "REMOTE") continue;
+    const id = String(c.id);
+    const node = c.node;
+    if (c.type === "CREATE") {
+      cacheName(id, node && node.name);
+      n++; items.length < CHANGE_ITEMS_MAX && items.push({ id, kind: "create", from: null, to: node ? node.name : null });
+    } else if (c.type === "DELETE") {
+      const from = NAMES.has(id) ? NAMES.get(id) : null;
+      NAMES.delete(id);
+      n++; items.length < CHANGE_ITEMS_MAX && items.push({ id, kind: "delete", from, to: null });
+    } else if (c.type === "PROPERTY_CHANGE") {
+      const props = (c.properties || []).map(String);
+      if (props.includes("name")) {
+        const from = NAMES.has(id) ? NAMES.get(id) : null;
+        const to = node ? node.name : null;
+        cacheName(id, to);
+        n++; items.length < CHANGE_ITEMS_MAX && items.push({ id, kind: "rename", from, to });
+      }
+      const rest = props.filter((p) => p !== "name");
+      if (rest.length) {
+        let e = edits.get(id);
+        if (!e) {
+          e = { id, kind: "edit", from: NAMES.has(id) ? NAMES.get(id) : null, to: node ? node.name : null, props: [] };
+          edits.set(id, e);
+          n++; items.length < CHANGE_ITEMS_MAX && items.push(e);
+        }
+        for (const p of rest) if (!e.props.includes(p)) e.props.push(p);
+      }
+    }
+  }
+  if (!n) return;
+  figma.ui.postMessage({ type: "changes", rids: changeRids(), items, n });
+}
+
+function bindChanges() {
+  try {
+    const page = figma.currentPage;
+    if (page === watchedPage || !page || typeof page.on !== "function") return;
+    if (watchedPage && typeof watchedPage.off === "function") watchedPage.off("nodechange", onNodeChange);
+    watchedPage = page;
+    page.on("nodechange", onNodeChange);
+  } catch (e) { /* a page that cannot be watched: no changes, never a failed plugin */ }
+}
+
+// The open page changed: its names are another set, and the listener moves with it.
+function rebindChanges() {
+  NAMES.clear();
+  bindChanges();
+}
+
+bindChanges();
+
+// The bridge asks to select what an agent changed: the nodes still on the canvas, brought into view.
+async function selectNodes(ids) {
+  const found = [];
+  for (const id of (Array.isArray(ids) ? ids : []).slice(0, 100)) {
+    try {
+      const node = typeof id === "string" ? await figma.getNodeByIdAsync(id) : null;
+      if (node && !node.removed) found.push(node);
+    } catch (e) { /* gone */ }
+  }
+  let n = 0;
+  try {
+    figma.currentPage.selection = found;
+    n = figma.currentPage.selection.length;
+    if (n && figma.viewport) figma.viewport.scrollAndZoomIntoView(figma.currentPage.selection);
+  } catch (e) { /* a node on another page cannot be selected here */ }
+  figma.ui.postMessage({ type: "selected", n });
+}
+
 // Ids the bridge gave up waiting for. A running script cannot be killed, so
 // cancellation is cooperative: long loops call h.ck() and bail out.
 const ABORTED = new Set();
@@ -879,6 +1040,9 @@ figma.ui.onmessage = async (msg) => {
   }
   if (msg.type === "ui-mode") { await setUiMode(msg.mode, true); return; }
   if (msg.type === "settings") { await setSettings(msg); return; }
+  if (msg.type === "notify") { notifyChat(msg); return; }
+  if (msg.type === "chat-view") { await setLastChat(msg.chat); return; }
+  if (msg.type === "chat-last-get") { await postLastChat(); return; }
   if (msg.type === "welcome-done") { welcomeDone(); return; }
   if (msg.type === "onboarding-done") { await onboardingDone(); return; }
   if (msg.type === "resize") { await setChatSize(msg); return; }
@@ -894,8 +1058,16 @@ figma.ui.onmessage = async (msg) => {
     if (msg.id) ABORTED.add(msg.id);
     return;
   }
+  if (msg.type === "select") { await selectNodes(msg.ids); return; }
+  if (msg.type === "commit-undo") {
+    // The pen changed hands: what the finished turn wrote becomes one undo step.
+    try { figma.commitUndo(); } catch (e) {}
+    return;
+  }
   if (msg.type !== "exec") return;
   const { id, code } = msg;
+  if (msg.snap === true) { try { snapNames(); } catch (e) { NAMES.clear(); } }
+  RUNNING.add(id);
   // When the bridge gives up on this run. Checked by h.ck() against the
   // sandbox's own clock, because the bridge's `abort` message can't get in
   // while a loop only awaits Figma APIs: those promises settle as microtasks,
@@ -957,6 +1129,8 @@ figma.ui.onmessage = async (msg) => {
       stack: (e && e.stack) || null,
     });
   } finally {
+    RUNNING.delete(id);
+    ENDED.push({ rid: id, at: Date.now() });
     CURRENT_PRINT = () => {};
     try { postProject(false); } catch (e) { /* never fail an exec over this */ }
   }

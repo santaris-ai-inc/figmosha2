@@ -96,14 +96,20 @@ async function open({ ro = true, welcome, history = [msg(1, "claude", "Прив�
   Object.defineProperty(w, "innerHeight", { value: 560, configurable: true });
   const pm = (m) => w.dispatchEvent(new w.MessageEvent("message", { data: { pluginMessage: m } }));
   const ws = () => sockets[sockets.length - 1];
-  const push = (event) => ws().onmessage({ data: JSON.stringify({ type: "chat", doc: DOC, event }) });
+  const CHAT = "c1aaaaaaa";
+  const push = (event) => ws().onmessage({ data: JSON.stringify({ type: "chat", doc: DOC, chat: event.kind === "chats" ? undefined : CHAT, event }) });
   await wait(20);
   pm({ type: "identity", name: "Banner", docSig: DOC });
   pm({ type: "settings", scale: 1, theme: "system", lang: "uk" });
   if (welcome !== undefined) pm({ type: "welcome", show: welcome });
   pm({ type: "ui-mode", mode: "chat" });
   await wait();
-  if (ws()) push({ kind: "history", busy: false, activity: [], messages: history });
+  if (ws()) {   // the plugin opens on the list; the designer opens the file's one chat
+    push({ kind: "chats", current: CHAT, chats: [{ id: CHAT, title: "Banner work", updated: 1700000000, state: "idle", phase: null, undo: null }], pen: null, running: 0 });
+    await wait();
+    d.querySelector(`.grow[data-id="${CHAT}"]`).click();
+    push({ kind: "history", busy: false, activity: [], messages: history });
+  }
   await wait();
   const $ = (q) => d.querySelector(q);
   const rail = (id) => d.querySelector(`.sbar[data-for="${id}"]`);

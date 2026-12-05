@@ -103,7 +103,8 @@ Imported by `bridge.py`; `build_app()` adds its routes and runs
 
 Settings (tests override them):
 
-- `DATA_DIR` — `sessions.json` ({doc: session_id}), `history/<doc>.json`, `uploads/`,
+- `DATA_DIR` — `sessions.json` ({"<doc>:<chat>": session_id}), `history/<doc>/index.json` and
+  `history/<doc>/<chat>.json` (see `chats.py`), `uploads/`,
   `commands.json` (Claude's slash commands, one list for all files)
 - `CLAUDE_CMD` — default `["claude"]` (`FIGMOSHA_CLAUDE`)
 - `CODEX_CMD` — default `["codex"]` (`FIGMOSHA_CODEX`)
@@ -111,7 +112,10 @@ Settings (tests override them):
 - `WORKDIR` — default the repo folder
 - `STOP_GRACE` — seconds to wait after an interrupt before killing the process
 - `HISTORY_LIMIT` — messages kept per file (memory and disk)
-- `SESSIONS` — {doc: Session}; a Session has `.proc` and `.busy`
+- `SESSIONS` — {(doc, chat): Session}; a Session has `.chat`, `.agent` (`chat:<id>`, the
+  `FIGMOSHA_AGENT` of its process), `.proc` and `.busy`. One agent process per chat.
+- `index(doc)` — the file's `chats.Index`, one live instance per file; `session(doc, cid=None)`;
+  `label_of(doc, who)` — a chat's title for the pen, else the id
 
 Functions:
 
@@ -119,6 +123,8 @@ Functions:
 - `async shutdown()` — end every Claude process
 - `parse_reply(text) -> (clean_text, actions, questions)` — takes out fenced
   ` ```actions ` and ` ```questions ` blocks, one item per line; at most 4 actions
+  (a question line may be `Question? | A | B — reason | C`: two to four options, stored as
+  `{q, opts: [{t, why}]}`; any other line stays a plain string)
 - `activity_line(tool_use) -> str` — Bash: its description, else `Bash: <cmd>`;
   file tools: `<Tool> <basename>`; anything else: the tool name; at most 120 chars
 
@@ -130,13 +136,25 @@ else 400.
 
 | route | body / query | answer |
 |---|---|---|
-| `GET /chat?doc=` | | `{ok, doc, messages, busy, activity, session, commands, lang, providers, settings, models}` |
+| `GET /chat?doc=&chat=` | | `{ok, doc, chat, messages, busy, activity, phase, session, commands, lang, providers, settings, models}` (`phase` is the current phase event, null when no turn runs) |
 | `GET /chat/settings` | | `{ok, providers, settings, models}` |
 | `POST /chat/settings` | `{provider?, model?, effort?}` | the same shape; 400 with `error` on a bad value. Every tab gets a `settings` event |
 | `POST /chat/recheck` | | look for the agents again; the same shape; every tab gets a `settings` event |
-| `POST /chat/send` | `{doc, text, images?, quote?, answer?, lang?, context?}` | `{ok, id}`; 400 if no text and no image |
-| `POST /chat/stop` | `{doc}` | `{ok}`; harmless when idle |
+| `GET /chat/list?doc=` | | `{ok, current, chats}`, `chats` being the rows of the `chats` event (`{id, title, updated, state, phase, undo, sub, ask, mode, level, plan, ctx, step, err?}`, see Live events; `err` only on a row in `error`), in the file's order |
+| `POST /chat/new` | `{doc, title?}` | `{ok, chat, current, chats}`; the new chat becomes current |
+| `POST /chat/rename` | `{doc, chat, title}` | `{ok, current, chats}` |
+| `POST /chat/delete` | `{doc, chat}` | stops a busy chat first, removes its history and session; `{ok, current, chats}` |
+| `POST /chat/seen` | `{doc, chat}` | sets `seen_at`; `{ok, current, chats}` |
+| `POST /chat/mode` | `{doc, chat, mode?, level?}` | `{ok, current, chats}`; 400 on a bad `mode` (`edit`, `plan`, `ask`) or `level` (`null`, `fast`, `deep`). See Modes |
+| `POST /chat/plan` | `{doc, chat, msg, action}` | `action` is `approve` or `redo`; `{ok, id, current, chats}`; 400 on a bad request, 409 `plan is not pending`. See Plans |
+| `POST /chat/send` | `{doc, chat?, text, images?, quote?, answer?, lang?, context?}` | `{ok, id}`; 400 if no text and no image |
+| `POST /chat/stop` | `{doc, chat?}` | `{ok}`; harmless when idle |
 | `GET /chat/uploads/<file>` | | the saved image; no path escape |
+
+`chat` is optional everywhere: **a missing `chat` means the file's current chat** (the first chat is
+made when the file has none), so a plugin that predates chats keeps working. A `chat` that is not a
+chat of this file is 400 `'chat' must be a chat id of this file`. The mutating routes push a
+`chats` event (below) to the file's tabs.
 
 `providers` is `[{id, name, path, model, models}]`, found ones only, Claude Code first. A model is
 `{id, name, efforts, default_effort}`. `models` is the same lists by provider id. `session` and
@@ -214,9 +232,24 @@ other pages).
 ## Error states
 
 Every state has a test. The chat never stays busy, and every message to the
-user is Ukrainian. Python tests are in `tests/test_chat_errors.py` unless a file
+user is in the chat's language (`uk`, `en` or `vi`; the Ukrainian texts are quoted below).
+Python tests are in `tests/test_chat_errors.py` unless a file
 is named; UI tests are checks in `tests/chat_dom.test.js` (function
-`errorStates` unless named) and `tests/chat_ui.test.js`.
+`errorStates` unless named), `tests/chats_dom.test.js` (the v4 screens) and `tests/chat_ui.test.js`.
+
+In v4 an error message is drawn by its `kind` (set by the bridge, with `until` for a limit and the
+exit code and log for a crash). A turn that ends in error also shows a step row `[error]`; the
+chat row in the list is `error` and the `chats` row carries `err: {kind, until}`.
+
+| Kind | In the thread | On the list and the mini bar |
+|---|---|---|
+| usage limit | red band with the reset time and a Continue chip | red band: chats waiting in the queue will not run |
+| crash | note with the exit code, a folded log and Run again; what was already written stays | the chat is in the error group |
+| not logged in | note with `$ claude /login` and Send again | the chat is in the error group |
+| lost session | gray note, a new session was opened | nothing |
+| bridge lost mid-turn | the live line becomes `connection lost · localhost:8787 [retry in 2s]` and a band; the turn goes on at the bridge and the missing steps come back on reconnect | red band, rows dimmed, mini bar `bridge disconnected` |
+
+The rows below are the cases and their tests.
 
 | State | What the user sees | Test |
 |---|---|---|
@@ -244,7 +277,7 @@ is named; UI tests are checks in `tests/chat_dom.test.js` (function
 | Socket drops mid-turn, then reconnects | Stop gives toast Немає зв'язку з мостом; on return the chat reloads and busy follows history | `errorStates` |
 | Stop pressed, socket dropped before it arrived | after reconnect Stop can be pressed again | `errorStates` |
 | Stop cannot be sent | toast Не вийшло зупинити; Stop works again | `errorStates` |
-| Bridge down at plugin start | send and Stop: toast Немає зв'язку з мостом; text stays | `errorStates`, `sending` |
+| Bridge down at plugin start | Stop: toast Немає зв'язку з мостом. The composer's plain text is held by the plugin (toast `heldOffline`) and sent once the bridge is back and that chat is loaded; answers, buttons and photos keep their toast and stay on screen | `errorStates`, `sending` |
 | Send throws on the socket | toast Не вийшло надіслати; text stays | `errorStates` |
 | Send refused by the bridge | toast Не вийшло надіслати; text comes back | `sending` |
 | Broken data on the socket | nothing; no script error | `errorStates` |
@@ -262,7 +295,7 @@ is named; UI tests are checks in `tests/chat_dom.test.js` (function
 | Two plugin windows on one file | both see the same chat | `test_chat.py::test_same_file_in_two_tabs_both_see_the_chat` |
 | Events of another file | ignored | `loadAndModes` |
 | clientStorage off in Figma | the plugin opens as the bar; the chat icon still works | `chat_ui.test.js` modeTests (storage off) |
-| Error note in the chat | red system row, no quote button | `errorStates` |
+| Error note in the chat | system row drawn by its kind (see above), no quote button | `errorStates`, `errorNotes` (`chats_dom.test.js`) |
 
 Not covered on purpose: a turn has no timeout (the user stops it); a refused
 send puts the text back but not the photos; one stdout line over 64 MB is
@@ -273,7 +306,10 @@ skipped; a WS message over 16 MB closes the socket (photos are shrunk first).
 Pushed over the plugin WebSocket, only to tabs whose docSig is that file
 (two tabs of one file both get them):
 
-    {"type": "chat", "doc": "<docSig>", "event": {...}}
+    {"type": "chat", "doc": "<docSig>", "chat": "<chat id>", "event": {...}}
+
+Events of one chat (`message`, `busy`, `activity`, `delta`, `commands`, `history`, `phase`, `ctx`) carry its `chat`.
+`chats` and `settings` are about the file, so they have no `chat`.
 
 | kind | fields | when |
 |---|---|---|
@@ -282,16 +318,252 @@ Pushed over the plugin WebSocket, only to tabs whose docSig is that file
 | `activity` | `text` | a tool call starts (stored entries also have `t`) |
 | `delta` | `text` | streamed text of the current reply |
 | `commands` | `commands` | Claude's command list changed |
+| `chats` | `current, chats, pen, running` | the list changed (new, rename, delete, seen), a chat changed state or phase, the pen changed hands or line, or an answer to `chat-list`. State, phase and pen changes push only when the content differs from the last event; new, rename, delete, seen and the answer to `chat-list` always push. See below |
+| `phase` | `phase, text, since, pen, step?` | what one chat's turn is doing, see below |
+| `ctx` | `pct` | the chat's context use changed, see Context use |
 | `settings` | `providers, settings, models, commands, error?` | the agent settings changed, a recheck, or an answer to `chat-settings`. Sent to every tab, each with its own doc |
+
+A `chats` row's `sub` is a line of at most 60 characters for the list (while busy the tool's activity line, for `needs_you` the first open question or fact, for `error` the first line of the error, otherwise the first line of the last reply) or null. `ask` is null except for `needs_you` with a question: `{msg, i, q, opts}`, `msg` the message id and `i` the question's index, as `chat-send {answer: {msg, i}}` expects, `opts` up to two answers the question names itself (often none).
 
 Socket messages from the plugin for the settings: `{type: "chat-settings"}` (get, answer to the
 asker), `{type: "chat-settings", provider?, model?, effort?}` (set; on a bad value only the asker
 gets the event with `error`), `{type: "chat-detect"}` or `{type: "chat-recheck"}` (look again).
 The plugin also accepts the kind `providers` with the same fields.
 
+Socket messages for chats, all with an optional `chat` (missing = the current chat):
+
+| message | fields | answer |
+|---|---|---|
+| `chat-load` | `chat?, lang?` | a `history` event of that chat (with its current `phase`: the bridge pushes a phase only when it changes, so a window that opens mid-wait would not know the holder); it becomes the file's current chat |
+| `chat-send` | `chat?, text, ...` | as `/chat/send`; an error is a `refused` event |
+| `chat-stop` | `chat?` | stops that chat's turn |
+| `chat-remember` | `chat?, mid, i, how` | marks a suggested fact |
+| `chat-list` | | a `chats` event to the asker |
+| `chat-new` | `title?` | `chats` event to every tab of the file; `current` is the new chat |
+| `chat-rename` | `chat, title` | `chats` event |
+| `chat-delete` | `chat` | `chats` event |
+| `chat-seen` | `chat` | `chats` event |
+| `chat-mode` | `chat, mode?, level?` | `chats` event; a bad value is a `refused` event |
+| `chat-plan` | `chat, msg, action` | as `/chat/plan`; an error is a `refused` event |
+
+A bad `chat` id is a `refused` event with the error above. A `refused` event carries `for`, the type of the
+request it answers (`chat-send`, `chat-seen`...), and its envelope carries the `chat` when the request had one. The
+window gives text back, and toasts, only for `chat-send` and `chat-new`; a refused `chat-seen` of a chat deleted a
+moment ago changes nothing on screen.
+
+### `chats`
+
+`chats` is `[{id, title, updated, state, phase, undo, sub, ask, mode, level, plan, ctx, step, err?}]` in the file's order (`err` only on a row in `error`; the fields are described below and in Modes, plans, changes and context use). `current` is the
+current chat id. `pen` is the file's pen without its write log: `{holder, queue}`, with
+`holder` = `{id, label}` or null and `queue` = `[{id, label}]`. `running` is how many chats have
+a turn on that is not waiting for a run slot. (`GET /chat/list` returns the same rows.)
+
+`state` is one code per chat. A busy chat takes the first of: `holding` (it holds the pen),
+`queued_pen` (it waits for the pen), `queued_slot` (it waits for a run slot; at most
+`MAX_RUNNING` = 3 turns run at once in a file), `running`. An idle chat takes the first of:
+`needs_you` (the last agent message has a question or an undecided fact to remember, or any agent
+message since you wrote has a plan waiting for approval, and you have not written since), `error` (the last message is an error), `done_unseen` (a turn finished
+after `seen_at`, not stopped, not failed), `stopped`, `idle`.
+
+`undo` is `"mine"` when the chat's last turn wrote and nobody wrote after it, `{after: label}`
+when someone did (`label` is the other chat's title, or `terminal`), and null when that turn did
+not write.
+
+### `phase`
+
+`{phase, text, since, pen}` for one chat. `phase` is null when the turn ends, else one of
+`stopping`, `pen_wait`, `pen_held`, `tool`, `writing`, `thinking`, `starting` (first match of
+that order; the last four are the agent's own stage). `text` is the tool's activity line for
+`tool` and `pen_held`, else empty. `since` is the epoch ms when the phase code began (it does
+not move when only the text changes). `pen` is `{holder, position}` (the holder's label and the
+1-based place in line) for `pen_wait`, else null. It is pushed only when the code, the text or
+the pen line changed; the `history` event carries the current one for a busy chat.
+
+### The pen
+
+A file has one pen: one writer at a time, first come first served. A chat holds it from its
+first exec without `--parallel` to the end of its turn; the codes above come from it. The contract for
+agents (503 `pen busy`, 409 `pen: granted`, 409 turn is over, how long to wait) is in AGENTS.md, and the code is
+`pen.py`; it is not repeated here.
+
+### `commit-undo`
+
+When a turn that held the pen ends (or the chat is closed while holding it), and when a terminal
+exec that wrote gives the pen back, the bridge sends every tab of the file a plain socket
+message `{"type": "commit-undo"}` (not a `chat` event). The plugin calls `figma.commitUndo()`,
+so the turn's writes are one undo step and the next writer starts a new one.
+
 Activity is kept only while busy (last 30) and cleared when the turn ends.
 
+## Modes, plans, changes and context use
+
+### Modes and levels
+
+Each chat has a `mode` (`edit`, `plan` or `ask`) and a `level` (`null`, `fast` or `deep`), both kept in
+its entry in `history/<doc>/index.json`. A new chat takes the mode of the last one used. Set them with
+the `chat-mode` socket message or `POST /chat/mode`; a `chats` event follows. The turn's mode is fixed
+when the turn starts, so a change during a turn applies to the next one.
+
+- `plan` and `ask` add a read-only sentence to the system prompt (Claude restarts with `--resume`).
+  The write block below is what enforces it, so both providers obey it.
+- `fast` runs Sonnet at low effort and `deep` Opus at high effort (Codex: its default model at low or
+  high effort). `null` keeps the general settings.
+
+**Read-only rule.** An Ask chat, and a Plan chat before its plan is approved, may only read. A
+non-`--parallel` exec from such a chat gets HTTP 403:
+
+    {"ok": false, "read_only": "ask" | "plan",
+     "error": "This chat is in Ask|Plan mode: it can only read. Use --parallel to read; ask the designer to switch to Edit to change the file."}
+
+Nothing runs and the pen is not touched. The checks run in this order: the turn-over 409, then this
+403, then the pen. The chat's own mode applies on any file it targets. Terminals and `--parallel` reads
+are never limited.
+
+### Plans
+
+In Plan mode the agent ends its reply with a ` ```plan ` block: one step per line, at most 12 (numbers
+and bullets are dropped). The message is stored with `plan: [str]` and `plan_state`:
+
+- `pending`: the gate is open. The chat is `needs_you`, and its `chats` row has `plan: true`.
+- `approved`: the designer approved it.
+- `replaced`: a newer plan, feedback (a plain `chat-send`) or a redo took its place.
+
+`chat-plan {chat, msg, action}` (or `POST /chat/plan`) with `action` `approve` or `redo` acts on the
+chat's newest pending plan. A `msg` that is not that plan, or a busy chat, is a 409 `plan is not
+pending`. An approval switches the chat to Edit mode (stored, as `POST /chat/mode` does, before the turn
+starts, so approving also works from Ask), stores a `me` message with `plan_of` and starts the turn that
+executes the plan; that turn's record gets a `plan` step. From then on the chat is a plain Edit chat:
+later turns (an answer, "continue", a rerun, a queued message) may write. A plan block outside an unapproved Plan turn is hidden and makes no gate.
+
+The agent is asked to write `▸ i/N` before each step of an approved plan. The line is removed from the
+text, and the step shows as `step: [i, N]` in the `phase` event, in `history`'s phase and in the row's
+`step` (`null` when idle or unknown).
+
+### Changes
+
+The plugin listens to `nodechange` on the open page only. Each change carries a kind (`create`,
+`delete`, `rename`, `edit`), the node id and the old and new name; names come from a cache of up to
+20 000 nodes (rebuilt when an exec carries `snap`, and cleared when the page changes, so a rename
+there can arrive with `from: null`; the changes card shows it as the new name alone). The plugin sends the
+bridge `{type: "changes", rids, items, n}`. `rids` are the execs running now or ended within 1 s, on
+the sandbox clock, and `n` is the true count (`items` is cut down).
+
+The bridge gives the changes to the newest write exec of a chat among those `rids`. A chat's turn
+record then carries `changes: {n, items, page_only: true}` (at most 50 items; `page_only` says the
+other pages are not watched) and an `edit` step. A chat's first write of each hold of the pen
+asks for `snap`.
+
+A change whose rids hold only reads of a chat that may not write is a violation, unless a write exec
+(not `--parallel`) on the same file is running or ended within the last 5 seconds: then the change may
+be its own and nobody is blamed (the designer's own edits inside that window are still misattributed).
+A violation stops that turn like Esc, but the designer's queued messages stay and run next. The chat gets
+a `read_only_wrote` system message, and the turn's record carries the same changes (`changes.n` is the
+message's `n`, with an `edit` step), so they can be selected before ⌘Z. Other plugin and bridge messages:
+`{type: "select", ids}` selects those nodes on the canvas (the plugin answers `{type: "selected", n}`).
+
+### Context use
+
+Each Claude chat has `ctx`, 0-100:
+
+    round(100 * (input_tokens + cache_read_input_tokens + cache_creation_input_tokens) / contextWindow)
+
+The tokens come from the `message.usage` of the last main-agent `assistant` event (a subagent's are
+ignored). `contextWindow` is the largest one in the `result` event's `modelUsage`, 200 000 until a
+result reports it. A `{kind: "ctx", pct}` event goes to the chat's tabs when the value changes;
+`history` and each `chats` row carry `ctx`, and the chat's index entry keeps it at turn end (`null`
+when unknown). Codex sends no usage, so it has no `ctx` and no meter.
+
 ## Plugin window
+
+The chat window has two screens, the list and the thread, and a mini bar when the plugin is
+collapsed. The design is v4 (spec: docs/superpowers/specs/2026-12-03-chat-management-design.md;
+its screen codes L, T and N are used below).
+
+**The list** (`#gList`) is the board of the file's chats. It opens first, and a plugin closed on
+a thread reopens that thread when it was left less than 10 minutes ago. Chats are grouped by what
+the designer must do: needs you, error, working, waiting for a slot, done, earlier. A row has a
+state glyph, the title, a mono sub line and the time. The first chat that needs the designer
+shows its question under the row with two numbered answers (click, or key 1/2). A pen holder
+that is not a chat of the file (a terminal agent) is a `terminal` line at the top of Working.
+The composer at the bottom starts a new chat with what is typed. The `⋯` menu of a row has
+Rename (in place) and Delete.
+
+The L states in plain words:
+
+| Code | When | What shows |
+|---|---|---|
+| L1 | normal | the groups above |
+| L2 | the list is loading (over 200 ms) | six skeleton rows; the composer works at once |
+| L3 | the file has no chats | "What to do with this file?", one chip per project workflow |
+| L4 | the search finds nothing | the none text and two actions: search inside the chats opened this session, new chat with the typed text |
+| L5 | the bridge is lost | red band, running rows dimmed, the composer keeps the text and sends after reconnect |
+| L6 | 3 chats already run | gray band; the next chat waits for a slot |
+| L7 | a terminal holds the pen | the terminal line |
+| L8 | 6 chats or more | search (`⌘K`), the error group above done, older chats folded into "... N more" |
+| L9 | old plugin build | purple band, nothing blocked |
+
+**The thread** shows one chat. The header has the back button (with a dot when another chat needs
+the designer), the title (click to rename in place), a mono status line (`working · holds the
+pen`, `waits for the pen`, `needs you`...) and a small menu (Rename, Delete chat). Each turn is a
+group: the message of the designer, the step rows (a turn older than the newest folds into "N
+steps" from 4 steps), the reply as plain text, and a footer with the turn's own time. The live
+line under the thread follows the phase: starting, thinking (shimmer), tool (spinner and the
+activity text), writing (the reply streams in with a cursor), waiting for the pen (with a See link
+to the chat that holds it), stopping, and a warning once the phase is much longer than usual.
+
+The T states follow `phase` and the end of the turn:
+
+| Code | State | What shows |
+|---|---|---|
+| T1-T4 | starting, thinking, tool, writing | the live line |
+| T5, T6 | waiting for the pen, holding it | the pen line, then step rows for the writes |
+| T7 | a message sent while a turn runs | a queued chip above the composer until the agent takes it; `⌘Enter` stops and sends it |
+| T8, T9 | stopping, a long run | a spinner until the process ends; an orange clock and a key hint |
+| T10 | done | the step rows, the reply, the turn footer, Continue and the note `⌘Z undoes this whole turn` |
+| T11 | done, another chat edited later | the note names that chat: `⌘Z` undoes its edits first |
+| T12 | stopped | `Stopped after N steps` (N = the steps before it), Continue |
+
+A turn record's steps are `{k, text, ms}`. `done` and `error` carry their own words in `text`. The others
+carry none, so the plugin words them from its own table: `thought` (no text; `Thought [2s]`), `pen` (`text` is the
+label of the chat or terminal that held the pen; `Got the pen after 14s · waited for Audit`) and `stopped` (no text;
+`Stopped after N steps`).
+
+There is no Undo button: the plugin API has no undo command, only `figma.commitUndo()`, which
+closes one undo step. So the plugin says what `⌘Z` will undo, and the designer presses it in Figma.
+After a turn that held the pen the bridge sends `commit-undo`, so one `⌘Z` takes back the whole turn.
+
+**Questions (N1, N2).** The agent writes a question with its options in the `questions` block, one
+line each: `Question? | A | B — reason | C` (two to four options, the recommended one first, an
+optional reason after ` — `). `chat.py` stores a question as a plain string unless options were
+given, then as `{q, opts: [{t, why}]}`. The card says who asks (`Claude asks · 1/3`), numbers the
+options (keys 1-4; `Esc` lets Claude choose) and stays as a record once answered. Other cards:
+remember this rule (N3) and trust the file's instructions (N4), each with two buttons.
+
+**The peek (N5, N6).** While a thread is open, another chat that needs the designer floats above
+the composer: its title, the question, the numbered options and Open. Keys 1 and 2 answer it
+without leaving the thread; the answered peek folds into one line for four seconds.
+
+**Delete needs two clicks.** Delete (in the row menu or the thread menu) turns into `Really
+delete?` in place; a second click deletes, anything else puts it back. There is no modal. A chat
+deleted in another window sends an open thread back to the list.
+
+**The composer** is a pill: `+` (selection, photo, workflows, project context), the box, a mode
+button (disabled for now) and a round send button that turns into Stop while the agent works. A
+key hint line under it follows the phase: idle `Enter send`, busy `Enter queue · Esc Esc stop`,
+asking `1-4 pick · Enter send · Esc skip`. `Esc Esc` stops a turn, `⌘Enter` stops and sends. The
+idle hint has no `⇧Tab` and no `@ layer` yet, since neither exists.
+
+**The mini bar** is the collapsed plugin, 220x28: `Figmosha`, one glyph and one line, by priority
+(`ChatsCore.mini`): a chat needs you; connecting; old plugin build (`re-run plugin`); bridge lost
+(`bridge disconnected`); an error; chats working; chats done; then `ready`. A click opens the chat
+that needs the designer; the list when several do; otherwise the chat opened last.
+
+**`figma.notify`.** When a chat becomes done, needs you or fails while the plugin is the mini
+bar, the UI sends `{type: "notify", chat, text}` and code.js raises one `figma.notify` (4 s, an
+Open button, text cut to 120 characters). Open switches to the chat window and sends the UI
+`{type: "open-chat", chat}`. The UI decides when, once per state change of a chat; the first list after the plugin opens never notifies.
+
+Fonts: Geist and Geist Mono are served by the bridge at `GET /fonts/{name}`.
 
 Settings page layout: a plain list of rows on the page, no cards. Each row (`.srow`) has the
 label (`h3`) on the left and a native `<select>` on the right (at most 60% of the row). Visible rows
@@ -307,8 +579,8 @@ Codex the slash popup shows only `/clear`.
 
 Two states, switched by the chat icon:
 
-- bar: 220x28, the plugin strip: neutral, the state is only in the colored status icon `#icon` (class `st-ok|st-busy|st-err|st-update|st-conn`, title and aria-label in words); buttons on the right live in `#barActions`
-- chat: 380x560 by default, resizable by its edges (see Window size), the board chat design
+- bar: 220x28, the mini bar described above; the state is also in the colored status icon `#icon` (class `st-ok|st-busy|st-err|st-update|st-conn`, title and aria-label in words); buttons on the right live in `#barActions`
+- chat: 380x560 by default, resizable by its edges (see Window size); the list and the thread
 
 `code.js` remembers the state in `figma.clientStorage` key `figmosha-ui-mode`
 and restores it on start. The UI asks with `{type: "ui-mode", mode}`; code.js
@@ -316,7 +588,7 @@ resizes, stores, and answers `{type: "ui-mode", mode}`. Unknown modes are ignore
 
 The settings icon next to the chat icon (chat mode only) opens the settings
 page: interface scale (90, 100, 110, 125 percent), theme (System, Light,
-Dark) and language (Українська, English), each a dropdown (`#sScale`, `#sTheme`, `#sLang`).
+Dark) and language (Українська, English, Tiếng Việt), each a dropdown (`#sScale`, `#sTheme`, `#sLang`).
 A change sends one message and keeps the focus on the dropdown. The UI sends `{type: "settings", scale, theme, lang}`; code.js stores it in
 `figma.clientStorage` key `figmosha-settings` and resizes the window (bar and
 chat) by the scale. On start code.js keeps the window hidden (`visible: false`),
@@ -385,7 +657,7 @@ window would drift by the panel size on every run. A bad value is ignored. Older
 `getPosition`, `reposition`, `viewport` or `figma.on`, a throwing
 `getPosition` and storage errors are all ignored: nothing throws.
 
-Language. All UI texts live in `I18N = {uk, en}` in `ui.html` and go through
+Language. All UI texts live in `I18N = {uk, en, vi}` in `ui.html` and go through
 `t(key, vars)`. A switch re-renders at once, sets `<html lang>`, and sends
 `{type: "chat-load", lang}` again. The bar status line (Connecting, New version)
 stays English in both. code.js keeps lang too: the re-run hint follows it.
@@ -424,7 +696,7 @@ colors only from the CSS tokens), a title, one intro line, five feature rows
 `.wrow` with Solar icons, the chat composer at the bottom and a link to the
 settings. The composer is the real `#cCompose` (field, paperclip, send): it
 moves into `#welcome .wcomp` while the screen is open and back into `#chat`
-when it closes, so the draft and the photos stay. The field has the focus. All its strings are in `WELCOME_TEXT = {uk, en}` in `ui.html`. A language switch re-renders it.
+when it closes, so the draft and the photos stay. The field has the focus. All its strings are in `WELCOME_TEXT = {uk, en, vi}` in `ui.html`. A language switch re-renders it.
 
 - The flag is per file: `figma.root` pluginData key `figmosha-welcome`. Any
   non-empty value means seen. It is not in `clientStorage`, so another file
@@ -442,12 +714,16 @@ when it closes, so the draft and the photos stay. The field has the focus. All i
 
 ### Empty chat
 
-A chat with no messages and no stream shows the same card as the welcome
+Two places can be empty. A file with no chats shows on the list "What to do with this file?"
+(L3), the composer right under it and one chip per project workflow; a chip asks for a new chat
+and sends its slash command to it when it opens. With chats there are no chips.
+
+A thread with no messages and no stream shows the same card as the welcome
 screen in `#cMsgs .hint.wempty`: the illustration, the title, the intro line
 and the feature rows (`welcomeBody()` in `ui.html`). It has no composer and no
 `welcomeH` id; the composer stays in its normal place. The art pattern id is
 `wDotsE`, so it never doubles the id of the open welcome screen. The card shows
-for a new file after the welcome screen closes and for any file whose history
+for a new chat after the welcome screen closes and for any chat whose history
 is empty (a cleared chat too). The first message or stream replaces it.
 
 ### Onboarding
@@ -457,7 +733,7 @@ The very first run of a USER (any file) shows the onboarding `#onboard`
 
 1. What Figmosha with Claude does: an inline SVG illustration (chat panel and
    canvas, tokens only, its own pattern id `oDots`) and three rows with Solar icons.
-2. Language: `[data-lang]` radios Українська / English.
+2. Language: `[data-lang]` radios Українська / English / Tiếng Việt.
 3. Theme: `[data-theme]` radios system / light / dark.
 4. Scale: `[data-scale]` radios 90% / 100% / 110% / 125%.
 
@@ -467,7 +743,7 @@ resizes (scale) on the same step. Progress dots `.odot` mark the step
 (`aria-current="step"`). Each radio group has one Tab stop, the checked card;
 arrow keys move and pick. `#onBack` (hidden on step 1), `#onNext` (Далі, Почати on
 step 4) and `#onSkip` (Пропустити) sit in sticky bars, so the screen fits
-380x560 at scale 1 and 1.25. All strings are in `ONBOARD_TEXT = {uk, en}`.
+380x560 at scale 1 and 1.25. All strings are in `ONBOARD_TEXT = {uk, en, vi}`.
 
 - The flag is per user: `figma.clientStorage` key `figmosha-onboarded`.
 - On start code.js sends `{type: "onboarding", show}` once, after `settings` and

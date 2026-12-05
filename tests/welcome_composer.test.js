@@ -3,7 +3,7 @@
 // ─── contract ─────────────────────────────────────────────────────────────
 //
 //   The welcome screen (#welcome) shows the real chat composer at its bottom:
-//   the text field, the paperclip (.clip) and the send button (.send). The
+//   the text field, the photo item (#cClip, in the + menu) and the send button (.send). The
 //   field gets the focus when the welcome opens. The small settings link
 //   (#welcomeSet) is gone; the header settings button closes the welcome.
 //
@@ -30,11 +30,10 @@
 //     - A send is never doubled: Enter then a click gives one chat-send and one
 //       welcome-done; the chat field is empty after it, the text is not in two
 //       places. A "refused" reply brings the text back into #cInput once.
-//     - Bridge offline: nothing is sent, the text stays (in the welcome field
-//       while it is open, or in #cInput when it closed), and the noBridge
-//       toast is shown where the user can see it (#cToast sits in #chat, which
-//       is display:none while the welcome is open). After the bridge comes up
-//       the same text sends once and welcome-done is posted once in total.
+//     - Bridge offline: nothing is sent, the text is held by the plugin (the field
+//       is empty) and a toast says so where the user can see it (#cToast sits in
+//       #chat, which is display:none while the welcome is open). After the bridge
+//       comes up the text goes to a new chat once, and welcome-done is posted once.
 //     - Claude busy (history busy:true, a turn from another window): a send
 //       from the welcome is not blocked, as in the chat (the bridge queues it).
 //     - The paperclip opens the file picker; a picked photo shows in the
@@ -112,20 +111,25 @@ async function open({ welcome = true, theme = "system", lang, order = "settings-
   if (order === "settings-first") { pm(s); wm(); pm({ type: "ui-mode", mode: "chat" }); }
   else { pm({ type: "ui-mode", mode: "chat" }); pm(s); wm(); }
   await wait();
-  const history = () => ws().onmessage({ data: JSON.stringify({ type: "chat", doc: DOC, event: { kind: "history", busy,
-    activity: busy ? [{ t: Date.now() / 1000, text: "Reading the file" }] : [], messages: [] } }) });
+  const CHAT = "c1aaaaaaa";
+  const say = (event) => ws().onmessage({ data: JSON.stringify({ type: "chat", doc: DOC, chat: event.kind === "chats" ? undefined : CHAT, event }) });
+  const history = () => {   // the plugin opens on the list; the designer opens the file's one chat
+    say({ kind: "chats", current: CHAT, chats: [{ id: CHAT, title: "Banner work", updated: 1700000000, state: "idle", phase: null, undo: null }], pen: null, running: 0 });
+    d.querySelector(`.grow[data-id="${CHAT}"]`).click();
+    say({ kind: "history", busy, activity: busy ? [{ t: Date.now() / 1000, text: "Reading the file" }] : [], messages: [] });
+  };
   if (online && ws()) history();
   await wait();
   const $ = (q) => d.querySelector(q);
   const box = () => $("#welcome");
   // The composer parts inside the welcome screen.
   const field = () => box() && box().querySelector("textarea");
-  const clip = () => box() && box().querySelector("button.clip");
+  const clip = () => box() && box().querySelector("#cClip");
   const send = () => box() && box().querySelector("button.send");
   return {
     w, d, $, box, field, clip, send, sent, posted, errors, pm, sockets, picks,
     async goOnline() { ws().up(); await wait(); history(); await wait(); },
-    bridge(ev) { ws().onmessage({ data: JSON.stringify({ type: "chat", doc: DOC, event: ev }) }); },
+    bridge(ev) { say(ev); },
     done: () => posted.filter((m) => m && m.type === "welcome-done"),
     chatSends: () => sent.filter((m) => m && m.type === "chat-send"),
     type(text, el = field()) { el.value = text; el.dispatchEvent(new w.Event("input", { bubbles: true })); },
@@ -176,7 +180,7 @@ async function composerShown() {
   truthy("there is a text field inside #welcome", p.field());
   truthy("the text field is shown", shown(p, p.field()));
   truthy("there is the paperclip button inside #welcome", p.clip());
-  truthy("the paperclip is shown", shown(p, p.clip()));
+  truthy("the + button that opens the photo item is shown", shown(p, p.box().querySelector("#cPlus")));
   truthy("there is the send button inside #welcome", p.send());
   truthy("the send button is shown", shown(p, p.send()));
   truthy("the composer is a form (Enter and the button submit it)", p.field() && p.field().closest("form") && p.box().contains(p.field().closest("form")));
@@ -489,20 +493,16 @@ async function offline() {
   p.key("Enter", p.field());
   await wait(60);
   check("offline: nothing is sent", p.chatSends().length, 0);
-  const open_ = shown(p, p.box());
-  const keeps = open_ ? p.field().value : p.$("#cInput").value;
-  check("offline: the text is kept (welcome field if open, else the chat field)", keeps, "Без мосту");
-  check("offline: welcome-done matches the screen (0 while open, 1 when closed)", p.done().length, open_ ? 0 : 1);
-  const tips = [...p.d.querySelectorAll("body *")].filter((e) => e.children.length === 0 && e.textContent.trim() === NB);
-  truthy("offline: the noBridge note is shown where the user sees it", tips.some((e) => shown(p, e)),
-    "found in " + tips.map((e) => "#" + (e.id || e.className) + (shown(p, e) ? "" : " (hidden)")).join(", "));
+  check("offline: the text is held by the plugin, not left in a field", [p.$("#cInput").value, (p.field() && p.field().value) || ""], ["", ""]);
+  check("offline: welcome-done once", p.done().length, 1);
+  const tips = [...p.d.querySelectorAll("body *")].filter((e) => e.children.length === 0 && e.textContent.trim() === p.w.eval("t")("heldOffline"));
+  truthy("offline: the held note is shown where the user sees it", tips.some((e) => shown(p, e)));
   check("offline: no doubled ids", dupIds(p), []);
-  // The bridge comes up: the same text sends once.
+  // The bridge comes up: the held text asks for a new chat once, and the text goes to it when it opens.
   await p.goOnline();
-  const f = shown(p, p.box()) ? p.field() : p.$("#cInput");
-  p.key("Enter", f);
-  await until(() => p.chatSends().length);
-  check("online again: the text sends once", p.chatSends().map((m) => m.text), ["Без мосту"]);
+  check("online again: a new chat is asked for once, without a second Enter", p.sent.filter((m) => m.type === "chat-new").length, 1);
+  p.bridge({ kind: "opened", chat: "c1aaaaaaa" }); await wait();
+  check("online again: the text sends once, to that chat", p.chatSends().map((m) => [m.text, m.chat]), [["Без мосту", "c1aaaaaaa"]]);
   check("online again: welcome-done once in total", p.done().length, 1);
   check("online again: the welcome is closed", shown(p, p.box()), false);
   check("online again: the chat field is empty", p.$("#cInput").value, "");
@@ -517,7 +517,7 @@ async function busy() {
   truthy("busy: the field has the focus", p.d.activeElement === p.field());
   check("busy: the send button is not disabled", p.send().disabled, false);
   p.type("Після цього");
-  p.send().click();
+  p.$("#cCompose").requestSubmit();   // while Claude works the round button is Stop; Enter queues
   await until(() => p.chatSends().length);
   check("busy: the text is sent anyway (the bridge queues it)", p.chatSends().map((m) => m.text), ["Після цього"]);
   check("busy: welcome-done once", p.done().length, 1);

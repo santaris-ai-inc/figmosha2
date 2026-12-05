@@ -74,6 +74,22 @@ agents) run **one after another, never interleaved**, and callers on *different*
 each other. The lock belongs to the document, not the connection: one file open in two tabs is one
 queue.
 
+**The pen.** Any exec without `--parallel` needs the file's **pen**: one holder at a time, the rest wait in line.
+A terminal exec takes the pen for that call and gives it back; a chat agent (`chat:<id>`) keeps it for its whole
+turn, on its **own** file only (an exec by a chat on another file is one-shot, like a terminal's).
+- `503 pen busy` — someone else is editing; **nothing ran**. The body's `pen` has the holder and the queue.
+  A chat agent that sends the same command again within 30 s keeps its place in line; a terminal exec
+  (named or not) is one-shot and goes to the back each time.
+- `409` with `"error": "This chat's turn is over: nothing ran."` — a chat agent exec'd when its turn was not
+  running (stopped, finished, deleted). The pen was not touched; do not retry.
+- `409` with `"pen": "granted"` — only for a chat agent that had to wait: it now holds the pen, but the file
+  changed meanwhile. Re-read what you need, then resend.
+- `499` — the caller hung up while waiting; nothing ran.
+- `403` with `"read_only": "ask"` or `"plan"` — a chat in Ask mode, or in Plan mode before its plan is approved,
+  exec'd without `--parallel`. Nothing ran and the pen was not touched; read with `--parallel`, or ask the designer
+  to switch the chat to Edit. Checked after the turn-over 409 and before the pen.
+- `--parallel` reads never need the pen. `/status` and `targets` show the holder and the line.
+
 **Several agents at once — name yourself and bound your wait:**
 
 ```bash
@@ -83,9 +99,10 @@ python figmosha.py exec --file build.js -T "Component Library" --queue-timeout 3
 
 - `targets` / `/status` show each file's queue: who is running and for how long, who is waiting.
 - A reply that waited carries `queued_ms`; the CLI prints `(waited 2.1s in the file's queue)`.
-- `--queue-timeout` (JSON `queue_timeout`, default = `--timeout`) caps the wait. When it runs out the
-  reply is **503 `file busy`** naming who holds the file, and **nothing was run** — retrying is safe,
-  unlike after a 504.
+- `--queue-timeout` (JSON `queue_timeout`, default = `--timeout`) caps the wait. It applies first to the
+  pen wait (expiry: **503 `pen busy`**), then to the file's lock once you hold the pen (expiry: **503
+  `file busy`** naming who holds it, e.g. behind an abandoned run). Either way **nothing was run** —
+  retrying is safe, unlike after a 504.
 - A caller that hangs up while queued is dropped from the queue; its script never runs.
 - **Speed.** A round trip is ~2 ms over HTTP and ~100 ms through the CLI (Python start-up) — for
   dozens of small calls from code, POST to `/exec` directly. Return what you need, not whole trees:

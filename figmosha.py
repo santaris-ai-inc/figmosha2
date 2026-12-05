@@ -166,6 +166,12 @@ def cmd_targets(args):
         busy = f"busy: {run.get('agent') or '?'} {run.get('for_s')}s" if run else "idle"
         if q.get("waiting"):
             busy += f", waiting: {', '.join(q['waiting'])}"
+        pn = f.get("pen") or {}
+        holder = pn.get("holder")
+        pen_col = (holder.get("label") or holder.get("id") or "?") if holder else "-"
+        if pn.get("queue"):
+            pen_col += f" +{len(pn['queue'])}"
+        busy += f"\tpen: {pen_col}"
         same = f"\tsame document as {f['sameDocAs']}" if f.get("sameDocAs") else ""
         # doc is stable (stored in the file) — that's the id to use with -T.
         print(f"{name}\t{f.get('doc') or '-'}\t{key}\t{f.get('conn')}\t{busy}{same}")

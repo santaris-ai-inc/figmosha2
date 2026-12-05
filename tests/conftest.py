@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import bridge  # noqa: E402
 import project  # noqa: E402
 import chat  # noqa: E402
+import pen  # noqa: E402
 
 # What `claude --help` lists, for chat.claude_supports: the fake claude has no --help.
 CLAUDE_FLAGS = "--append-system-prompt-file --setting-sources --settings --system-prompt-snapshot --add-dir"
@@ -38,6 +39,7 @@ def clean_state(monkeypatch, tmp_path):
         bridge.ALLOWED_HOSTS = set()
         bridge.UPDATE = None
         bridge.AUTO_UPDATE = None
+        pen.reset()
     reset()
     yield
     reset()

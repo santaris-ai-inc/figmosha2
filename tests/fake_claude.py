@@ -17,10 +17,21 @@ What it does is chosen by the first word of the user's text:
     hold <text>         wait until the test drops the file `release` next to the log
                         ($FAKE_CLAUDE_LOG), then reply with <text>
     tool                one Bash tool call with a description, then "done"
+    tools               two Bash tool calls, then "done"
+    toolslow            one Bash tool call, then wait (up to 30 s) for an interrupt
+    EXEC: <js>          run <js> through the bridge (POST $FAKE_BRIDGE/exec as $FIGMOSHA_AGENT, the
+                        way the real agent runs figmosha.py exec) as a tool call, then say the outcome
+    EXECHOLD: <js>      the same, then hold the turn like `hold` (the chat keeps the pen)
+    PEXECHOLD: <js>     the same as EXECHOLD, sent with "parallel": true (a read; takes no pen)
+    CTX: <in> <read> <created> <windows> <text>
+                        say <text> with that usage on the assistant event; the result carries
+                        modelUsage with those context windows (comma list; "-" for none)
+    CTXSUB: <in> <text> a subagent's assistant event (parent_tool_use_id set) with that usage, then <text>
     slow                say "starting", then wait (up to 30 s) for an interrupt
     hang                ignore everything, including interrupts, for 60 s
     crash               print "boom" to stderr and exit with code 3
     /compact            the real compact events: status, compact_boundary, an empty result
+    (text with "Before you start step")  an approved plan: "▸ k/N" + "Doing step k" for each of the N steps
     anything else       reply "echo: <text>"
 
 The init event lists slash_commands like the real one, and the first turn
@@ -47,9 +58,12 @@ so a test can check the flags, the environment and what the bridge sent.
 import json
 import os
 import queue
+import re
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 import uuid
 
 for stream in (sys.stdout, sys.stderr):
@@ -99,8 +113,14 @@ def say(text):
                                           "content": [{"type": "text", "text": text}]}})
 
 
+MODEL_USAGE = {}
+
+
 def result(subtype="success", text=""):
-    out({"type": "result", "subtype": subtype, "is_error": subtype != "success", "result": text})
+    ev = {"type": "result", "subtype": subtype, "is_error": subtype != "success", "result": text}
+    if MODEL_USAGE:
+        ev["modelUsage"] = MODEL_USAGE
+    out(ev)
 
 
 SLASH = [
@@ -181,6 +201,22 @@ def wait_for_interrupt(seconds):
     return False
 
 
+def bridge_exec(code, parallel=False):
+    """POST /exec the way figmosha.py does; returns a one-line outcome."""
+    body = json.dumps({"code": code, "parallel": parallel, "agent": os.environ.get("FIGMOSHA_AGENT"),
+                       "target": os.environ.get("FIGMOSHA_TARGET"),
+                       "timeout": 5, "queue_timeout": 30}).encode()
+    req = urllib.request.Request(os.environ["FAKE_BRIDGE"] + "/exec", data=body,
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=40) as r:
+            return f"exec {r.status} " + r.read().decode()[:80]
+    except urllib.error.HTTPError as e:
+        return f"exec {e.code} " + e.read().decode()[:80]
+    except Exception as e:
+        return f"exec failed {e!r}"
+
+
 def turn(msg):
     out({"type": "system", "subtype": "init", "cwd": os.getcwd(), "tools": ["Bash", "Read"],
          "slash_commands": [c["name"] for c in SLASH]})
@@ -197,7 +233,14 @@ def turn(msg):
         result()
         return
     word, _, rest = text.partition(" ")
-    if word == "say":
+    if "Before you start step" in text:      # an approved plan: write "▸ k/N" before each step
+        n = int(re.search(r"The plan has (\d+) steps", text).group(1))
+        for k in range(1, n + 1):
+            for part in (f"▸ {k}", f"/{n}\n", f"Doing step {k}\n"):    # the marker arrives split
+                out({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0,
+                                                       "delta": {"type": "text_delta", "text": part}}})
+            say(f"▸ {k}/{n}\nDoing step {k}")
+    elif word == "say":
         say(rest)
     elif word == "stream":
         parts = rest.split(" ")
@@ -215,6 +258,27 @@ def turn(msg):
     elif word == "hold":
         wait_release()
         say(rest)
+    elif word in ("EXEC:", "EXECHOLD:", "PEXECHOLD:"):
+        out({"type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "id": "toolu_x", "name": "Bash",
+             "input": {"command": "figmosha exec", "description": "Run in Figma"}}]}})
+        outcome = bridge_exec(rest, parallel=word == "PEXECHOLD:")
+        if word in ("EXECHOLD:", "PEXECHOLD:"):
+            wait_release()
+        say(outcome)
+    elif word == "CTX:":
+        n_in, n_read, n_new, wins, text = rest.split(" ", 4)
+        if wins != "-":
+            MODEL_USAGE.update({f"model-{i}": {"contextWindow": int(w)} for i, w in enumerate(wins.split(","))})
+        out({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": text}],
+                                              "usage": {"input_tokens": int(n_in), "output_tokens": 5,
+                                                        "cache_read_input_tokens": int(n_read),
+                                                        "cache_creation_input_tokens": int(n_new)}}})
+    elif word == "CTXSUB:":
+        n_in, _, text = rest.partition(" ")
+        out({"type": "assistant", "parent_tool_use_id": "toolu_sub",
+             "message": {"role": "assistant", "content": [], "usage": {"input_tokens": int(n_in)}}})
+        say(text)
     elif word == "tool":
         out({"type": "assistant", "message": {"role": "assistant", "content": [
             {"type": "tool_use", "id": "toolu_1", "name": "Bash",
@@ -223,6 +287,16 @@ def turn(msg):
         out({"type": "user", "message": {"role": "user", "content": [
             {"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"}]}})
         say("done")
+    elif word in ("tools", "toolslow"):
+        for i in (1, 2) if word == "tools" else (1,):
+            out({"type": "assistant", "message": {"role": "assistant", "content": [
+                {"type": "tool_use", "id": f"toolu_{i}", "name": "Bash",
+                 "input": {"command": "dir", "description": f"Крок {i}"}}]}})
+            time.sleep(0.05)
+        if word == "tools":
+            say("done")
+        elif wait_for_interrupt(30):
+            result("error_during_execution")
     elif word == "slow":
         say("starting")
         if wait_for_interrupt(30):

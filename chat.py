@@ -36,7 +36,10 @@ from pathlib import Path
 
 from aiohttp import web
 
+import pen
 import project
+import chats
+from chats import DOC_RE, _read_json, _write_json
 
 HERE = Path(__file__).resolve().parent
 
@@ -48,10 +51,17 @@ WORKDIR = HERE
 STOP_GRACE = 5.0       # seconds an interrupted turn gets before the process is killed
 HISTORY_LIMIT = 500    # messages kept per file
 ACTIVITY_LIMIT = 30
+CTX_WINDOW = 200_000        # the context window assumed until a result reports the real one
 MAX_IMAGES = 8
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 
-SESSIONS = {}          # doc -> Session
+MAX_RUNNING = 3        # turns running at once in one file; the next ones wait for a slot
+SESSIONS = {}          # (doc, chat) -> Session
+SLOTS = {}             # doc -> asyncio.Semaphore(MAX_RUNNING)
+_HISTORY = {}          # (doc, chat) -> (file stamp, messages): a chat with no session is read once
+_SENT = {}             # doc -> the chats event its tabs were last sent
+_TASKS = set()         # fire-and-forget pushes, kept so they are not collected half way
+_INDEXES = {}          # doc -> chats.Index: exactly one live Index per file
 _FOUND = None          # detect_providers() result, kept until a recheck or reset()
 _MODELS = {}           # provider id -> [model item], read with _FOUND
 
@@ -60,11 +70,21 @@ _peers = lambda doc: []          # noqa: E731  doc -> [(ws, file name)]
 _tabs = lambda: []               # noqa: E731  every plugin tab with a file id: [(ws, doc)]
 _guard = None
 
-DOC_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 UPLOAD_RE = re.compile(r"^[a-f0-9]{32}\.(png|jpg|gif|webp)$")
 DATA_URL_RE = re.compile(r"^data:image/(png|jpeg|jpg|gif|webp);base64,([A-Za-z0-9+/=\s]+)$")
-BLOCK_RE = re.compile(r"```(actions|questions)[ \t]*\r?\n(.*?)```[ \t]*", re.S)
+BLOCK_RE = re.compile(r"```(actions|questions|plan)[ \t]*\r?\n(.*?)```[ \t]*", re.S)
 SLASH_RE = re.compile(r"^/([A-Za-z0-9][A-Za-z0-9_:.-]*)(?=\s|$)")
+PLAN_STEPS = 12          # steps a plan block keeps
+PLAN_NUM_RE = re.compile(r"^(?:\d+[.)]|[-*+])\s+")
+STEP_RE = re.compile(r"^▸ (\d+)/(\d+)$")     # the agent's "starting step i of N" line
+
+
+def step_marker(line):
+    """[i, N] when the line is exactly a step marker with 1 <= i <= N, else None."""
+    m = STEP_RE.match(line.strip())
+    if m and 1 <= int(m.group(1)) <= int(m.group(2)):
+        return [int(m.group(1)), int(m.group(2))]
+    return None
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_:.-]*$")
 
 # Slash commands. Claude Code runs most of them in -p mode too; these are
@@ -103,12 +123,55 @@ first one recommended, as a fenced block:
 First option
 Second option
 ```
-Open questions you need answered go in a ```questions block, one per line.
+Open questions you need answered go in a ```questions block, one per line. When the answer is
+a choice, put two to four options after the question, separated by " | ", the one you recommend
+first, and a short reason after " — " if it helps, for example:
+```questions
+Which blue for the buttons? | Navy — used on 9 of 12 buttons | Sky | Keep both
+```
+In Plan mode only, a fenced block opened with ```plan holds your plan: one step per line,
+at most 12 steps, for example:
+```plan
+Frame the three cards
+Bind the fills to variables
+```
 A message may start with [Designer's view: ...]: the page and the selection when they
 sent it. "This", "here" and "it" mean that selection. It is a pointer, not a limit:
 read and change anything else in the file (variables, styles, components, other
 pages) as the task needs.
+Other chats may work on this file at the same time. Only one of you can change it at once
+(the pen). If figmosha.py says "pen busy", nothing ran: run the same command again to keep
+your place. If it says you now hold the pen, the file changed while you waited: re-read what
+you need before you change it.
 """
+
+MODE_PROMPT = {
+    "edit": "",
+    "plan": "Plan mode: read the file (figmosha.py with --parallel) but do not change it. "
+            "End your reply with a numbered plan in a fenced plan block, one step per line. "
+            "The designer approves it before you change anything.",
+    "ask": "Ask mode: read only. Use figmosha.py with --parallel; never change the file. "
+           "Answer the designer's question.",
+}
+LEVEL_CHOICE = {"claude": {"fast": ("sonnet", "low"), "deep": ("opus", "high")},
+                "codex": {"fast": (None, "low"), "deep": (None, "high")}}      # None = the default model
+
+
+def _system_prompt(doc_name, reply, mode):
+    base = SYSTEM_PROMPT.format(name=doc_name, reply=reply)
+    return base + ("\n\n" + MODE_PROMPT[mode] if MODE_PROMPT[mode] else "")
+
+
+def _apply_level(cfg, level):
+    """The settings with a chat's thinking level on top: fast/deep set the model and effort."""
+    pick = LEVEL_CHOICE.get(cfg["provider"], {}).get(level)
+    if not pick:
+        return cfg
+    model = pick[0] or _default_model(cfg["provider"])
+    if not model or not _model(cfg["provider"], model):
+        model = cfg["model"]
+    return {**cfg, "model": model, "effort": _effort_for(cfg["provider"], model, pick[1])}
+
 
 # The designer's page and selection, sent by the plugin with each message (docs/CHAT.md,
 # Selection context). Whatever arrives is cut down to these caps; a broken one is dropped.
@@ -186,6 +249,11 @@ TEXTS = {
         "question": "Питання {n}. {q}",
         "answer_to": "[Відповідь на твоє питання: {q}]\n",
         "quoted": "[Цитата з чату]\n{q}\n\n",
+        "plan_go": "Затверджую план. Виконуй за планом.",
+        "plan_redo": "Напиши інший план.",
+        "layers_one": "{n} шар", "layers_few": "{n} шари", "layers_many": "{n} шарів",
+        "mode_ask": "Питання", "mode_plan": "План",
+        "read_only_wrote": "Цей чат у режимі «{mode}» і мав лише читати, але змінив шарів: {n}. Я його зупинив.",
     },
     "en": {
         "reply": "Reply in English.",
@@ -217,6 +285,11 @@ TEXTS = {
         "question": "Question {n}. {q}",
         "answer_to": "[Answer to your question: {q}]\n",
         "quoted": "[Quote from the chat]\n{q}\n\n",
+        "plan_go": "Plan approved. Follow the plan.",
+        "plan_redo": "Write a different plan.",
+        "layers_one": "{n} layer", "layers_few": "{n} layers", "layers_many": "{n} layers",
+        "mode_ask": "Ask", "mode_plan": "Plan",
+        "read_only_wrote": "This chat is in {mode} mode and may only read, but it changed {layers}. I stopped it.",
     },
     "vi": {
         "reply": "Reply in Vietnamese.",
@@ -248,8 +321,28 @@ TEXTS = {
         "question": "Câu hỏi {n}. {q}",
         "answer_to": "[Trả lời câu hỏi của bạn: {q}]\n",
         "quoted": "[Trích từ chat]\n{q}\n\n",
+        "plan_go": "Duyệt kế hoạch. Làm theo kế hoạch.",
+        "plan_redo": "Viết lại kế hoạch khác.",
+        "layers_one": "{n} layer", "layers_few": "{n} layer", "layers_many": "{n} layer",
+        "mode_ask": "Hỏi", "mode_plan": "Kế hoạch",
+        "read_only_wrote": "Cuộc trò chuyện này ở chế độ {mode} và chỉ được đọc, nhưng đã đổi {n} layer. Mình đã dừng nó.",
     },
 }
+
+
+PLAN_DONE = {"uk": ("{n} крок · затверджено", "{n} кроки · затверджено", "{n} кроків · затверджено"),
+             "en": ("{n} step · approved", "{n} steps · approved", "{n} steps · approved"),
+             "vi": ("{n} bước · đã duyệt",) * 3}
+
+
+def plan_done(lang, n):
+    """The turn record's plan step text, with the right plural form (one, few, many)."""
+    forms = PLAN_DONE.get(lang) or PLAN_DONE["uk"]
+    if lang == "uk":
+        one = n % 10 == 1 and n % 100 != 11
+        few = 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14
+        return forms[0 if one else 1 if few else 2].format(n=n)
+    return forms[0 if n == 1 else 2].format(n=n)
 
 
 def tr(lang, key, **kw):
@@ -257,10 +350,59 @@ def tr(lang, key, **kw):
     return TEXTS.get(lang, TEXTS["uk"])[key].format(**kw)
 
 
+def _layers(lang, n):
+    if lang in ("en", "vi"):       # en: one / other; vi has one form
+        return tr(lang, "layers_one" if n == 1 else "layers_many", n=n)
+    one = n % 10 == 1 and n % 100 != 11
+    few = 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14
+    return tr(lang, "layers_one" if one else "layers_few" if few else "layers_many", n=n)
+
+
+def read_only_text(lang, n, mode_name):
+    """The system note for a read-only chat that changed `n` layers."""
+    return tr(lang, "read_only_wrote", n=n, mode=mode_name, layers=_layers(lang, n))
+
+
+def edit_summary(lang, items, n):
+    """The `edit` step's text: the name prefixes (the part before the last "/") the changes share, when
+    they are at most two and every change has one, else "N layers". A capped list proves nothing: N layers."""
+    prefixes = []
+    for it in items:
+        name = (it.get("from") if it.get("kind") == "delete" else it.get("to")) or ""
+        if "/" not in name:
+            return _layers(lang, n)
+        pre = name.rsplit("/", 1)[0]
+        if pre not in prefixes:
+            prefixes.append(pre)
+    if not items or len(items) < n or len(prefixes) > 2:
+        return _layers(lang, n)
+    return " · ".join(p + "/*" for p in prefixes)
+
+
+def _clean_item(it):
+    """One change from the plugin, as stored: known fields only, short strings."""
+    if not isinstance(it, dict) or it.get("kind") not in CHANGE_KINDS or not isinstance(it.get("id"), str):
+        return None
+    out = {"id": it["id"][:40], "kind": it["kind"]}
+    for k in ("from", "to"):
+        v = it.get(k)
+        out[k] = v[:120] if isinstance(v, str) else None
+    if it["kind"] == "edit" and isinstance(it.get("props"), list):
+        out["props"] = [str(x)[:40] for x in it["props"][:20]]
+    return out
+
+
 def reset():
     """Forget all in-memory state. DATA_DIR stays (a restart keeps the history)."""
     global _FOUND
     SESSIONS.clear()
+    SLOTS.clear()
+    _SENT.clear()
+    for st in _NOTIFY.values():
+        st["timer"].cancel()
+    _NOTIFY.clear()
+    _HISTORY.clear()
+    _INDEXES.clear()
     _FOUND = None
     _MODELS.clear()
     project.reset()
@@ -290,22 +432,61 @@ def take_remember(text):
     return clean.strip(), [x[:300] for x in items[:MAX_REMEMBER]]
 
 
+MAX_OPTS, OPT_MAX = 4, 80
+OPT_PIPE_RE = re.compile(r"\s*\|\s*")
+
+
+def parse_question(line):
+    """One line of a ```questions block. `Question? | A | B | C` (two to four options, each
+    `text` or `text — reason`) becomes {"q", "opts": [{"t", "why"}]}; anything else stays the
+    plain string it was, so old histories and plain questions are unchanged."""
+    parts = [p.strip() for p in OPT_PIPE_RE.split(line.strip())]
+    q, raw = parts[0], [p for p in parts[1:] if p]
+    if not q or len(raw) < 2:
+        return line.strip()
+    opts = []
+    for o in raw[:MAX_OPTS]:
+        text, _, why = o.partition(" — ")
+        text = text.strip()[:OPT_MAX]
+        if text:
+            opts.append({"t": text, "why": why.strip()[:OPT_MAX * 2]})
+    return {"q": q, "opts": opts} if len(opts) >= 2 else line.strip()
+
+
+def question_text(q):
+    """The words of a stored question, whichever shape it has."""
+    return q.get("q", "") if isinstance(q, dict) else q if isinstance(q, str) else ""
+
+
+def question_opts(q):
+    """The explicit options of a stored question: [{"t", "why"}], or [] for a plain one."""
+    if not isinstance(q, dict) or not isinstance(q.get("opts"), list):
+        return []
+    return [o for o in q["opts"] if isinstance(o, dict) and isinstance(o.get("t"), str) and o["t"]]
+
+
 def parse_reply(text):
     """Take ```actions / ```questions blocks out of a reply.
 
-    Returns (clean_text, actions, questions). One item per line, at most 4 actions.
+    Returns (clean_text, actions, questions, plan). One item per line, at most 4 actions and 12 plan
+    steps (a step loses its number or bullet). A question line may name its options (parse_question).
     """
-    actions, questions = [], []
+    actions, questions, plan = [], [], []
 
     def take(m):
         items = [x.strip() for x in m.group(2).splitlines() if x.strip()]
-        (actions if m.group(1) == "actions" else questions).extend(items)
+        if m.group(1) == "actions":
+            actions.extend(items)
+        elif m.group(1) == "plan":
+            plan.extend(PLAN_NUM_RE.sub("", x) for x in items)
+        else:
+            questions.extend(parse_question(x) for x in items)
         return ""
 
     clean = BLOCK_RE.sub(take, text or "")
-    if not actions and not questions:
-        return text, [], []
-    return clean.strip(), actions[:4], questions[:10]
+    if not actions and not questions and not plan:
+        return text, [], [], []
+    return clean.strip(), actions[:4], questions[:10], [x for x in plan if x][:PLAN_STEPS]
 
 
 # What Claude Code reports, in words the designer understands (uk, en, vi). Matched first by the
@@ -339,6 +520,9 @@ GENERIC_ERROR = "Claude Code повернув помилку."
 GENERIC_ERROR_EN = "Claude Code returned an error."
 GENERIC_ERROR_VI = "Claude Code trả về lỗi."
 LOST_SESSION = "No conversation found"
+TURN_STEPS = 40         # steps a turn record keeps
+CHANGE_ITEMS = 50       # changes a turn record lists; its count `n` goes on past this
+CHANGE_KINDS = ("rename", "create", "delete", "edit")
 
 
 def error_text(kind, raw, lang="uk"):
@@ -350,6 +534,37 @@ def error_text(kind, raw, lang="uk"):
     if line is None:
         line = next((e[i] for e in ERRORS if e[1] and raw and re.search(e[1], raw, re.I)), generic)
     return f"{line}\n{raw}" if raw else line
+
+
+def error_kind(kind, raw):
+    """The ERRORS code a Claude Code error matches (by kind, then by text); "broken" when none does."""
+    raw = (raw or "").strip()
+    if kind and any(e[0] == kind for e in ERRORS):
+        return kind
+    return next((e[0] for e in ERRORS if e[1] and raw and re.search(e[1], raw, re.I)), "broken")
+
+
+RESETS = re.compile(r"resets?\s+(?:at\s+)?(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)", re.I)
+
+
+def reset_until(raw):
+    """"HH:MM" (24 h) of a limit error's "resets 2pm", None when the text has no such time."""
+    m = RESETS.search(raw or "")
+    if not m:
+        return None
+    t = m.group(1).lower().replace(" ", "")
+    pm = t.endswith("pm")
+    am = t.endswith("am")
+    t = t[:-2] if pm or am else t
+    h, _, mi = t.partition(":")
+    h, mi = int(h), int(mi or 0)
+    if (pm or am) and not 1 <= h <= 12 or h > 23 or mi > 59:
+        return None
+    if pm and h < 12:
+        h += 12
+    elif am and h == 12:
+        h = 0
+    return f"{h:02d}:{mi:02d}"
 
 
 def _basename(p):
@@ -372,20 +587,6 @@ def activity_line(block):
 
 # ─── storage ──────────────────────────────────────────────────────────────
 
-def _write_json(path, data):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, path)
-
-
-def _read_json(path, default):
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return default
-
-
 def _sessions_file(provider="claude"):
     """claude keeps the old sessions.json; codex keeps its thread ids in sessions-codex.json."""
     return DATA_DIR / ("sessions.json" if provider == "claude" else f"sessions-{provider}.json")
@@ -396,13 +597,18 @@ def _sessions(provider="claude"):
     return data if isinstance(data, dict) else {}
 
 
-def _save_session_id(doc, sid, provider="claude"):
+def _session_key(doc, chat=None):
+    return f"{doc}:{chat}" if chat else doc
+
+
+def _save_session_id(doc, sid, provider="claude", chat=None):
     data = _sessions(provider)
-    if data.get(doc) != sid:
+    key = _session_key(doc, chat)
+    if data.get(key) != sid:
         if sid is None:
-            data.pop(doc, None)
+            data.pop(key, None)
         else:
-            data[doc] = sid
+            data[key] = sid
         try:
             _write_json(_sessions_file(provider), data)
         except OSError as e:     # the chat goes on; only a restart forgets the session
@@ -860,13 +1066,13 @@ def claude_supports(flag):
     return flag in CLAUDE_HELP
 
 
-def _agent_env(name="", doc=None):
+def _agent_env(name="", doc=None, chat=None):
     """The bridge env for an agent: no markers of an agent the bridge itself runs in."""
     env = dict(os.environ)
     for k in ("CLAUDECODE", "CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_CI"):
         env.pop(k, None)
     if doc is not None:
-        env.update({"FIGMOSHA_TARGET": doc, "FIGMOSHA_AGENT": "chat",
+        env.update({"FIGMOSHA_TARGET": doc, "FIGMOSHA_AGENT": f"chat:{chat}" if chat else "chat",
                     "FIGMOSHA_FILE": name, "PYTHONIOENCODING": "utf-8"})
     return env
 
@@ -874,11 +1080,14 @@ def _agent_env(name="", doc=None):
 # ─── session ──────────────────────────────────────────────────────────────
 
 class Session:
-    def __init__(self, doc):
+    def __init__(self, doc, chat):
         self.doc = doc
+        self.chat = chat
+        self.agent = f"chat:{chat}"
         self.proc = None
         self.busy = False
         self.stopping = False
+        self.keep_queue = False     # the stop in progress leaves the queued messages to run next
         self.activity = []
         self.inbox = asyncio.Queue()
         self.worker = None
@@ -888,15 +1097,36 @@ class Session:
         self.stderr = []
         self.api_error = None       # kind of the API error Claude Code reported in this turn
         self.lost = False           # --resume found no such session
+        self.err_kind = None        # the kind of the error text the turn ended with
+        self.err_until = None       # "HH:MM" a rate limit resets at
+        self.err_code = self.err_log = None   # a crash: the exit code and the stderr tail
+        self.rec = None             # the running turn's record: steps so far (see _rec_start)
         self.disk_warned = False
-        self.session_id = _sessions().get(doc)            # Claude Code's session
-        self.thread_id = _sessions("codex").get(doc)      # Codex's thread
+        self.session_id = _sessions().get(_session_key(doc, chat))            # Claude Code's session
+        self.thread_id = _sessions("codex").get(_session_key(doc, chat))      # Codex's thread
         self.cproc = None           # the running codex process (one per turn)
         self.running = None         # the provider of the running turn
-        self.want = None            # (model, effort) for Claude, from the settings
+        self.want = None            # (model, effort) for Claude, from the settings and the chat's level
+        self.turn_mode = "edit"     # the chat's mode, fixed when the turn starts (a change waits for the next turn)
         self.proc_key = None        # (lang, model, effort) the claude process was started with
         self.codex_error = None     # the last error event codex printed in this turn
         self.picked = False         # the worker took a message and has not finished it
+        self.slot_wait = False      # the turn waits for a run slot (MAX_RUNNING turns run at once)
+        self.slot_fut = None        # that wait, so Stop can end it
+        self.slot_stopped = False   # Stop ended that wait (a cancel of the worker itself is not that)
+        self.stage = "starting"     # starting | thinking | tool | writing: what the agent is doing
+        self.stage_text = ""        # the tool's activity line
+        self.phase_at = 0           # epoch ms the current phase code began
+        self.phase_sent = None      # (phase, text, pen) the tabs were last told
+        self.plan_ok = False        # True only in the turn an approval started: it may write in plan mode
+        self.step = None            # [i, N]: the approved plan's step the agent last said it started
+        self.step_tail = ""         # a held back partial streamed line that may be a step marker
+        self.turn_t0 = 0.0          # epoch s the last turn began: pen writes since then are its own
+        self.changes = None         # the running turn's changes {n, items}; None between turns
+        self.violated = False       # a read-only chat that wrote was already reported in this turn
+        self.ctx = chats.ctx_of(index(doc).get(chat) or {})     # context use 0-100; None = unknown (always for Codex)
+        self.ctx_window = CTX_WINDOW    # the model's context window, from the last result
+        self.ctx_tokens = None          # the last assistant message's prompt tokens
         h = _read_json(self._history_file(), {})
         h = h if isinstance(h, dict) else {}
         msgs = h.get("messages") if isinstance(h.get("messages"), list) else []
@@ -917,9 +1147,11 @@ class Session:
             self.last_agent = None
 
     def _history_file(self):
-        return DATA_DIR / "history" / f"{self.doc}.json"
+        return index(self.doc).history_file(self.chat)
 
     def save(self):
+        if not index(self.doc).get(self.chat):    # a deleted chat: its file must not come back
+            return True
         try:
             data = {"next_id": self.next_id, "messages": self.messages, "lang": self.lang}
             if self.lang_note:
@@ -932,11 +1164,26 @@ class Session:
             print(f"[chat] cannot save history of {self.doc}: {e!r}", file=sys.stderr, flush=True)
             return False
 
+    async def _set_ctx(self, tokens=None, window=None):
+        """Recompute the context use from the last prompt tokens and the window; tell the tabs
+        (and the chats list) only when the percent changed."""
+        if tokens is not None:
+            self.ctx_tokens = tokens
+        if window:
+            self.ctx_window = window
+        if self.ctx_tokens is None:
+            return
+        pct = max(0, min(100, round(100 * self.ctx_tokens / self.ctx_window)))
+        if pct != self.ctx:
+            self.ctx = pct
+            await self.push({"kind": "ctx", "pct": pct})
+            await notify(self.doc)
+
     def state(self):
         st = settings_state()
         prov = st["settings"]["provider"]
-        return {"ok": True, "doc": self.doc, "messages": self.messages, "busy": self.busy,
-                "activity": self.activity,
+        return {"ok": True, "doc": self.doc, "chat": self.chat, "messages": self.messages, "busy": self.busy,
+                "activity": self.activity, "phase": self.phase_now(), "ctx": self.ctx,
                 "session": self.thread_id if prov == "codex" else self.session_id,
                 "commands": commands_for(prov), "lang": self.lang,
                 "providers": st["providers"], "settings": st["settings"], "models": st["models"]}
@@ -947,7 +1194,7 @@ class Session:
             self.lang = lang
             # --resume keeps the old talk, and the agent follows its language more than
             # the system prompt. A chat with no agent reply yet needs no note.
-            self.lang_note = any(m.get("from") not in ("me", "system") for m in self.messages)
+            self.lang_note = any(m.get("from") not in ("me", "system", "turn") for m in self.messages)
             self.save()
 
     def t(self, key, **kw):
@@ -957,7 +1204,7 @@ class Session:
         return next((m for m in self.messages if m["id"] == mid), None)
 
     async def push(self, event):
-        msg = json.dumps({"type": "chat", "doc": self.doc, "event": event}, ensure_ascii=False)
+        msg = json.dumps({"type": "chat", "doc": self.doc, "chat": self.chat, "event": event}, ensure_ascii=False)
         for ws, _ in _peers(self.doc):
             try:
                 await ws.send_str(msg)
@@ -967,24 +1214,208 @@ class Session:
     async def add(self, frm, text, **extra):
         m = {"id": self.next_id, "from": frm, "text": text, "t": int(time.time())}
         m.update({k: v for k, v in extra.items() if v not in (None, [], "")})
+        if m.get("plan"):
+            m["plan_state"] = "pending"
+            await self.replace_pending()
+        if frm == "turn":
+            m["steps"] = extra.get("steps") or []     # a turn with no steps still has the list
         self.next_id += 1
         self.messages.append(m)
         if len(self.messages) > HISTORY_LIMIT:
             del self.messages[:-HISTORY_LIMIT]
         saved = self.save()
+        if frm == "me":
+            ix = index(self.doc)
+            e = ix.get(self.chat)
+            ix.touch(self.chat, **({"title": chats.title_from(text)} if e and not e["title"] and text else {}))
         await self.push({"kind": "message", "message": m})
+        await notify(self.doc)           # updated, a first-message title, a question waiting
         if not saved and not self.disk_warned:    # once: the chat still works, from memory
             self.disk_warned = True
             await self.add("system", self.t("disk"), error=True)
         return m
 
+    def pending_plan(self):
+        """The newest message with a plan still waiting for the designer, or None."""
+        return next((m for m in reversed(self.messages) if m.get("plan_state") == "pending"), None)
+
+    async def set_plan_state(self, m, state):
+        """A message changes in place: save it and tell the tabs (they replace it by id)."""
+        m["plan_state"] = state
+        self.save()
+        await self.push({"kind": "message", "message": m})
+
+    async def replace_pending(self):
+        """Feedback, a redo or a newer plan: the plans still waiting are no longer the one to approve."""
+        for m in [m for m in self.messages if m.get("plan_state") == "pending"]:
+            await self.set_plan_state(m, "replaced")
+
     async def set_busy(self, busy):
         if self.busy == busy:
             return
         self.busy = busy
-        if not busy:
+        if busy:
+            self.stage, self.stage_text = "starting", ""
+        else:
             self.activity = []
         await self.push({"kind": "busy", "busy": busy})
+        await self.push_phase()
+        await notify(self.doc)
+
+    # ── state and phase ──
+
+    @property
+    def holding(self):
+        h = pen.get(pen.doc_key(self.doc)).holder
+        return bool(h and h["id"] == self.agent)
+
+    @property
+    def pen_wait(self):
+        return any(e["id"] == self.agent for e in pen.get(pen.doc_key(self.doc)).queue)
+
+    def live(self):
+        return {"busy": self.busy, "holding": self.holding, "pen_wait": self.pen_wait,
+                "slot_wait": self.slot_wait}
+
+    def phase(self):
+        """The turn's phase code, None when no turn is on."""
+        return phase_of(self)
+
+    def pen_info(self):
+        """Who the chat waits behind and its place in the line, None when it does not wait."""
+        st = pen.get(pen.doc_key(self.doc)).state()
+        for i, e in enumerate(st["queue"]):
+            if e["id"] == self.agent:
+                return {"holder": (st["holder"] or {}).get("label"), "position": i + 1}
+        return None
+
+    def phase_now(self):
+        """The current phase event, as the tabs get it (None when no turn runs). A window that opens
+        the chat, or reconnects, reads it from the history: the bridge sends a phase only when it changes."""
+        code = phase_of(self)
+        if code is None:
+            return None
+        at = self.phase_at if self.phase_sent is not None and self.phase_sent[0] == code else int(time.time() * 1000)
+        ev = {"phase": code, "text": self.stage_text if code in ("tool", "pen_held") else "", "since": at,
+              "pen": self.pen_info() if code == "pen_wait" else None}
+        if self.step:
+            ev["step"] = list(self.step)
+        return ev
+
+    async def push_phase(self):
+        """Tell the tabs when the phase, its text or the pen line changed. `since` moves with the code."""
+        code = phase_of(self)
+        self._rec_pen(code)
+        if code is None:
+            if self.phase_sent is not None:      # the turn is over: no phase
+                self.phase_sent = None
+                await self.push({"kind": "phase", "phase": None, "text": "", "since": int(time.time() * 1000),
+                                 "pen": None})
+            return
+        text = self.stage_text if code in ("tool", "pen_held") else ""
+        info = self.pen_info() if code == "pen_wait" else None
+        sent = (code, text, json.dumps(info), json.dumps(self.step))
+        if sent == self.phase_sent:
+            return
+        if self.phase_sent is None or self.phase_sent[0] != code:
+            self.phase_at = int(time.time() * 1000)
+        self.phase_sent = sent
+        ev = {"kind": "phase", "phase": code, "text": text, "since": self.phase_at, "pen": info}
+        if self.step:
+            ev["step"] = list(self.step)
+        await self.push(ev)
+
+    # ── the turn's record: what it did, step by step (a `turn` message at the end) ──
+
+    def _rec_start(self):
+        self.rec = {"t0": int(time.time() * 1000), "steps": [], "open": None, "tools": False,
+                    "pen_at": None, "pen_who": None}
+        self.changes, self.violated = {"n": 0, "items": []}, False
+
+    def add_changes(self, items, n):
+        """Changes the bridge credited to this turn's exec. `n` is the true count, the list is capped."""
+        c = self.changes
+        if self.rec is None or c is None:
+            return
+        c["n"] += n
+        for it in items:
+            if len(c["items"]) >= CHANGE_ITEMS:
+                break
+            c["items"].append(it)
+
+    def _rec_add(self, step):
+        r = self.rec
+        if len(r["steps"]) < TURN_STEPS:
+            r["steps"].append(step)
+            return step
+        return None
+
+    def _rec_close(self, now):
+        r = self.rec
+        if r["open"] is not None:
+            r["open"][0]["ms"] = max(0, now - r["open"][1])
+            r["open"] = None
+
+    def _rec_activity(self, text):
+        """An activity line: a `done` step that lasts until the next one. The first one is
+        preceded by a `thought` step when the agent thought for a second or more."""
+        r = self.rec
+        if r is None:
+            return
+        now = int(time.time() * 1000)
+        self._rec_close(now)
+        if not r["tools"]:
+            r["tools"] = True
+            if now - r["t0"] >= 1000:
+                self._rec_add({"k": "thought", "text": "", "ms": now - r["t0"]})
+        step = self._rec_add({"k": "done", "text": text, "ms": 0})
+        if step is not None:
+            r["open"] = (step, now)
+
+    def _rec_pen(self, code):
+        """The wait for the pen becomes a `pen` step (text: who held it) when the wait ends."""
+        r = self.rec
+        if r is None:
+            return
+        if code == "pen_wait":
+            if r["pen_at"] is None:
+                info = self.pen_info()
+                r["pen_at"] = int(time.time() * 1000)
+                r["pen_who"] = (info or {}).get("holder") or ""
+        elif r["pen_at"] is not None:
+            now = int(time.time() * 1000)
+            self._rec_add({"k": "pen", "text": r["pen_who"], "ms": now - r["pen_at"]})
+            r["pen_at"] = None
+
+    def _rec_finish(self, error):
+        """The record message's fields; the turn is over."""
+        r = self.rec
+        now = int(time.time() * 1000)
+        self._rec_pen(None)
+        self._rec_close(now)
+        self.rec = None
+        end = "stopped" if self.stopping else "error" if error else "done"
+        last = ({"k": "stopped", "text": "", "ms": 0} if end == "stopped"
+                else {"k": "error", "text": error.splitlines()[0], "ms": 0} if end == "error" else None)
+        ch, self.changes = self.changes or {"n": 0, "items": []}, None
+        tail = []
+        if ch["n"]:
+            tail.append({"k": "edit", "text": edit_summary(self.lang, ch["items"], ch["n"]), "n": ch["n"]})
+        if last is not None:
+            tail.append(last)
+        if tail:     # the edit step and the terminal step always fit: earlier steps make room
+            del r["steps"][TURN_STEPS - len(tail):]
+            r["steps"].extend(tail)
+        return {"steps": r["steps"], "ms": max(0, now - r["t0"]), "end": end,
+                "changes": {"n": ch["n"], "items": ch["items"], "page_only": True}}
+
+    async def set_stage(self, stage, text=""):
+        """The agent's own events: first sign of life, a tool call, writing the reply."""
+        if (stage == "thinking" and self.stage != "starting") or (stage, text) == (self.stage, self.stage_text):
+            return
+        self.stage, self.stage_text = stage, text
+        await self.push_phase()
+        await notify(self.doc)
 
     # ── process ──
 
@@ -994,7 +1425,7 @@ class Session:
             "-p", "--input-format", "stream-json", "--output-format", "stream-json",
             "--verbose", "--include-partial-messages", "--dangerously-skip-permissions",
             "--model", self._claude_want()[0], "--effort", self._claude_want()[1],
-            "--append-system-prompt", SYSTEM_PROMPT.format(name=name or self.doc, reply=self.t("reply")),
+            "--append-system-prompt", _system_prompt(name or self.doc, self.t("reply"), self.turn_mode),
         ]
         # Project and personal context (project.py): a prompt file, and the skills folder.
         # --add-dir takes several values, so a flag must follow it.
@@ -1020,7 +1451,7 @@ class Session:
         exe = argv[0]
         env = dict(os.environ)
         env.pop("CLAUDECODE", None)      # the bridge may itself run inside Claude Code
-        env.update({"FIGMOSHA_TARGET": self.doc, "FIGMOSHA_AGENT": "chat",
+        env.update({"FIGMOSHA_TARGET": self.doc, "FIGMOSHA_AGENT": self.agent,
                     "FIGMOSHA_FILE": name, "PYTHONIOENCODING": "utf-8"})
         return [exe] + argv[1:], _path_with(env, exe)
 
@@ -1029,7 +1460,7 @@ class Session:
 
     def _claude_key(self):
         # The project key: a changed context or skill restarts Claude with --resume, like a model change.
-        return (self.lang,) + tuple(self._claude_want()) + (project.build(self.doc)["key"],)
+        return (self.lang, self.turn_mode) + tuple(self._claude_want()) + (project.build(self.doc)["key"],)
 
     async def _start(self):
         argv, env = self._argv()
@@ -1038,12 +1469,19 @@ class Session:
         self.proc = await asyncio.create_subprocess_exec(
             *argv, cwd=str(WORKDIR), env=env,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE, limit=64 * 1024 * 1024)
+            stderr=asyncio.subprocess.PIPE, limit=64 * 1024 * 1024, **_GROUP)
         self.reader = asyncio.create_task(self._read(self.proc))
 
     async def _write(self, obj):
         self.proc.stdin.write((json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8"))
         await self.proc.stdin.drain()
+
+    def _err(self, kind, text, raw=None, code=None, log=None):
+        """An error line for the turn's end, remembering its kind (a limit's reset time, a crash's exit code and log)."""
+        self.err_kind = kind
+        self.err_code, self.err_log = code, log
+        self.err_until = reset_until(raw) if kind == "rate_limit" else None
+        return text
 
     def _end_turn(self, error=None):
         if self.turn is not None and not self.turn.done():
@@ -1092,13 +1530,67 @@ class Session:
                 if LOST_SESSION in tail:
                     self.lost = True
                 self._end_turn(None if self.stopping
-                               else self.t("died", code=code, tail=tail).strip())
+                               else self._err("died", self.t("died", code=code, tail=tail).strip(), code=code, log=tail))
+
+    def _hide_steps(self, text):
+        """The step markers ("▸ i/N" alone on a line) of an approved plan's turn, taken out of text.
+        Returns (text, last marker [i, N] or None). Anywhere else the line is just text."""
+        if not self.plan_ok:
+            return text, None
+        last, keep = None, []
+        for line in text.split("\n"):
+            m = step_marker(line)
+            if m:
+                last = m
+            else:
+                keep.append(line)
+        return ("\n".join(keep) if last else text), last
+
+    def _stream_text(self, delta):
+        """A streamed piece of text without step marker lines. A partial line that starts like a
+        marker is held until its line ends (the final message carries the whole text anyway)."""
+        if not self.plan_ok:
+            return delta
+        buf = self.step_tail + delta
+        head, nl, tail = buf.rpartition("\n")
+        out = ""
+        if nl:
+            for line in head.split("\n"):
+                if not step_marker(line):
+                    out += line + "\n"
+        if tail.lstrip().startswith("▸"):
+            self.step_tail = tail
+        else:
+            self.step_tail = ""
+            out += tail
+        return out
+
+    async def _reply(self, text, **extra):
+        """One text of the agent: ```blocks and /remember facts out, then stored as a message.
+        A ```plan block counts only in an unapproved Plan turn; a step marker only in an approved one."""
+        skip_empty = extra.pop("skip_empty", False)      # codex: an empty text is no message
+        rest, remember = take_remember(text)
+        rest, marked = self._hide_steps(rest)
+        clean, actions, questions, plan = parse_reply(rest)
+        parsed_plan = plan
+        if self.turn_mode != "plan" or self.plan_ok:
+            plan = []                   # the block is out of the text, but it is no plan here
+        if marked:
+            self.step = marked
+            await self.push_phase()
+        stray = bool(parsed_plan) and not plan
+        if (marked or skip_empty or stray) and not (clean.strip() or actions or questions or plan or remember):
+            return False
+        await self.set_stage("writing")
+        await self.add("claude", clean, actions=actions, questions=questions, remember=remember, plan=plan, **extra)
+        return True
 
     async def _on_event(self, ev):
+        await self.set_stage("thinking")
         sid = ev.get("session_id")
         if sid and sid != self.session_id:
             self.session_id = sid
-            _save_session_id(self.doc, sid)
+            _save_session_id(self.doc, sid, chat=self.chat)
         t = ev.get("type")
         if t == "system":
             await self._on_system(ev)
@@ -1106,24 +1598,38 @@ class Session:
             e = ev.get("event") or {}
             d = e.get("delta") or {}
             if e.get("type") == "content_block_delta" and d.get("type") == "text_delta":
-                await self.push({"kind": "delta", "text": d.get("text", "")})
+                await self.set_stage("writing")
+                shown = self._stream_text(d.get("text", ""))
+                if shown:
+                    await self.push({"kind": "delta", "text": shown})
         elif t == "assistant":
             if ev.get("is_api_error_message") or ev.get("error"):
                 # Not logged in, limits, overload: the CLI's own English line. The
                 # result that follows carries it; the designer gets it in Ukrainian.
                 self.api_error = str(ev.get("error") or "") or None
                 return
+            self.step_tail = ""         # a partial line held from the stream is not the next message's
+            u = ev.get("message", {}).get("usage") if isinstance(ev.get("message"), dict) else None
+            if isinstance(u, dict) and not ev.get("parent_tool_use_id"):    # a subagent has its own context
+                n = sum(u.get(k) if type(u.get(k)) is int else 0 for k in
+                        ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+                await self._set_ctx(tokens=n)
             for b in (ev.get("message") or {}).get("content") or []:
                 if b.get("type") == "text" and b.get("text", "").strip():
-                    rest, remember = take_remember(b["text"])
-                    clean, actions, questions = parse_reply(rest)
-                    await self.add("claude", clean, actions=actions, questions=questions, remember=remember)
+                    await self._reply(b["text"])
                 elif b.get("type") == "tool_use":
                     line = activity_line(b)
                     self.activity.append({"text": line, "t": int(time.time())})
                     del self.activity[:-ACTIVITY_LIMIT]
+                    self._rec_activity(line)
                     await self.push({"kind": "activity", "text": line})
+                    await self.set_stage("tool", line)
         elif t == "result":
+            mu = ev.get("modelUsage")
+            wins = [m.get("contextWindow") for m in mu.values() if isinstance(m, dict)] if isinstance(mu, dict) else []
+            wins = [w for w in wins if type(w) in (int, float) and w > 0]
+            if wins:
+                await self._set_ctx(window=int(max(wins)))
             err = None
             if ev.get("is_error") and not self.stopping:
                 errs = ev.get("errors") if isinstance(ev.get("errors"), list) else []
@@ -1133,7 +1639,7 @@ class Session:
                     self.lost = True
                 sub = ev.get("subtype")
                 kind = self.api_error or (sub if sub not in ("success", "error_during_execution") else None)
-                err = error_text(kind, raw, self.lang)
+                err = self._err(error_kind(kind, raw), error_text(kind, raw, self.lang), raw)
             self.api_error = None
             self._end_turn(err)
 
@@ -1146,6 +1652,7 @@ class Session:
         elif sub == "status" and ev.get("status") == "compacting":
             line = self.t("compacting")
             self.activity.append({"text": line, "t": int(time.time())})
+            self._rec_activity(line)
             await self.push({"kind": "activity", "text": line})
         elif sub == "compact_boundary":
             await self.add("system", self.t("compacted"))
@@ -1154,11 +1661,11 @@ class Session:
         """/clear: forget that provider's session (and end Claude). The chat history stays."""
         if provider == "codex":
             self.thread_id = None
-            _save_session_id(self.doc, None, "codex")
+            _save_session_id(self.doc, None, "codex", self.chat)
         else:
             await self._close_proc()
             self.session_id = None
-            _save_session_id(self.doc, None)
+            _save_session_id(self.doc, None, chat=self.chat)
         await self.add("system", self.t("cleared", agent="Codex" if provider == "codex" else "Claude"))
 
     async def _close_proc(self):
@@ -1208,17 +1715,17 @@ class Session:
             return await self.turn
         except FileNotFoundError as e:
             print(f"[chat] claude not found: {e!r} argv0={self._argv()[0][0]!r} cwd={WORKDIR}", file=sys.stderr, flush=True)
-            return self.t("no_claude", cmd=CLAUDE_CMD[0])
+            return self._err("no_claude", self.t("no_claude", cmd=CLAUDE_CMD[0]))
         except (OSError, ConnectionError) as e:
             if started:   # it died under the write: its own result or stderr says more
                 try:
                     return await asyncio.wait_for(asyncio.shield(self.turn), 5)
                 except asyncio.TimeoutError:
                     pass
-            return self.t("no_start", e=e)
+            return self._err("no_start", self.t("no_start", e=e))
         except Exception as e:        # never leave the chat busy
             print(f"[chat] turn failed: {e!r}", file=sys.stderr, flush=True)
-            return self.t("broken", e=e)
+            return self._err("broken", self.t("broken", e=e))
         finally:
             self.turn = None
 
@@ -1226,7 +1733,7 @@ class Session:
         """--resume found nothing: end that process and start the next one fresh."""
         if self.running == "codex":
             self.thread_id = None
-            _save_session_id(self.doc, None, "codex")
+            _save_session_id(self.doc, None, "codex", self.chat)
             return
         proc = self.proc
         if proc is not None and proc.returncode is None:
@@ -1241,7 +1748,7 @@ class Session:
                 pass
         self.proc = None
         self.session_id = None
-        _save_session_id(self.doc, None)
+        _save_session_id(self.doc, None, chat=self.chat)
 
     async def _agent_turn(self, job, cfg):
         """One turn on the provider of the settings at the time the turn starts."""
@@ -1265,6 +1772,62 @@ class Session:
         await self.add("system", self.t("switched", provider=PROVIDER_NAMES[now[0]],
                                          model=model_name(*now)))
 
+    async def _take_slot(self):
+        """Wait for one of the file's MAX_RUNNING run slots. False when Stop ended the wait."""
+        sem = _slots(self.doc)
+        if not sem.locked():
+            await sem.acquire()
+            return True
+        self.slot_wait = True
+        self.slot_fut = fut = asyncio.ensure_future(sem.acquire())
+        await self.push_phase()
+        await notify(self.doc)
+        try:
+            await fut
+            return True
+        except asyncio.CancelledError:
+            if not self.slot_stopped:       # the worker itself is being closed
+                if fut.done() and not fut.cancelled():
+                    sem.release()
+                raise
+            return False
+        finally:
+            self.slot_wait, self.slot_fut, self.slot_stopped = False, None, False
+
+    def _hand_back_pen(self):
+        """The turn is over: give the pen back and leave its line. True when the chat held it."""
+        mine = pen.get(pen.doc_key(self.doc))
+        held = mine.release(self.agent)
+        mine.leave(self.agent)
+        for p in list(pen.PENS.values()):     # never a line or a hold on any other file either
+            p.release(self.agent)
+            p.leave(self.agent)
+        return held
+
+    def turn_on(self):
+        """A turn is running and may exec: picked up, not stopping."""
+        return self.busy and self.picked and not self.stopping
+
+    async def _commit_undo(self):
+        """The pen changes hands: every tab closes the undo step the finished turn wrote."""
+        await commit_undo(self.doc)
+
+    async def _do_turn(self, job):
+        """The agent's turn for one message. Returns the error or None."""
+        if not providers():
+            return self._err("no_provider", self.t("no_provider"))
+        e = index(self.doc).get(self.chat) or {}
+        self.turn_mode = chats.mode_of(e)
+        cfg = _apply_level(settings(), chats.level_of(e))
+        if not self.stopping:
+            await self._note_switch(cfg)
+        error = None if self.stopping else await self._agent_turn(job, cfg)
+        if self.lost and not self.stopping:
+            await self._forget_session()
+            await self.add("system", self.t("lost"), kind="lost")
+            error = await self._agent_turn(job, cfg)
+        return error
+
     async def _run(self):
         while True:
             job = await self.inbox.get()
@@ -1277,41 +1840,67 @@ class Session:
                     self.stopping = False
                     await self.set_busy(False)
                 continue
-            if not providers():
-                error = self.t("no_provider")
-            else:
-                cfg = settings()
-                if not self.stopping:
-                    await self._note_switch(cfg)
-                error = None if self.stopping else await self._agent_turn(job, cfg)
-                if self.lost and not self.stopping:
-                    await self._forget_session()
-                    await self.add("system", self.t("lost"))
-                    error = await self._agent_turn(job, cfg)
+            self.stage, self.stage_text = "starting", ""
+            await self.push_phase()
+            got = await self._take_slot()
+            error = None
+            self.err_kind = self.err_until = self.err_code = self.err_log = None
+            try:
+                if got:
+                    self.turn_t0 = time.time()
+                    self.step, self.step_tail = None, ""
+                    self.plan_ok = job.plan_n > 0
+                    self._rec_start()
+                    if self.plan_ok:
+                        self._rec_add({"k": "plan", "text": plan_done(self.lang, job.plan_n), "ms": 0})
+                    await notify(self.doc)
+                    error = await self._do_turn(job)
+            finally:
+                self.plan_ok, self.step, self.step_tail = False, None, ""
+                if got:
+                    _slots(self.doc).release()
+                held = self._hand_back_pen()
             self.running = None
             self.picked = False
+            if held:
+                await self._commit_undo()
+            index(self.doc).touch(self.chat, done_at=int(time.time()), stopped=self.stopping,
+                                  ok=error is None)
+            index(self.doc).set_ctx(self.chat, self.ctx)
+            record = self._rec_finish(error) if got and self.rec is not None else None
             if error:
-                await self.add("system", error, error=True)
+                await self.add("system", error, error=True, kind=self.err_kind or "broken",
+                               until=self.err_until, code=self.err_code, log=self.err_log)
+            if record:
+                await self.add("turn", "", **record)
+            if self.keep_queue:       # a stop that kept the queue ends with this turn: the next one runs
+                self.keep_queue = self.stopping = False
             if self.inbox.empty():
                 self.stopping = False
                 await self.set_busy(False)
             else:
                 self.activity = []
+                await notify(self.doc)
 
     def ensure_worker(self):
         if self.worker is None or self.worker.done():
             self.worker = asyncio.create_task(self._run())
 
-    async def stop(self):
+    async def stop(self, keep_queue=False):
         if not self.busy:
             return
         self.stopping = True
-        while not self.inbox.empty():   # Esc: queued messages are not sent either
+        self.keep_queue = keep_queue
+        while not keep_queue and not self.inbox.empty():   # Esc: queued messages are not sent either
             self.inbox.get_nowait()
         turn = self.turn
         if turn is None and not self.picked:   # nothing picked up yet: just go idle
             self.stopping = False
             await self.set_busy(False)
+            return
+        if self.slot_fut is not None:       # waiting for a run slot: that wait ends at once
+            self.slot_stopped = self.slot_fut.cancel()
+            await self.push_phase()
             return
         if turn is None:              # picked up, not started: the worker skips it
             return
@@ -1330,10 +1919,7 @@ class Session:
         except asyncio.TimeoutError:
             proc = self.proc
             if proc is not None and proc.returncode is None:
-                try:
-                    proc.kill()
-                except ProcessLookupError:
-                    pass
+                _signal_tree(proc, kill=True)     # its Bash children too
             try:
                 await asyncio.wait_for(asyncio.shield(turn), 5)
             except asyncio.TimeoutError:
@@ -1343,7 +1929,7 @@ class Session:
 
     def _codex_argv(self, job, model, effort):
         name = next((n for _, n in _peers(self.doc) if n), "") or ""
-        prompt = SYSTEM_PROMPT.format(name=name or self.doc, reply=self.t("reply"))
+        prompt = _system_prompt(name or self.doc, self.t("reply"), self.turn_mode)
         built = project.materialize(self.doc)
         if built:
             prompt += "\n" + project.codex_text(built)
@@ -1357,7 +1943,7 @@ class Session:
         if self.thread_id:
             argv.append(self.thread_id)
         argv.append("-")
-        return argv, _path_with(_agent_env(name, self.doc), argv[0])
+        return argv, _path_with(_agent_env(name, self.doc, self.chat), argv[0])
 
     async def _codex_turn(self, job, model, effort):
         """Start codex exec for one message, wait for the end. Returns the error or None."""
@@ -1376,7 +1962,7 @@ class Session:
                     **_GROUP)
             except OSError as e:
                 print(f"[chat] codex did not start: {e!r} argv0={argv[0]!r}", file=sys.stderr, flush=True)
-                return self.t("codex_no_start", e=e)
+                return self._err("no_start", self.t("codex_no_start", e=e))
             self.cproc = proc
             self.reader = asyncio.create_task(self._read_codex(proc))
             if self.stopping:         # Stop landed while codex was starting
@@ -1392,7 +1978,7 @@ class Session:
             return await self.turn
         except Exception as e:        # never leave the chat busy
             print(f"[chat] codex turn failed: {e!r}", file=sys.stderr, flush=True)
-            return self.t("broken", e=e)
+            return self._err("broken", self.t("broken", e=e))
         finally:
             if self.reader is not None and self.cproc is not None:
                 try:
@@ -1455,9 +2041,10 @@ class Session:
                 if self.stopping or self.lost:
                     self._end_turn(None)
                 elif self.codex_error:
-                    self._end_turn(self.codex_error)
+                    self._end_turn(self._err("broken", self.codex_error))
                 else:
-                    self._end_turn(self.t("codex_died", code=code, tail=tail).strip())
+                    self._end_turn(self._err("died", self.t("codex_died", code=code, tail=tail).strip(),
+                                             code=code, log=tail))
 
     def _codex_error_text(self, raw):
         """The error line, with the API error code and message from codex's JSON when it has one."""
@@ -1479,26 +2066,25 @@ class Session:
         line = line if len(line) <= 120 else line[:119] + "…"
         self.activity.append({"text": line, "t": int(time.time())})
         del self.activity[:-ACTIVITY_LIMIT]
+        self._rec_activity(line)
         await self.push({"kind": "activity", "text": line})
+        await self.set_stage("tool", line)
 
     async def _on_codex_event(self, ev, shown):
+        await self.set_stage("thinking")
         t = ev.get("type")
         if t == "thread.started":
             tid = ev.get("thread_id")
             if isinstance(tid, str) and tid and tid != self.thread_id:
                 self.thread_id = tid
-                _save_session_id(self.doc, tid, "codex")
+                _save_session_id(self.doc, tid, "codex", self.chat)
         elif t in ("item.started", "item.completed", "item.updated"):
             item = ev.get("item")
             if not isinstance(item, dict) or not isinstance(item.get("type"), str):
                 return
             kind, iid = item["type"], item.get("id")
             if t == "item.completed" and kind == "agent_message":
-                rest, remember = take_remember(str(item.get("text") or ""))
-                clean, actions, questions = parse_reply(rest)
-                if clean.strip() or actions or questions or remember:
-                    await self.add("claude", clean, actions=actions, questions=questions, remember=remember,
-                                   agent="codex")
+                await self._reply(str(item.get("text") or ""), agent="codex", skip_empty=True)
             elif kind in ("agent_message", "error") or t == "item.updated":
                 return                # a warning, or a part of a message: nothing to show
             elif iid is None or iid not in shown:
@@ -1511,12 +2097,12 @@ class Session:
         elif t == "turn.failed":
             err = ev.get("error") if isinstance(ev.get("error"), dict) else {}
             msg = err.get("message") or self.codex_error or ""
-            self._end_turn(None if self.stopping else
-                           (self._codex_error_text(msg) if msg else self.t("codex_error")))
+            self._end_turn(None if self.stopping else self._err(
+                "broken", self._codex_error_text(msg) if msg else self.t("codex_error")))
         elif t == "turn.completed":
             self._end_turn(None)
 
-    async def close(self):
+    async def close(self, deleting=False):
         was_busy = self.busy
         for task in (self.worker,):
             if task:
@@ -1540,19 +2126,22 @@ class Session:
             try:
                 await asyncio.wait_for(proc.wait(), 2)
             except asyncio.TimeoutError:
-                try:
-                    proc.kill()
-                except ProcessLookupError:
-                    pass
+                _signal_tree(proc, kill=True)
                 await proc.wait()
+            else:
+                if os.name != "nt":
+                    _signal_tree(proc, kill=True)     # a Bash child may outlive the agent
         if self.reader:
             try:
                 await asyncio.wait_for(self.reader, 2)
             except (asyncio.TimeoutError, asyncio.CancelledError):
                 pass
+        if self._hand_back_pen():   # nobody is left to write: the step it wrote closes
+            await self._commit_undo()
         if was_busy:          # the next bridge starts idle: say why the answer is missing
             self.busy = False
-            await self.add("system", self.t("bridge_down"), error=True)
+            if not deleting:
+                await self.add("system", self.t("bridge_down"), error=True)
 
 
 # Codex from npm is a wrapper (node codex.js, or codex.cmd) that runs the native binary as a
@@ -1599,8 +2188,9 @@ class _Clear:
 class _Job:
     """One message: Claude's content blocks, and the prompt and photo files for Codex."""
 
-    def __init__(self, content, prompt, files):
+    def __init__(self, content, prompt, files, plan_n=0):
         self.content, self.prompt, self.files = content, prompt, files
+        self.plan_n = plan_n        # an approval: the plan's step count (the turn may write); 0 otherwise
 
 
 def codex_command(cmd):
@@ -1613,11 +2203,108 @@ def codex_command(cmd):
     return m.group(2) if m and m.group(2).strip() else cmd
 
 
-def session(doc):
-    s = SESSIONS.get(doc)
+def index(doc):
+    ix = _INDEXES.get(doc)
+    if ix is None:
+        ix = _INDEXES[doc] = chats.Index(DATA_DIR, doc)
+    return ix
+
+
+class BadChat(ValueError):
+    """The chat id is not a chat of this file."""
+
+
+BAD_CHAT = "'chat' must be a chat id of this file"
+
+
+def current_id(doc):
+    """The file's current chat; the first chat is made when there is none."""
+    ix = index(doc)
+    if ix.current is None:
+        if ix.chats:
+            ix.set_current(ix.chats[0]["id"])
+        else:
+            ix.create()
+    return ix.current
+
+
+def session(doc, cid=None):
+    """The session of one chat; cid=None is the file's current chat. BadChat for a chat not in the file."""
+    if cid is None:
+        cid = current_id(doc)
+    elif not index(doc).get(cid):
+        raise BadChat(BAD_CHAT)
+    s = SESSIONS.get((doc, cid))
     if s is None:
-        s = SESSIONS[doc] = Session(doc)
+        s = SESSIONS[(doc, cid)] = Session(doc, cid)
     return s
+
+
+def label_of(doc, who):
+    """The pen label of an agent: its chat's title, else the id (who = "chat:<id>")."""
+    cid = who.split(":", 1)[1] if isinstance(who, str) and who.startswith("chat:") else who
+    try:
+        e = index(doc).get(cid)
+    except ValueError:
+        e = None
+    return (e or {}).get("title") or who
+
+
+def _slots(doc):
+    sem = SLOTS.get(doc)
+    if sem is None:
+        sem = SLOTS[doc] = asyncio.Semaphore(MAX_RUNNING)
+    return sem
+
+
+PHASES = ("starting", "thinking", "tool", "writing", "pen_wait", "pen_held", "stopping")
+
+
+def phase_of(s):
+    """What a chat's turn is doing now, None when no turn is on. Priority: stopping, pen_wait,
+    pen_held, then the agent's own stage (writing, tool, thinking, starting)."""
+    if not s.busy:
+        return None
+    if s.stopping:
+        return "stopping"
+    if s.pen_wait:
+        return "pen_wait"
+    if s.holding:
+        return "pen_held"
+    return s.stage
+
+
+def _messages_of(doc, cid):
+    s = SESSIONS.get((doc, cid))
+    if s is not None:
+        return s.messages
+    f = index(doc).history_file(cid)
+    try:
+        st = f.stat()
+        stamp = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return []
+    hit = _HISTORY.get((doc, cid))
+    if hit and hit[0] == stamp:
+        return hit[1]
+    h = _read_json(f, {})
+    msgs = h.get("messages") if isinstance(h, dict) else None
+    msgs = [m for m in msgs if isinstance(m, dict)] if isinstance(msgs, list) else []
+    _HISTORY[(doc, cid)] = (stamp, msgs)
+    return msgs
+
+
+def _undo_of(doc, s, writes):
+    """"mine" when the chat's last turn wrote and nobody wrote after it; {"after": label} when
+    someone did; None when that turn did not write."""
+    if s is None:
+        return None
+    mine = [i for i, w in enumerate(writes) if w["id"] == s.agent and w["t"] >= s.turn_t0]
+    if not mine:
+        return None
+    later = next((w for w in writes[mine[-1] + 1:] if w["id"] != s.agent), None)
+    return {"after": label_of(doc, later["id"]) if later["id"].startswith("chat:") else "terminal"} \
+        if later else "mine"
 
 
 async def shutdown(app=None):
@@ -1681,7 +2368,10 @@ async def _send(doc, body):
     if not text and not images:
         return 400, {"ok": False, "error": "empty message"}
 
-    s = session(doc)
+    try:
+        s = session(doc, body.get("chat"))
+    except BadChat:
+        return 400, {"ok": False, "error": BAD_CHAT}
     s.set_lang(body.get("lang"))
     quote = answer = None
     q_id, ans = body.get("quote"), body.get("answer")
@@ -1692,7 +2382,7 @@ async def _send(doc, body):
         if 0 <= ans["i"] < len(qs):
             answer = {"msg": ans["msg"], "i": ans["i"]}
             quote = {"id": target["id"], "from": target["from"], **({"agent": target["agent"]} if target.get("agent") else {}),
-                     "text": s.t("question", n=ans["i"] + 1, q=qs[ans["i"]])}
+                     "text": s.t("question", n=ans["i"] + 1, q=question_text(qs[ans["i"]]))}
     if quote is None and isinstance(q_id, int) and not isinstance(q_id, bool):
         target = s.find(q_id)
         if target:
@@ -1704,6 +2394,8 @@ async def _send(doc, body):
     skill = cmd if cmd and cmd in project.skills(doc) else None
     if cmd and not skill:
         ctx = None              # a command goes to the agent as typed
+    if not answer:              # feedback on a plan that waits for approval: that plan is out
+        await s.replace_pending()
     m = await s.add("me", text, images=[u for u, _, _ in images], quote=quote, answer=answer, context=ctx)
     dropped = len(body["images"]) - len(images) if isinstance(body.get("images"), list) else 0
     if dropped > 0:
@@ -1711,7 +2403,7 @@ async def _send(doc, body):
                     else s.t("photos_dropped", n=dropped), error=True)
 
     if not providers():                 # no agent on this computer: say how to get one
-        await s.add("system", s.t("no_provider"), error=True)
+        await s.add("system", s.t("no_provider"), error=True, kind="no_provider")
         return 200, {"ok": True, "id": m["id"]}
     provider = settings()["provider"]
     if cmd in CLEAR_COMMANDS:
@@ -1778,7 +2470,10 @@ async def remembered(doc, body):
     mid, i, how = body.get("mid"), body.get("i"), body.get("how")
     if type(mid) is not int or type(i) is not int or how not in REMEMBER_HOW or not valid_doc(doc):
         return False
-    s = session(doc)
+    try:
+        s = session(doc, body.get("chat"))
+    except BadChat:
+        return False
     m = s.find(mid)
     if not m or not (0 <= i < len(m.get("remember") or [])):
         return False
@@ -1788,21 +2483,396 @@ async def remembered(doc, body):
     return True
 
 
-async def stop(doc):
-    s = SESSIONS.get(doc)
+async def stop(doc, cid=None):
+    """Stop a chat's turn (cid=None: the current chat). Nothing running, or no such chat: nothing."""
+    ix = index(doc)
+    s = SESSIONS.get((doc, cid if cid is not None else ix.current))
     if s is not None:
         await s.stop()
 
 
-def state(doc, lang=None):
-    s = session(doc)
+def state(doc, lang=None, cid=None):
+    """One chat's state, which is the current chat when cid is None. BadChat for a foreign id."""
+    s = session(doc, cid)
     s.set_lang(lang)
     return s.state()
 
 
+def load(doc, lang=None, cid=None):
+    """state(), and that chat becomes the file's current one."""
+    st = state(doc, lang, cid)
+    index(doc).set_current(st["chat"])
+    return st
+
+
 def status_of(doc):
-    s = SESSIONS.get(doc)
-    return {"busy": s.busy} if s is not None else None
+    mine = [s for (d, _), s in SESSIONS.items() if d == doc]
+    return {"busy": any(s.busy for s in mine)} if mine else None
+
+
+# ─── managing the chats of a file ─────────────────────────────────────────
+
+TITLE_LIMIT = 80
+
+
+def chat_state(doc, cid, msgs=None):
+    """One chat's state code (chats.state_of) from its entry, history and live session."""
+    s = SESSIONS.get((doc, cid))
+    live = s.live() if s else {"busy": False, "holding": False, "pen_wait": False, "slot_wait": False}
+    return chats.state_of(index(doc).get(cid), _messages_of(doc, cid) if msgs is None else msgs, live)
+
+
+SUB_MAX = 60
+OPT_SPLIT_RE = re.compile(r"\s*/\s*|\s+(?:or|hoặc|або|чи)\s+", re.I)
+
+
+MD_MARK_RE = re.compile(r"^(?:#{1,6}|>|[-*+])\s+")
+
+
+def _line(text, limit=SUB_MAX):
+    """The first non-empty line of a text, a markdown mark (`# `, `> `, `- `) off the front, cut to
+    `limit` with …; None if empty. Only the head of the text is looked at."""
+    for ln in str(text or "")[:400].splitlines():
+        ln = MD_MARK_RE.sub("", ln.strip(), count=1).strip()
+        if ln:
+            return ln if len(ln) <= limit else ln[:limit - 1].rstrip() + "…"
+    return None
+
+
+def _opts_of(q):
+    """The two answers a question names itself, else []. Only a clause after ":" or a closing "(a / b)",
+    or a question of at most 3 words ("A or B?"), is read; a sentence is never cut into pieces, and a
+    list of more than two is not offered. Questions are plain strings: no buttons beats a wrong answer."""
+    q = str(q).strip().rstrip("?？ ").strip()
+    inner = re.search(r"\(([^()]*)\)$", q)
+    if inner:
+        tail = inner.group(1)
+    elif ":" in q:
+        tail = q.rsplit(":", 1)[1]
+    elif len(q.split()) <= 3:
+        tail = q
+    else:
+        return []
+    parts = [p.strip() for p in OPT_SPLIT_RE.split(tail)]
+    if len(parts) != 2 or any(not p or len(p) > 24 or len(p.split()) > 3 for p in parts):
+        return []
+    return parts
+
+
+def _last_claude(messages):
+    return next((m for m in reversed(messages) if m.get("from") == "claude"), None)
+
+
+def _row_text(state, code, s, messages):
+    """(sub, ask) of a row. Both come from the messages the chat already holds (live or cached)."""
+    if state == "needs_you":
+        m = _last_claude(messages)
+        qs = [q for q in (m.get("questions") or []) if question_text(q).strip()] if m else []
+        if qs:
+            i = next(i for i, q in enumerate(m["questions"]) if question_text(q).strip())
+            raw = m["questions"][i]
+            q = question_text(raw)
+            # The agent's own options first (2 shown); only an old plain question is guessed at.
+            opts = [o["t"] for o in question_opts(raw)[:2]] or _opts_of(q)
+            return _line(q), {"msg": m["id"], "i": i, "q": q, "opts": opts}
+        done = m.get("remembered") if m and isinstance(m.get("remembered"), dict) else {}
+        fresh = [f for i, f in enumerate(m.get("remember") or []) if str(i) not in done] if m else []
+        return _line(fresh[0] if fresh and isinstance(fresh[0], str) else (m or {}).get("text")), None
+    if state in ("holding", "running", "queued_pen", "queued_slot"):
+        return (_line(s.stage_text) if s and code in ("tool", "pen_held") else None), None
+    last = next((m for m in reversed(messages) if m.get("from") != "turn"), None)
+    if state == "error":
+        return _line((last or {}).get("text")), None
+    m = _last_claude(messages)
+    return (_line(m.get("text")) if m else None), None
+
+
+def _row_err(state, messages):
+    """{kind, until} of the error that ended an error row (its last message), so the list can say why."""
+    last = next((m for m in reversed(messages) if m.get("from") != "turn"), None)
+    if state != "error" or not last or last.get("from") != "system" or not last.get("kind"):
+        return None
+    return {"kind": last["kind"], "until": last.get("until")}
+
+
+def chats_event(doc):
+    ix = index(doc)
+    st = pen.get(pen.doc_key(doc)).state()
+    writes = st.pop("writes")
+    rows = []
+    for e in ix.chats:
+        s = SESSIONS.get((doc, e["id"]))
+        msgs = _messages_of(doc, e["id"])
+        state = chat_state(doc, e["id"], msgs)
+        code = phase_of(s) if s else None
+        sub, ask = _row_text(state, code, s, msgs)
+        row = {"id": e["id"], "title": e["title"], "updated": e["updated"],
+               "state": state, "phase": code,
+               "undo": _undo_of(doc, s, writes), "sub": sub, "ask": ask,
+               "mode": chats.mode_of(e), "level": chats.level_of(e),
+               "plan": any(m.get("plan_state") == "pending" for m in msgs),
+               "ctx": s.ctx if s else chats.ctx_of(e),
+               "step": list(s.step) if s and s.step and code else None}
+        err = _row_err(state, msgs)
+        if err:
+            row["err"] = err
+        rows.append(row)
+    running = sum(1 for (d, _), s in SESSIONS.items() if d == doc and s.busy and not s.slot_wait)
+    return {"kind": "chats", "current": ix.current, "chats": rows, "pen": st, "running": running}
+
+
+NOTIFY_GAP = 0.25       # s: the list goes to the tabs at most this often when it changes in a burst
+_NOTIFY = {}            # doc -> {"loop", "timer", "dirty"} while the gap after a send runs
+
+
+async def _send_chats(doc):
+    ev = chats_event(doc)
+    if _SENT.get(doc) != ev:
+        _SENT[doc] = ev
+        await _push_doc(doc, ev)
+
+
+def _notify_tail(doc, st):
+    """The gap is over: one more send when something changed during it."""
+    if _NOTIFY.get(doc) is st:
+        del _NOTIFY[doc]
+    if st["dirty"]:
+        task = st["loop"].create_task(_send_chats(doc))
+        _TASKS.add(task)
+        task.add_done_callback(_TASKS.discard)
+
+
+async def notify(doc):
+    """Tell every tab of the file the chats list, when something in it changed. The first change goes
+    out at once; the rest of a burst (a tool call every few ms) comes as one event after the gap.
+    The manage ops (new, rename, delete, seen) push by themselves, at once."""
+    loop = asyncio.get_running_loop()
+    st = _NOTIFY.get(doc)
+    if st is not None and st["loop"] is loop:
+        st["dirty"] = True
+        return
+    st = {"loop": loop, "dirty": False}
+    st["timer"] = loop.call_later(NOTIFY_GAP, _notify_tail, doc, st)
+    _NOTIFY[doc] = st
+    await _send_chats(doc)
+
+
+def doc_of_agent(agent):
+    """The document a chat agent ("chat:<id>") belongs to, None when it has no session."""
+    return next((s.doc for s in SESSIONS.values() if s.agent == agent), None)
+
+
+def can_write(agent):
+    """(True, None) when this agent may change a file, else (False, "ask" | "plan").
+    A chat is judged by its OWN session's mode as the running turn started it, wherever it execs.
+    Terminals, named agents and a chat with no session are not limited here."""
+    own = doc_of_agent(agent) if agent else None
+    s = SESSIONS.get((own, agent.split(":", 1)[1])) if own else None
+    if s is None:
+        return True, None
+    mode = s.turn_mode
+    if mode == "ask" or (mode == "plan" and not s.plan_ok):
+        return False, mode
+    return True, None
+
+
+def _session_of(agent):
+    own = doc_of_agent(agent) if agent else None
+    return SESSIONS.get((own, agent.split(":", 1)[1])) if own else None
+
+
+def on_changes(doc, agent, items, n=None):
+    """Changes the plugin saw that this chat's exec made: counted in its running turn (none running: dropped).
+    `doc` is the chat's own file. `n` is the true count when `items` was capped by the plugin."""
+    s = SESSIONS.get((doc, agent.split(":", 1)[1])) if agent and ":" in agent else None
+    if s is None:
+        return
+    clean = [c for c in map(_clean_item, items) if c]
+    s.add_changes(clean, max(n or 0, len(clean)))
+
+
+async def violation(doc, cid, n, items=()):
+    """A chat that may only read (Ask, or Plan before approval) wrote anyway: tell the designer at once
+    and stop the turn the way Stop does, so the pen goes back. Once per turn; not when no turn runs."""
+    s = SESSIONS.get((doc, cid))
+    if s is None or s.rec is None or s.violated or s.stopping:
+        return
+    mode = s.turn_mode
+    if not (mode == "ask" or (mode == "plan" and not s.plan_ok)):
+        return
+    s.violated = True
+    on_changes(doc, "chat:" + cid, list(items), n)    # the turn record counts them too: n matches the message
+    await s.add("system", read_only_text(s.lang, n, s.t("mode_" + mode)),
+                kind="read_only_wrote", n=n, mode=mode)
+    await _send_chats(doc)         # at once, not with the next coalesced list
+    await s.stop(keep_queue=True)      # the designer's queued messages are not part of the violation
+
+
+def turn_on(doc, cid):
+    """True while that chat runs a turn that may exec (not stopping, not deleted)."""
+    s = SESSIONS.get((doc, cid))
+    return bool(s and s.turn_on())
+
+
+async def commit_undo(doc):
+    """The pen changes hands: every tab of the file closes the undo step the last writer made."""
+    msg = json.dumps({"type": "commit-undo"})
+    for ws, _ in _peers(doc):
+        try:
+            await ws.send_str(msg)
+        except Exception:
+            pass
+
+
+def on_pen(key, state):
+    """pen.on_change: the pen of some document changed hands or line. Chats waiting for it, or
+    holding it, change phase; the list changes state (also for a terminal holder, with no chat open)."""
+    doc = pen.doc_of(key)
+    if doc is None or not (any(d == doc for d, _ in SESSIONS) or _peers(doc)):
+        return
+
+    async def push():
+        for (d, _), s in list(SESSIONS.items()):
+            if d == doc:
+                await s.push_phase()
+        await notify(doc)
+    task = asyncio.get_running_loop().create_task(push())
+    _TASKS.add(task)
+    task.add_done_callback(_TASKS.discard)
+
+
+async def _push_doc(doc, event):
+    msg = json.dumps({"type": "chat", "doc": doc, "event": event}, ensure_ascii=False)
+    for ws, _ in _peers(doc):
+        try:
+            await ws.send_str(msg)
+        except Exception:
+            pass
+
+
+async def manage(doc, op, body):
+    """list / new / rename / delete / seen on a file's chats. Returns (status, json);
+    every success also pushes the new list to the file's open tabs."""
+    if not valid_doc(doc):
+        return 400, {"ok": False, "error": "'doc' must be the file's doc id"}
+    ix = index(doc)
+    out = {}
+    if op in ("rename", "delete", "seen"):
+        cid = body.get("chat")
+        if not ix.get(cid):
+            return 400, {"ok": False, "error": BAD_CHAT}
+    if op == "new":
+        title = body.get("title")
+        title = title.strip()[:TITLE_LIMIT] if isinstance(title, str) else ""
+        out["chat"] = ix.create(title)["id"]
+    elif op == "rename":
+        title = body.get("title")
+        if not isinstance(title, str):
+            return 400, {"ok": False, "error": "'title' must be text"}
+        ix.rename(cid, title.strip()[:TITLE_LIMIT])
+    elif op == "delete":
+        # Out of the index first: session() refuses the chat from here on, so nothing can start
+        # a new session while the old one is being stopped.
+        s = SESSIONS.pop((doc, cid), None)
+        ix.delete(cid)
+        if s is not None:
+            await s.stop()
+            await s.close(deleting=True)
+    elif op == "seen":
+        ix.mark_seen(cid)
+    ev = chats_event(doc)
+    if op != "list":
+        _SENT[doc] = ev
+        await _push_doc(doc, ev)
+    return 200, {"ok": True, **out, "current": ev["current"], "chats": ev["chats"]}
+
+
+async def set_mode(doc, cid, mode=None, level=...):
+    """Change a chat's mode and/or thinking level. Returns (status, json). A running turn keeps the
+    mode it started with (Session.turn_mode); the next turn uses the new one. Pushes the list at once."""
+    if not valid_doc(doc):
+        return 400, {"ok": False, "error": "'doc' must be the file's doc id"}
+    ix = index(doc)
+    if not ix.get(cid):
+        return 400, {"ok": False, "error": BAD_CHAT}
+    if mode is not None and mode not in chats.MODES:
+        return 400, {"ok": False, "error": "'mode' must be edit, plan or ask"}
+    if level is not ... and level not in chats.LEVELS:
+        return 400, {"ok": False, "error": "'level' must be fast, deep or null"}
+    ix.set_mode(cid, mode, level)
+    ev = chats_event(doc)
+    _SENT[doc] = ev
+    await _push_doc(doc, ev)
+    return 200, {"ok": True, "current": ev["current"], "chats": ev["chats"]}
+
+
+PLAN_ACTIONS = ("approve", "redo")
+APPROVED = "The designer approved the plan: you may now change the file."
+STEP_ASK = 'Before you start step i, write a line "▸ i/N" on its own.'
+
+
+async def plan(doc, body):
+    """Approve or redo the chat's newest pending plan. Returns (status, json). An approval switches the chat
+    to Edit mode and starts a turn that may write (Session.plan_ok too) and asks the agent to mark each
+    step; a redo asks for another plan.
+    Both push the chats list at once. Any other plan, or a busy chat, is a 409."""
+    if not valid_doc(doc):
+        return 400, {"ok": False, "error": "'doc' must be the file's doc id"}
+    msg, action = body.get("msg"), body.get("action")
+    if action not in PLAN_ACTIONS:
+        return 400, {"ok": False, "error": "'action' must be approve or redo"}
+    if type(msg) is not int:
+        return 400, {"ok": False, "error": "'msg' must be a message id"}
+    try:
+        s = session(doc, body.get("chat"))
+    except BadChat:
+        return 400, {"ok": False, "error": BAD_CHAT}
+    m = s.find(msg)
+    if s.busy or m is None or m is not s.pending_plan():
+        return 409, {"ok": False, "error": "plan is not pending"}
+    s.set_lang(body.get("lang"))
+    steps = len(m.get("plan") or [])
+    if action == "approve":
+        text = s.t("plan_go")
+        index(doc).set_mode(s.chat, "edit")      # from here on the chat runs as Edit: later turns may write too
+        await s.set_plan_state(m, "approved")
+        reply = await s.add("me", text, plan_of=msg)
+        content = f"{text}\n\n{APPROVED} The plan has {steps} steps. {STEP_ASK}"
+        job = _Job(content, content, [], plan_n=steps)
+    else:
+        text = s.t("plan_redo")
+        await s.set_plan_state(m, "replaced")
+        reply = await s.add("me", text)
+        job = _Job(text, text, [])
+    if not providers():
+        await s.add("system", s.t("no_provider"), error=True, kind="no_provider")
+    else:
+        await s.set_busy(True)
+        s.inbox.put_nowait(job)
+        s.ensure_worker()
+    ev = chats_event(doc)
+    _SENT[doc] = ev
+    await _push_doc(doc, ev)
+    return 200, {"ok": True, "id": reply["id"], "current": ev["current"], "chats": ev["chats"]}
+
+
+async def plan_handler(request):
+    blocked = _blocked(request)
+    if blocked is not None:
+        return blocked
+    body = await _body(request)
+    status, out = await plan(body.get("doc"), body)
+    return web.json_response(out, status=status)
+
+
+async def mode_handler(request):
+    blocked = _blocked(request)
+    if blocked is not None:
+        return blocked
+    body = await _body(request)
+    status, out = await set_mode(body.get("doc"), body.get("chat"), body.get("mode"),
+                                 body["level"] if "level" in body else ...)
+    return web.json_response(out, status=status)
 
 
 # ─── HTTP ─────────────────────────────────────────────────────────────────
@@ -1827,7 +2897,30 @@ async def history_handler(request):
     if not valid_doc(doc):
         return web.json_response({"ok": False, "error": "'doc' must be the file's doc id"},
                                  status=400)
-    return web.json_response(state(doc))
+    try:
+        return web.json_response(state(doc, None, request.query.get("chat")))
+    except BadChat:
+        return web.json_response({"ok": False, "error": BAD_CHAT}, status=400)
+
+
+async def list_handler(request):
+    blocked = _blocked(request)
+    if blocked is not None:
+        return blocked
+    doc = request.query.get("doc")
+    status, out = await manage(doc, "list", {})
+    return web.json_response(out, status=status)
+
+
+def _manage_handler(op):
+    async def handler(request):
+        blocked = _blocked(request)
+        if blocked is not None:
+            return blocked
+        body = await _body(request)
+        status, out = await manage(body.get("doc"), op, body)
+        return web.json_response(out, status=status)
+    return handler
 
 
 async def send_handler(request):
@@ -1848,7 +2941,10 @@ async def stop_handler(request):
     if not valid_doc(doc):
         return web.json_response({"ok": False, "error": "'doc' must be the file's doc id"},
                                  status=400)
-    await stop(doc)
+    cid = body.get("chat")
+    if cid is not None and not index(doc).get(cid):
+        return web.json_response({"ok": False, "error": BAD_CHAT}, status=400)
+    await stop(doc, cid)
     return web.json_response({"ok": True})
 
 
@@ -1935,6 +3031,11 @@ def setup(app, *, guard, peers, tabs=None):
     if tabs is not None:
         _tabs = tabs
     app.router.add_get("/chat", history_handler)
+    app.router.add_get("/chat/list", list_handler)
+    for op in ("new", "rename", "delete", "seen"):
+        app.router.add_post(f"/chat/{op}", _manage_handler(op))
+    app.router.add_post("/chat/mode", mode_handler)
+    app.router.add_post("/chat/plan", plan_handler)
     app.router.add_get("/chat/settings", settings_handler)
     app.router.add_post("/chat/settings", settings_handler)
     app.router.add_post("/chat/recheck", recheck_handler)

@@ -62,6 +62,14 @@
   #icon.st-busy, #icon.st-conn { animation: spin 1.1s linear infinite; }
   /* Buttons on the right edge of the header, in one row. */
   #barActions { display: flex; align-items: center; gap: 2px; flex: none; }
+  /* The collapsed plugin (220x28): Figmosha, one mono glyph and one line. The chat window shows the file name instead. */
+  #mini { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  #mini b { flex: none; font-weight: 700; }
+  #mini .mch { flex: none; width: 10px; text-align: center; font-family: var(--font-mono); }
+  #mini .mtx { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; color: var(--muted); }
+  #mini:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  body.chatmode #mini { display: none; }
+  body:not(.chatmode) #status { display: none; }
   @keyframes spin { to { transform: rotate(360deg); } }
   /* ── chat: the board chat design, inside the plugin window ── */
   :root { --r-window:12px; --r-lg:10px; --r-md:8px; --r-sm:6px;
@@ -75,7 +83,16 @@
           --scrim:rgba(0,0,0,.6); --on-scrim:#fff; --glow-a:#2f6af5; --glow-b:#14c28a;
           --well:#f4f4f6; --well-me:#f4f4f6;
           --toast-bg:#1b1b1f; --toast-fg:#fff; --toast-ring:none;
-          --primary-focus:0 2px 6px rgba(47,106,245,.35); }
+          --primary-focus:0 2px 6px rgba(47,106,245,.35);
+          /* v4 (spec 5.1) */
+          --g-surface:#ffffff; --g-line:#ececec; --pill:#f2f2f3; --primary:#111111; --on-primary:#ffffff;
+          --diff-add:#e6f4ea; --diff-add-text:#1e6b3a; --diff-del:#fbeaea; --diff-del-text:#a33a3a;
+          --warn-soft:#fff5e3; --warn-text:#8f5700; --err-text:#b33232; --ok-text:#1f7a50; --violet-soft:#f1ebff; --violet-text:#5b2fb8;
+          --font-ui:"Geist", system-ui, -apple-system, sans-serif;
+          --font-mono:"Geist Mono", ui-monospace, "SF Mono", Menlo, monospace; }
+  /* Geist from the bridge (manifest allows localhost:8787 only); the system fonts above are the fallback. */
+  @font-face { font-family:"Geist"; src:url("http://localhost:8787/fonts/Geist-Variable.woff2") format("woff2"); font-weight:100 900; font-display:swap; }
+  @font-face { font-family:"Geist Mono"; src:url("http://localhost:8787/fonts/GeistMono-Variable.woff2") format("woff2"); font-weight:100 900; font-display:swap; }
   /* Dark set: on when the theme is Dark, or System in a dark Figma (the settings script sets the class). */
   /* Figma UI3 dark: neutral greys, Figma blue. Borders, not shadows. Plain hex, not --figma-color-*,
      because Dark can be picked while Figma itself is light. */
@@ -88,7 +105,10 @@
           --scrim:rgba(0,0,0,.6); --on-scrim:#ffffff; --glow-a:#0d99ff; --glow-b:#14ae5c;
           --well:#383838; --well-me:#444444;
           --toast-bg:#383838; --toast-fg:#ffffff; --toast-ring:0 0 0 1px #545454, 0 2px 8px rgba(0,0,0,.35);
-          --primary-focus:0 2px 8px rgba(13,153,255,.4); color-scheme:dark; }
+          --primary-focus:0 2px 8px rgba(13,153,255,.4); color-scheme:dark;
+          --g-surface:#171717; --g-line:#2c2c2c; --pill:#262626; --primary:#f2f2f2; --on-primary:#111111;
+          --diff-add:#14301f; --diff-add-text:#86d9a0; --diff-del:#3a1c1c; --diff-del-text:#f2a0a0;
+          --warn-soft:#3d3220; --warn-text:#f7d15f; --err-text:#fca397; --ok-text:#79d297; --violet-soft:#2e2550; --violet-text:#c4b2ff; }
   /* Interface scale from the settings page. code.js resizes the window by the same factor. */
   html { zoom:var(--ui-scale, 1); }
 
@@ -150,7 +170,10 @@
   .wtag { font-size:10.5px; font-weight:600; padding:1px 6px; border-radius:999px; background:var(--accent-soft); color:var(--accent); margin-left:4px; }
   #wfEmpty { font-size:12px; color:var(--muted); margin:0; }
   /* remember: a fact the agent suggests keeping */
-  .rem { margin-top:8px; padding:8px 10px; border:1px solid var(--line2); border-radius:var(--r-md); background:var(--sunken); display:flex; flex-direction:column; gap:6px; }
+  .rem { margin-top:8px; padding:10px; border:1px solid var(--warn); border-radius:var(--r-lg); background:var(--surface); display:flex; flex-direction:column; gap:6px; }
+  .gch { font:11px/16px var(--font-mono); color:var(--warn-text); }
+  .rem .nacts, .ncard.confirm .nacts { margin-left:0; }
+  .ncard.confirm { border-color:var(--warn); }
   .rem p { margin:0; font-size:12.5px; }
   .rem .nacts { display:flex; gap:6px; flex-wrap:wrap; }
   .rem.done { background:transparent; border-style:dashed; color:var(--muted); font-size:12px; }
@@ -187,6 +210,111 @@
 
   #chat { display:none; flex:1; min-height:0; position:relative; flex-direction:column; font-size:13px; font-weight:400; color:var(--text); background:var(--sunken); }
   body.chatmode #chat { display:flex; }
+  .gscreen { flex:1; min-height:0; display:flex; flex-direction:column; }
+  .gscreen[hidden], .gband[hidden], .gsearch[hidden] { display:none; }
+  .ghead { flex:none; display:flex; align-items:center; gap:6px; padding:6px 8px 6px 12px; min-height:40px; background:var(--surface); box-shadow:inset 0 -1px var(--line); }
+  .gfile, .gtitle { flex:1; min-width:0; font-size:13px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .gsum, .gstatus { flex:none; font-size:11px; color:var(--muted); white-space:nowrap; }
+  .gbtn { flex:none; width:28px; height:28px; padding:0; border:0; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; background:transparent; color:var(--muted); cursor:pointer; }
+  .gbtn:hover { color:var(--text); background:var(--hover); }
+  .gbtn:focus-visible, .grow:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .gbtn svg { width:18px; height:18px; }
+  .gbtn.dot { position:relative; }
+  .gbtn.dot::after { content:""; position:absolute; top:4px; right:4px; width:7px; height:7px; border-radius:50%; background:var(--warn); }
+  input.gtitle { flex:1; min-width:0; padding:2px 6px; border:1px solid var(--accent); border-radius:var(--r-sm); background:var(--surface); color:var(--text); font:inherit; font-size:13px; font-weight:600; outline:none; }
+  .gtitle:not(input) { cursor:text; }
+  #gThread { position:relative; }
+  .gmenu { position:absolute; z-index:5; top:36px; right:8px; min-width:150px; padding:4px; display:flex; flex-direction:column; border-radius:var(--r-md); background:var(--raised); box-shadow:var(--compose-shadow); }
+  .gmenu button { height:30px; padding:0 10px; border:0; border-radius:var(--r-sm); background:transparent; color:var(--text); font:inherit; font-size:13px; text-align:left; cursor:pointer; }
+  .gmenu button:hover, .gmenu button:focus-visible { background:var(--hover); outline:none; }
+  .gmenu button[data-m="delete"] { color:var(--err); }
+  .gmenu button.sure { font-weight:600; background:var(--err-soft); }
+  /* steps of a turn (24 high), the live line, the turn footer */
+  .gstep { flex:none; display:flex; align-items:center; gap:8px; height:24px; font-size:12px; color:var(--muted); }
+  .gstep .gl { flex:none; width:14px; text-align:center; font-family:var(--font-mono); }
+  .gstep .gst, .gstep #cStep { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .gstep .gst b { font-weight:600; color:var(--text); }
+  .gstep .gw { flex:none; font:11px var(--font-mono); color:var(--faint); font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .mrow.steps { align-self:stretch; max-width:100%; margin-top:8px; gap:0; }
+  .gfold, .glogbtn { height:24px; display:flex; align-items:center; gap:8px; padding:0; border:0; background:transparent; color:var(--muted); font:inherit; font-size:12px; cursor:pointer; text-align:left; }
+  .gfold:hover, .glogbtn:hover { color:var(--text); }
+  .gfold .gl, .glogbtn .gl { width:14px; text-align:center; font-family:var(--font-mono); }
+  /* A note in the thread: one mono line saying what happened and what is kept. Gray is not an error, red is. */
+  .gnote { font:11px/16px var(--font-mono); color:var(--muted); overflow-wrap:anywhere; }
+  .gnote.err { color:var(--err-text); }
+  .gcmd, .glog { margin:4px 0 0; padding:6px 8px; border-radius:var(--r-sm); background:var(--well); color:var(--text); font:11px/16px var(--font-mono); white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; }
+  .glog { color:var(--muted); }
+  .gfoot { align-self:stretch; display:flex; align-items:center; gap:8px; margin:10px 0 6px; font:11px/16px var(--font-mono); color:var(--faint); }
+  .gfoot::after { content:""; flex:1; height:1px; background:var(--g-line); }
+  .gstep.live { padding:0 12px 0 12px; margin:0; background:var(--surface); }
+  .gstep.live.quiet .gl, .gstep.live.quiet #cStep, .gstep.live.quiet #cTime { visibility:hidden; }
+  .gstep.live #cStep { flex:1; }
+  .gsee { padding:0 2px; border:0; background:transparent; color:var(--text); font:inherit; text-decoration:underline; text-underline-offset:2px; cursor:pointer; }
+  .shimmer { background:linear-gradient(90deg, var(--muted) 35%, var(--text) 50%, var(--muted) 65%) 0 0 / 250% 100%; -webkit-background-clip:text; background-clip:text; color:transparent; animation:shimmer 1.6s linear infinite; }
+  @keyframes shimmer { to { background-position:-150% 0; } }
+  .braille { display:inline-block; width:1ch; overflow:hidden; white-space:nowrap; vertical-align:bottom; }
+  .braille i { display:inline-block; font-style:normal; animation:braille .8s steps(10) infinite; }
+  @keyframes braille { to { transform:translateX(-10ch); } }
+  @keyframes cursor { 50% { opacity:0; } }
+  .msgs.scrolled { -webkit-mask-image:linear-gradient(to bottom, transparent, var(--text) 40px); mask-image:linear-gradient(to bottom, transparent, var(--text) 40px); }
+  @media (prefers-reduced-motion:reduce) { .shimmer, .braille i { animation:none; } }
+  .gband { flex:none; display:flex; gap:6px; padding:5px 12px; font-size:12px; color:var(--muted); background:var(--sunken); }
+  .gsearch { flex:none; margin:6px 8px 0; padding:6px 10px; border:1px solid var(--line); border-radius:var(--r-md); background:var(--surface); color:var(--text); font:inherit; font-size:13px; }
+  .gscroll { flex:1; overflow-y:auto; padding:6px 8px 12px; overscroll-behavior:contain; scrollbar-width:none; }
+  .gscroll::-webkit-scrollbar { display:none; }
+  .ggroup { margin:10px 0 2px; padding:0 4px; font-size:11px; font-weight:600; color:var(--muted); }
+  .ggroup { display:flex; align-items:baseline; gap:6px; }
+  .ggroup .gn, .gmono, .gs, .gw, .gopt kbd, .gact kbd { font-family:var(--font-mono); font-weight:400; }
+  .ggroup .gn { color:var(--faint); font-size:11px; }
+  .gmono { font-size:11px; color:var(--muted); }
+  .grow { width:100%; min-height:52px; box-sizing:border-box; display:flex; align-items:flex-start; gap:8px; padding:8px 6px; border:0; border-radius:var(--r-md); background:transparent; color:var(--text); font:inherit; font-size:13px; text-align:left; cursor:pointer; }
+  .grow:hover { background:var(--hover); }
+  .gitem { position:relative; }
+  .grmore { position:absolute; top:10px; right:6px; width:28px; height:28px; padding:0; border:0; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; background:var(--surface); color:var(--muted); opacity:0; cursor:pointer; }
+  .gitem:hover .grmore, .grmore:focus-visible, .grmore[aria-expanded="true"] { opacity:1; }
+  .grmore:hover { color:var(--text); background:var(--hover); }
+  .grmore:focus-visible, .grmenu button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .grmore svg { width:18px; height:18px; }
+  .grmenu { position:absolute; z-index:4; top:40px; right:6px; min-width:140px; padding:4px; display:flex; flex-direction:column; border-radius:var(--r-md); background:var(--raised); box-shadow:var(--compose-shadow); }
+  .grmenu button { height:30px; padding:0 10px; border:0; border-radius:var(--r-sm); background:transparent; color:var(--text); font:inherit; font-size:13px; text-align:left; cursor:pointer; }
+  .grmenu button:hover { background:var(--hover); }
+  .grmenu button[data-rm="delete"] { color:var(--err); }
+  .grmenu button.sure { font-weight:600; background:var(--err-soft); }
+  .grow.editing { cursor:default; }
+  .grin { flex:1; min-width:0; height:24px; padding:0 6px; border:1px solid var(--accent); border-radius:var(--r-sm); background:var(--surface); color:var(--text); font:inherit; font-size:13px; font-weight:500; outline:none; }
+  .grow .gl { flex:none; width:14px; text-align:center; }
+  .grow .gb { flex:1; min-width:0; display:flex; flex-direction:column; gap:1px; }
+  .grow .gt { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .grow .gs { min-width:0; font-size:11px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .grow .gs:empty { display:none; }
+  .grow .gw { flex:none; font-size:11px; color:var(--faint); font-variant-numeric:tabular-nums; }
+  .gask { margin:0 6px 6px 28px; padding:8px 10px; border-radius:var(--r-md); background:var(--warn-soft); color:var(--warn-text); display:flex; flex-direction:column; gap:6px; }
+  .gask .gq { font-size:12px; line-height:1.4; overflow-wrap:anywhere; }
+  .gopts { display:flex; flex-wrap:wrap; gap:6px; }
+  .gopt, .gchip, .gact, .gmore, .gretry { font:inherit; color:var(--text); cursor:pointer; }
+  .gopt { min-height:30px; display:inline-flex; align-items:center; gap:6px; max-width:100%; padding:4px 10px; border:1px solid var(--line2); border-radius:999px; background:var(--surface); font-size:12px; }
+  .gopt:hover { background:var(--hover); }
+  .gopt:disabled { opacity:.5; cursor:default; }
+  .gopt span { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .gopt kbd, .gact kbd { font-size:11px; color:var(--muted); }
+  .gterm { padding:6px 6px 6px 28px; }
+  .gmore { display:block; width:100%; padding:6px 6px 6px 28px; border:0; background:transparent; text-align:left; color:var(--muted); }
+  .gmore:hover, .gact:hover, .gchip:hover { background:var(--hover); }
+  .gskel { display:flex; align-items:center; gap:8px; padding:10px 6px; }
+  .gskel i { flex:none; width:14px; height:14px; border-radius:50%; background:var(--well); }
+  .gskel b { flex:1; height:10px; border-radius:var(--r-sm); background:var(--well); }
+  .gempty { min-height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; padding:0 16px; text-align:center; }
+  .gempty b { font-size:15px; font-weight:600; }
+  .gchips { display:flex; flex-wrap:wrap; justify-content:center; gap:6px; margin-top:12px; }
+  .gchip { padding:4px 10px; border:1px solid var(--line2); border-radius:999px; background:var(--surface); font-family:var(--font-mono); font-size:12px; }
+  .gnone { padding:14px 6px 0; text-align:center; }
+  .gact { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; padding:8px 6px; border:0; border-radius:var(--r-md); background:transparent; font-size:13px; text-align:left; }
+  .gband.off { background:var(--err-soft); color:var(--err-text); }
+  .gband.full { background:var(--well); color:var(--muted); }
+  .gband.violet { background:var(--violet-soft); color:var(--violet-text); }
+  .gband .gretry { margin-left:auto; padding:0 4px; border:0; background:transparent; color:inherit; text-decoration:underline; }
+  .gbtn[hidden] { display:none; }
+  .tone-warn { color:var(--warn); } .tone-err { color:var(--err); } .tone-ok { color:var(--ok); } .tone-muted { color:var(--muted); } .tone-faint { color:var(--faint); } .tone-text { color:var(--text); }
   .msgs { flex:1; overflow-y:auto; padding:12px 12px 16px; display:flex; flex-direction:column; gap:4px; overscroll-behavior:contain; }
   .hint { margin:auto 16px; text-align:center; color:var(--muted); font-size:13px; line-height:1.5; }
   .mrow { display:flex; flex-direction:column; gap:4px; max-width:85%; }
@@ -194,7 +322,9 @@
   .mrow.claude, .mrow.system { align-self:flex-start; align-items:flex-start; }
   .mrow.me + .mrow.claude, .mrow.claude + .mrow.me, .mrow.system + .mrow.me, .mrow.me + .mrow.system { margin-top:12px; }
   .msg { max-width:100%; padding:8px 12px; border-radius:var(--r-lg); font-size:13px; line-height:1.45; overflow-wrap:anywhere; background:var(--bubble); box-shadow:var(--bubble-shadow); }
-  .msg.me { background:var(--bubble-me); --well:var(--well-me); }
+  .msg.me { background:var(--pill); --well:var(--well-me); box-shadow:none; max-width:250px; }
+  .mrow.me { max-width:250px; }
+  .msg.claude { padding:0; background:none; box-shadow:none; font-size:14px; line-height:21px; }
   .msg.system { background:var(--err-soft); color:var(--err); box-shadow:none; border:1px solid var(--err-line); border-radius:var(--r-md); }
   .msg.system.info { background:var(--surface); color:var(--muted); border-color:var(--line); }
   .msg a { color:inherit; text-decoration:underline; text-underline-offset:2px; }
@@ -214,7 +344,7 @@
   .msg .mtable tbody tr:last-child td { border-bottom:0; }
   .msg .mtable th { font-weight:600; background:var(--well); }
   .msg .mtable code { font-size:11px; }
-  .msg.stream::after { content:""; display:inline-block; width:6px; height:13px; margin-left:2px; vertical-align:-2px; border-radius:1px; background:var(--accent); animation:cpulse 1s ease-in-out infinite; }
+  .msg.stream::after { content:"█"; margin-left:2px; color:var(--accent); animation:cursor 1s steps(1) infinite; }
   .mfoot { display:flex; align-items:center; gap:2px; }
   .mrow.me .mfoot { flex-direction:row-reverse; }
   .meta { font-size:11px; color:var(--faint); white-space:nowrap; padding:0 4px; font-variant-numeric:tabular-nums; }
@@ -242,28 +372,45 @@
   .qs-head { display:flex; align-items:center; gap:10px; font-size:12px; color:var(--muted); }
   .qs-head i { position:relative; flex:1; height:4px; border-radius:2px; overflow:hidden; background:var(--line2); }
   .qs-head i::after { content:""; position:absolute; inset:0 auto 0 0; width:calc(var(--p) * 100%); border-radius:2px; background:var(--ok); transition:width .3s; }
-  .qa { padding:10px; border:1px solid var(--line2); border-radius:var(--r-lg); background:var(--surface); }
-  .qa.done { border-color:transparent; background:var(--sunken); }
-  .qq { display:flex; align-items:flex-start; gap:10px; font-size:13px; line-height:1.45; }
-  .qq > span:last-child { flex:1; min-width:0; padding-top:2px; overflow-wrap:anywhere; }
-  .qn { flex:none; display:grid; place-items:center; width:24px; height:24px; border-radius:50%; background:var(--accent-soft); color:var(--accent); font-size:12px; font-weight:600; }
-  .qn svg { width:14px; height:14px; }
-  .qa.done .qn { background:var(--ok-soft); color:var(--ok); }
-  .qans { margin:6px 0 0 34px; font-size:13px; line-height:1.45; color:var(--muted); white-space:pre-wrap; overflow-wrap:anywhere; }
+  .qa { padding:10px; border:1px solid var(--warn); border-radius:var(--r-lg); background:var(--surface); }
+  .qa.done { border-color:var(--line2); background:var(--surface); }
+  .qh { margin-bottom:6px; font:11px/16px var(--font-mono); color:var(--warn-text); }
+  .qa.done .qh { color:var(--ok-text); }
+  .qopts { display:flex; flex-direction:column; gap:4px; margin:8px 0 0; }
+  .qopt { min-height:30px; display:flex; flex-wrap:wrap; align-items:center; gap:2px 8px; padding:4px 10px; border:1px solid var(--line2); border-radius:var(--r-md); background:var(--surface); color:var(--text); font:inherit; font-size:13px; text-align:left; cursor:pointer; }
+  .qopt:hover:not(:disabled) { background:var(--hover); }
+  .qopt:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .qopt kbd { flex:none; width:16px; text-align:center; font:11px var(--font-mono); color:var(--muted); }
+  .qopt .qot { min-width:0; overflow-wrap:anywhere; }
+  .qopt .qwhy { flex-basis:100%; padding-left:24px; font:11px/16px var(--font-mono); color:var(--muted); overflow-wrap:anywhere; }
+  .qopt.chosen { font-weight:600; }
+  .qopt:disabled { cursor:default; }
+  .qopt:disabled:not(.chosen) { opacity:.55; }
+  .qq { font-size:13px; line-height:1.45; overflow-wrap:anywhere; }
+  .qans { margin:6px 0 0; font-size:13px; line-height:1.45; color:var(--muted); white-space:pre-wrap; overflow-wrap:anywhere; }
   .qf { display:flex; align-items:flex-end; gap:6px; margin:10px 0 0; padding:4px 4px 4px 12px; border-radius:var(--r-md); background:var(--sunken); }
   .qf:focus-within { box-shadow:0 0 0 2px var(--accent); }
   .qf textarea { flex:1; min-width:0; max-height:140px; padding:6px 0; border:0; background:none; color:var(--text); font:inherit; font-size:13px; line-height:1.45; resize:none; outline:none; }
   .qf.sending { opacity:.6; }
   .qsend, .send { flex:none; display:grid; place-items:center; padding:0; border:0; border-radius:50%; background:var(--accent-soft); color:var(--accent); cursor:pointer; }
+  .send { background:var(--primary); color:var(--on-primary); }
+  .send:hover { background:var(--primary); filter:brightness(1.15); }
+  .send.stop svg { width:12px; height:12px; }
+  .send.spin::before { content:""; width:14px; height:14px; border-radius:50%; border:2px solid currentColor; border-top-color:transparent; animation:rot .8s linear infinite; }
+  @keyframes rot { to { transform:rotate(360deg); } }
+  @media (prefers-reduced-motion:reduce) { .send.spin::before { animation:none; } }
   .qsend { width:30px; height:30px; } .qsend svg { width:14px; height:14px; }
-  .qsend:hover, .send:hover { background:var(--accent-soft-hover); }
+  .qsend:hover { background:var(--accent-soft-hover); }
   .qsend:focus-visible, .send:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
   /* compose: floating card at the bottom, with the working line on top while busy */
   .compose { position:relative; z-index:2; margin:0 8px 8px; display:flex; flex-wrap:wrap; gap:7px 8px; padding:7px; border-radius:var(--r-lg); background:var(--raised); box-shadow:var(--compose-shadow); align-items:flex-end; }
-  .typing { order:-1; width:calc(100% + 14px); display:flex; align-items:center; gap:8px; height:40px; margin:-7px -7px 0; padding:0 8px 0 14px; border-bottom:1px solid var(--line); font-size:13px; color:var(--muted); }
-  .typing[hidden] { display:none; }
-  .typing span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .typing small { color:var(--faint); font-size:11px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .cchip, .cnote { order:-1; }
+  .cchip { height:30px; padding:0 12px; border:0; border-radius:var(--r-lg); background:var(--pill); color:var(--text); font:inherit; font-size:13px; cursor:pointer; }
+  .cchip:hover { background:var(--hover); }
+  .cchip:focus-visible, .gsee:focus-visible, .gfold:focus-visible, .glogbtn:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .cnote { width:100%; font:11px/16px var(--font-mono); color:var(--muted); }
+  .cnote.warn { color:var(--warn); }
+  .cchip[hidden], .cnote[hidden], .gmenu[hidden], .gstep[hidden] { display:none; }
   .stop { flex:none; width:28px; height:28px; padding:0; border:0; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; color:var(--muted); background:transparent; cursor:pointer; }
   .stop:hover { color:var(--text); background:var(--hover); }
   .stop svg { width:18px; height:18px; }
@@ -279,16 +426,93 @@
   .qbar div { flex:1; min-width:0; }
   .qbar b { display:block; color:var(--accent); font-weight:600; }
   .qbar span { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .qbar button, .clip { flex:none; width:32px; height:32px; padding:0; border:0; border-radius:50%; background:transparent; color:var(--muted); display:inline-flex; align-items:center; justify-content:center; cursor:pointer; }
-  .qbar button svg { width:16px; height:16px; } .clip svg { width:18px; height:18px; }
-  .clip:hover { color:var(--accent); }
+  .qbar button { flex:none; width:32px; height:32px; padding:0; border:0; border-radius:50%; background:transparent; color:var(--muted); display:inline-flex; align-items:center; justify-content:center; cursor:pointer; }
+  .qbar button svg { width:16px; height:16px; }
   .att { width:100%; display:flex; gap:8px; overflow-x:auto; padding:2px 0 4px; }
   .att .th { position:relative; flex:none; width:56px; height:56px; border-radius:var(--r-sm); overflow:hidden; border:1px solid var(--line); }
   .att .th img { width:100%; height:100%; object-fit:cover; display:block; }
   .att .th button { position:absolute; top:2px; right:2px; width:20px; height:20px; padding:0; border:0; border-radius:50%; background:var(--scrim); color:var(--on-scrim); display:inline-flex; align-items:center; justify-content:center; cursor:pointer; }
   .att .th button svg { width:13px; height:13px; }
-  .field { flex:1; min-width:0; display:flex; align-items:flex-end; gap:2px; }
-  .field textarea { flex:1; min-width:0; resize:none; font:inherit; font-size:13px; line-height:20px; padding:6px 4px; border:0; background:transparent; color:var(--text); max-height:140px; min-height:32px; outline:none; }
+  .field { position:relative; flex:1; min-width:0; display:flex; align-items:flex-end; gap:4px; padding:4px; border-radius:20px; background:var(--pill); }
+  .gplus, .gmode { flex:none; height:30px; border:0; background:transparent; color:var(--muted); font:inherit; cursor:pointer; }
+  .gplus { width:30px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; }
+  .gplus svg { width:18px; height:18px; }
+  .gplus:hover, .gplus[aria-expanded="true"] { color:var(--text); background:var(--hover); }
+  .gmode { padding:0 12px; border-radius:999px; font-size:13px; font-weight:500; }
+  .gmode:not(:disabled):hover, .gmode[aria-expanded="true"] { color:var(--text); background:var(--hover); }
+  .gmodemenu, .grmenu.modes { min-width:250px; padding:4px; display:flex; flex-direction:column; border-radius:var(--r-md); background:var(--raised); box-shadow:var(--compose-shadow); }
+  .gmodemenu { position:absolute; z-index:5; right:0; bottom:calc(100% + 6px); }
+  .gmodemenu[hidden] { display:none; }
+  .mmh { padding:6px 10px 2px; font-size:11px; font-weight:600; color:var(--muted); }
+  .mmsep { height:1px; margin:4px 6px; background:var(--g-line); }
+  .mmk { padding:6px 10px 4px; }
+  .grmenu button.mmi, .gmodemenu button.mmi { height:auto; min-height:38px; padding:4px 10px; display:grid; grid-template-columns:1fr 16px; column-gap:8px; align-items:center; border:0; border-radius:var(--r-sm); background:transparent; color:var(--text); font:inherit; font-size:13px; text-align:left; cursor:pointer; }
+  .mmi:hover, .mmi:focus-visible { background:var(--hover); outline:none; }
+  .mmi .mms { grid-column:1; font:11px/16px var(--font-mono); color:var(--muted); }
+  .mmi .mmc { grid-column:2; grid-row:1 / span 2; width:14px; height:14px; color:var(--ok); }
+  .mmi .mmc svg { width:14px; height:14px; display:block; }
+  .gmeter { flex:none; display:inline-flex; align-items:center; gap:6px; }
+  .gmeter[hidden] { display:none; }
+  .gmeter .mcells { display:inline-flex; gap:1px; height:10px; }
+  .gmeter .mcell { width:3px; height:10px; border-radius:1px; background:var(--line2); }
+  .gmeter .mcell.on { background:var(--muted); }
+  .gmeter .mcell.warn { background:var(--warn-soft); }
+  .gmeter .mcell.warn.on { background:var(--warn); }
+  .gmeter .mpct { font:11px var(--font-mono); color:var(--muted); font-variant-numeric:tabular-nums; }
+  .gmeter[data-tone="warn"] .mpct { color:var(--warn-text); }
+  /* the plan gate, its folded lines, the changes card */
+  .mrow:has(.plan-gate) { width:92%; max-width:92%; }
+  .plan-gate, .chg-card { align-self:stretch; width:100%; box-sizing:border-box; padding:10px; border-radius:var(--r-lg); background:var(--surface); display:flex; flex-direction:column; gap:8px; }
+  .plan-gate { border:1px solid var(--warn); }
+  .chg-card { border:1px solid var(--line2); margin:6px 0; }
+  .plan-head { font:11px/16px var(--font-mono); color:var(--warn-text); }
+  .plan-steps { margin:0; padding-left:20px; font-size:13px; line-height:1.45; }
+  .plan-steps li { overflow-wrap:anywhere; }
+  .plan-acts { display:flex; flex-wrap:wrap; gap:6px; }
+  .plan-gate .nbtn.primary { background:var(--primary); color:var(--on-primary); }
+  .nbtn:disabled { opacity:.5; cursor:default; }
+  .plan-done { height:24px; display:flex; align-items:center; gap:8px; padding:0; border:0; background:transparent; color:var(--muted); font:inherit; font-size:12px; cursor:pointer; text-align:left; }
+  .plan-done:hover { color:var(--text); }
+  .plan-done:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .plan-done .gl { width:14px; text-align:center; font-family:var(--font-mono); }
+  .chg-head { font-size:12px; font-weight:600; }
+  .chg-head .chg-add { color:var(--ok-text); } .chg-head .chg-del { color:var(--err-text); }
+  .chg-pair { display:flex; flex-direction:column; border-radius:var(--r-sm); overflow:hidden; font:12px/18px var(--font-mono); }
+  .chg-old, .chg-new { padding:1px 8px; overflow-wrap:anywhere; }
+  .chg-old { background:var(--diff-del); color:var(--diff-del-text); }
+  .chg-new { background:var(--diff-add); color:var(--diff-add-text); }
+  .chg-line { font:12px/18px var(--font-mono); overflow-wrap:anywhere; }
+  .chg-line .chg-k { display:inline-block; width:14px; color:var(--muted); }
+  .chg-more, .chg-scope { font:11px/16px var(--font-mono); color:var(--muted); }
+  .chg-card .nbtn { align-self:flex-start; }
+  .chg-card.flash { box-shadow:0 0 0 2px var(--accent); transition:box-shadow .2s; }
+  .gask .gopen { align-self:flex-start; min-height:30px; padding:0 12px; border:0; border-radius:999px; background:transparent; color:var(--warn-text); font:inherit; font-size:12px; cursor:pointer; text-decoration:underline; text-underline-offset:2px; }
+  .gmode:disabled { color:var(--muted); cursor:default; }
+  .gplus:focus-visible, .gmode:focus-visible, .send:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .gplusmenu { position:absolute; z-index:5; left:0; bottom:calc(100% + 6px); min-width:200px; padding:4px; display:flex; flex-direction:column; border-radius:var(--r-md); background:var(--raised); box-shadow:var(--compose-shadow); }
+  .gplusmenu[hidden] { display:none; }
+  .gplusmenu button { height:30px; padding:0 10px; display:flex; align-items:center; gap:8px; border:0; border-radius:var(--r-sm); background:transparent; color:var(--text); font:inherit; font-size:13px; text-align:left; cursor:pointer; }
+  .gplusmenu button:hover, .gplusmenu button:focus-visible { background:var(--hover); outline:none; }
+  .gplusmenu button:disabled { color:var(--faint); cursor:default; background:transparent; }
+  .gplusmenu svg { flex:none; width:16px; height:16px; color:var(--muted); }
+  .gplusmenu .gck { margin-left:auto; width:14px; color:var(--ok); visibility:hidden; }
+  .gplusmenu .on .gck { visibility:visible; }
+  .ghint { width:100%; padding:0 6px; font:11px/16px var(--font-mono); color:var(--faint); }
+  .gqueued { width:100%; order:-1; padding:4px 10px; border-radius:var(--r-sm); background:var(--sunken); color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .gqueued[hidden], .gpeek[hidden] { display:none; }
+  .gpeek { width:100%; order:-2; box-sizing:border-box; padding:8px 10px; border:1px solid var(--warn); border-radius:var(--r-lg); background:var(--surface); display:flex; flex-direction:column; gap:6px; animation:peekin .25s ease-out; }
+  @keyframes peekin { from { opacity:0; transform:translateY(4px); } }
+  @media (prefers-reduced-motion:reduce) { .gpeek { animation:none; } }
+  .gpeek .gph { display:flex; align-items:center; gap:8px; font-size:12px; font-weight:600; color:var(--warn-text); }
+  .gpeek .gph span:first-child { min-width:0; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .gpeek .gq { font-size:12px; line-height:1.4; overflow-wrap:anywhere; }
+  .gpeek .gopts { align-items:center; }
+  .gpeek .gopen { margin-left:auto; min-height:30px; padding:0 12px; border:0; border-radius:999px; background:transparent; color:var(--muted); font:inherit; font-size:12px; cursor:pointer; }
+  .gpeek .gopen:hover { background:var(--hover); color:var(--text); }
+  .gpeek .gpd { font-size:11px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .gpeek.done { border-color:var(--line2); padding:6px 10px; }
+  .gpeek .popt:disabled { opacity:.5; cursor:default; }
+  .field textarea { flex:1; min-width:0; resize:none; font:inherit; font-size:13px; line-height:20px; padding:5px 4px; border:0; background:transparent; color:var(--text); max-height:140px; min-height:32px; outline:none; }
   .field textarea::placeholder { color:var(--faint); }
   .send { width:32px; height:32px; } .send svg { width:15px; height:15px; }
   .send:disabled { opacity:.45; cursor:default; }
@@ -466,6 +690,7 @@
 <body>
   <div id="bar">
   <svg id="fileicon" viewBox="0 0 16 24" aria-hidden="true"><path fill="currentColor" d="M4 .3h3.7v7.4H4A3.7 3.7 0 0 1 4 .3zM8.3.3H12a3.7 3.7 0 0 1 0 7.4H8.3zM4 8.3h3.7v7.4H4a3.7 3.7 0 0 1 0-7.4zM12 8.3a3.7 3.7 0 1 1 0 7.4 3.7 3.7 0 0 1 0-7.4zM4 16.3h3.7V20A3.7 3.7 0 1 1 4 16.3z"/></svg>
+  <button id="mini" type="button"><b>Figmosha</b><span class="mch" aria-hidden="true"></span><span class="mtx"></span></button>
   <span id="status">Connecting…</span>
   <span id="badge"><span id="peers"></span><span id="icon" role="img"></span></span>
   <button id="update" type="button">Update</button>
@@ -475,25 +700,62 @@
   </div>
   </div>
   <section id="chat" aria-label="Чат з Claude">
-    <div class="msgs" id="cMsgs" aria-live="polite"></div>
+    <!-- Two screens: the file's chats and one chat's thread. The composer below is shared by both. -->
+    <div class="gscreen" id="gList">
+      <div class="ghead">
+        <span class="gfile" id="gFile"></span>
+        <span class="gsum" id="gSum"></span>
+        <button class="gbtn" id="gSearchBtn" type="button" aria-expanded="false" aria-controls="gSearch"><svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20l-3.5-3.5"/></g></svg></button>
+        <button class="gbtn" id="gNew" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" d="M12 5v14M5 12h14"/></svg></button>
+      </div>
+      <div class="gband" id="gBand" hidden></div>
+      <input class="gsearch" id="gSearch" type="search" autocomplete="off" hidden>
+      <div class="gscroll" id="gGroups"></div>
+    </div>
+    <div class="gscreen" id="gThread" hidden>
+      <div class="ghead">
+        <button class="gbtn" id="gBack" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m15 5l-6 7l6 7"/></svg></button>
+        <span class="gtitle" id="gTitle"></span>
+        <span class="gstatus" id="gStatus"></span>
+        <span class="gmeter" id="gMeter" hidden></span>
+        <button class="gbtn" id="gMore" type="button" aria-haspopup="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 10.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 0 0 0-3m7 0a1.5 1.5 0 1 0 0 3a1.5 1.5 0 0 0 0-3m7 0a1.5 1.5 0 1 0 0 3a1.5 1.5 0 0 0 0-3"/></svg></button>
+      </div>
+      <div class="gmenu" id="gMenu" role="menu" hidden><button type="button" role="menuitem" data-m="rename"></button><button type="button" role="menuitem" data-m="delete"></button></div>
+      <div class="gband" id="gBandT" hidden></div>
+      <div class="msgs" id="cMsgs" aria-live="polite"></div>
+      <div class="gstep live" id="cTyping" hidden>
+        <span class="gl" id="cLead" aria-hidden="true"></span><span id="cStep" role="status"></span><small class="gw" id="cTime"></small>
+        <button class="stop" id="cStop" type="button" title="Перервати завдання" aria-label="Перервати завдання"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" d="M12 22C7.28595 22 4.92893 22 3.46447 20.5355C2 19.0711 2 16.714 2 12C2 7.28595 2 4.92893 3.46447 3.46447C4.92893 2 7.28595 2 12 2C16.714 2 19.0711 2 20.5355 3.46447C22 4.92893 22 7.28595 22 12C22 16.714 22 19.0711 20.5355 20.5355C19.0711 22 16.714 22 12 22Z"/></svg></button>
+      </div>
+    </div>
     <div class="toast" id="cToast" role="status"></div>
     <div class="glow" id="cGlow" aria-hidden="true"></div>
     <form class="compose" id="cCompose">
+      <div class="gpeek" id="gPeek" hidden></div>
+      <div class="gqueued gmono" id="gQueued" hidden></div>
       <div class="cmds" id="cCmds" role="listbox" aria-label="Команди Claude" hidden></div>
-      <div class="typing" id="cTyping" hidden>
-        <span id="cStep" role="status"></span><small id="cTime"></small>
-        <button class="stop" id="cStop" type="button" title="Перервати завдання" aria-label="Перервати завдання"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" d="M12 22C7.28595 22 4.92893 22 3.46447 20.5355C2 19.0711 2 16.714 2 12C2 7.28595 2 4.92893 3.46447 3.46447C4.92893 2 7.28595 2 12 2C16.714 2 19.0711 2 20.5355 3.46447C22 4.92893 22 7.28595 22 12C22 16.714 22 19.0711 20.5355 20.5355C19.0711 22 16.714 22 12 22Z"/></svg></button>
-      </div>
+      <button class="cchip" id="cChip" type="button" hidden></button>
+      <button class="cchip" id="cChg" type="button" hidden></button>
+      <div class="cnote" id="cModeNote" hidden></div>
+      <div class="cnote" id="cNote" hidden></div>
       <div class="qbar" id="cQbar" hidden><div><b></b><span></span></div><button type="button" id="cQbarX" aria-label="Прибрати цитату" title="Прибрати цитату"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" d="M15 9l-6 6m0-6l6 6"/></svg></button></div>
       <div class="ctx" id="cCtx" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" d="M4 8V6a2 2 0 0 1 2-2h2m8 0h2a2 2 0 0 1 2 2v2m0 8v2a2 2 0 0 1-2 2h-2m-8 0H6a2 2 0 0 1-2-2v-2"/></svg><span></span><button type="button" id="cCtxX" aria-label="Не надсилати виділення" title="Не надсилати виділення"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" d="M15 9l-6 6m0-6l6 6"/></svg></button></div>
       <div class="att" id="cAtt" hidden></div>
       <div class="field">
-        <button class="clip" id="cClip" type="button" title="Прикріпити фото" aria-label="Прикріпити фото"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" d="M7.9175 17.8068L15.8084 10.2535C16.7558 9.34668 16.7558 7.87637 15.8084 6.96951C14.861 6.06265 13.325 6.06265 12.3776 6.96951L4.54387 14.4681C2.74382 16.1911 2.74382 18.9847 4.54387 20.7077C6.34391 22.4308 9.26237 22.4308 11.0624 20.7077L19.0105 13.0997C21.6632 10.5605 21.6632 6.44362 19.0105 3.90441C16.3578 1.3652 12.0569 1.3652 9.40419 3.90441L3 10.0346"/></svg></button>
+        <button class="gplus" id="cPlus" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="cPlusMenu"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" d="M12 5v14M5 12h14"/></svg></button>
+        <div class="gplusmenu" id="cPlusMenu" role="menu" hidden>
+          <button type="button" role="menuitemcheckbox" id="cPlusCtx"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" d="M4 8V6a2 2 0 0 1 2-2h2m8 0h2a2 2 0 0 1 2 2v2m0 8v2a2 2 0 0 1-2 2h-2m-8 0H6a2 2 0 0 1-2-2v-2"/></svg><span></span><svg class="gck" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m5 12.5l4.5 4.5L19 7"/></svg></button>
+          <button type="button" role="menuitem" id="cClip"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" d="M7.9175 17.8068L15.8084 10.2535C16.7558 9.34668 16.7558 7.87637 15.8084 6.96951C14.861 6.06265 13.325 6.06265 12.3776 6.96951L4.54387 14.4681C2.74382 16.1911 2.74382 18.9847 4.54387 20.7077C6.34391 22.4308 9.26237 22.4308 11.0624 20.7077L19.0105 13.0997C21.6632 10.5605 21.6632 6.44362 19.0105 3.90441C16.3578 1.3652 12.0569 1.3652 9.40419 3.90441L3 10.0346"/></svg><span></span></button>
+          <button type="button" role="menuitem" id="cWf"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2" d="M13 2L4 14h7l-1 8l9-12h-7z"/></svg><span></span></button>
+          <button type="button" role="menuitem" id="cProj"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h6"/></svg><span></span></button>
+        </div>
+        <div class="gmodemenu" id="gModeMenu" role="menu" hidden></div>
         <input type="file" id="cFile" accept="image/*" multiple hidden>
-        <button class="clip" id="cWf" type="button" title="Workflows" aria-label="Workflows"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2" d="M13 2L4 14h7l-1 8l9-12h-7z"/></svg></button>
         <textarea id="cInput" rows="1" placeholder="Напиши, що зробити в цьому файлі" aria-label="Повідомлення" aria-controls="cCmds" aria-expanded="false" aria-autocomplete="list"></textarea>
+        <button class="gmode" id="gMode" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="gModeMenu" disabled></button>
         <button class="send" id="cSend" type="submit" aria-label="Надіслати" title="Надіслати"><svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none"><path stroke="currentColor" stroke-width="2" d="m18.636 15.67l1.716-5.15c1.5-4.498 2.25-6.747 1.062-7.934s-3.436-.438-7.935 1.062L8.33 5.364C4.7 6.574 2.885 7.18 2.37 8.067a2.72 2.72 0 0 0 0 2.73c.515.888 2.33 1.493 5.96 2.704c.584.194.875.291 1.119.454c.236.158.439.361.597.597c.163.244.26.535.454 1.118c1.21 3.63 1.816 5.446 2.703 5.962a2.72 2.72 0 0 0 2.731 0c.887-.516 1.492-2.331 2.703-5.962Z"/><path fill="currentColor" d="M16.212 8.848a.75.75 0 0 0-1.055-1.066zm-5.55 5.488l5.55-5.488l-1.055-1.066l-5.55 5.488z"/></g></svg></button>
       </div>
+      <div class="ghint" id="cHint"></div>
     </form>
     <div id="cNoAgent" role="region" aria-labelledby="cNoAgentH"></div>
   </section>
@@ -755,6 +1017,152 @@ var ChatCore = (function () {
 })();
 </script>
 
+<script id="chats-core">
+// Pure logic of the agent board (chat list, step lines, mini bar). No DOM, no network.
+// tests/chat_ui.test.js runs it in node. Texts come in through `tr`, the I18N lookup.
+var ChatsCore = (function () {
+  var GROUPS = ["needs_you", "error", "working", "queued_slot", "done", "earlier"];
+  // State -> group, in the display priority of spec 4.1 (position = rank inside the group).
+  var STATES = ["needs_you", "error", "holding", "running", "queued_pen", "queued_slot", "done_unseen", "stopped", "idle"];
+  var GROUP_OF = { needs_you: "needs_you", error: "error", holding: "working", running: "working", queued_pen: "working",
+                   queued_slot: "queued_slot", done_unseen: "done", stopped: "earlier", idle: "earlier" };
+  var GLYPHS = { needs_you: ["◷", "warn"], error: ["✕", "err"], holding: ["⠇", "text"], running: ["⠇", "text"],
+                 queued_pen: ["◷", "warn"], queued_slot: ["◷", "muted"], done_unseen: ["✓", "ok"], stopped: ["■", "muted"], idle: ["·", "faint"] };
+  var norm = function (state) { return GROUP_OF[state] ? state : "idle"; };
+  var rank = function (state) { return STATES.indexOf(norm(state)); };
+
+  function group(chats) {
+    var by = {};
+    (chats || []).forEach(function (c) { var g = GROUP_OF[norm(c.state)]; (by[g] = by[g] || []).push(c); });
+    return GROUPS.filter(function (k) { return by[k] && by[k].length; }).map(function (k) {
+      return { key: k, items: by[k].slice().sort(function (a, b) { return rank(a.state) - rank(b.state) || (b.updated || 0) - (a.updated || 0); }) };
+    });
+  }
+
+  function glyph(state) { var g = GLYPHS[norm(state)]; return { ch: g[0], tone: g[1] }; }
+
+  function count(chats, states) { return (chats || []).filter(function (c) { return states.indexOf(c.state) >= 0; }).length; }
+  var WORKING = ["holding", "running", "queued_pen"];
+
+  function summary(chats, tr) {
+    var parts = [tr("sum_chats", { n: (chats || []).length })];
+    var w = count(chats, WORKING), n = count(chats, ["needs_you"]);
+    if (w) parts.push(tr("sum_working", { n: w }));
+    if (n) parts.push(tr("sum_needs", { n: n }));
+    return parts.join(" · ");
+  }
+
+  // [12s] under a minute, [1m05] under an hour, [1h05m] from an hour on.
+  function clock(ms) {
+    var s = Math.max(0, Math.floor((ms || 0) / 1000));
+    if (s < 60) return "[" + s + "s]";
+    var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+    if (s < 3600) return "[" + Math.floor(s / 60) + "m" + pad(s % 60) + "]";
+    return "[" + Math.floor(s / 3600) + "h" + pad(Math.floor(s % 3600 / 60)) + "m]";
+  }
+
+  function usual(turns) {
+    var ms = (turns || []).filter(function (t) { return t && t.end === "done" && typeof t.ms === "number"; })
+      .slice(-10).map(function (t) { return t.ms; }).sort(function (a, b) { return a - b; });
+    if (!ms.length) return 120000;
+    var m = ms.length >> 1;
+    return ms.length % 2 ? ms[m] : Math.round((ms[m - 1] + ms[m]) / 2);
+  }
+
+  function isLong(sinceMs, nowMs, usualMs) { return nowMs - sinceMs > 2 * Math.max(usualMs, 60000); }
+
+  function splitText(text) {
+    var s = String(text == null ? "" : text).trim(), i = s.search(/\s/);
+    return i < 0 ? { verb: s, object: "" } : { verb: s.slice(0, i), object: s.slice(i).trim() };
+  }
+
+  var STEP_LEAD = { thought: ["◆", "muted"], done: ["✓", "ok"], pen: ["◆", "muted"], error: ["✕", "err"], stopped: ["■", "muted"], edit: ["✓", "ok"], plan: ["◆", "muted"] };
+  // idx: how many steps came before this one (the stopped line says "after N steps").
+  // The bridge's `thought` and `stopped` steps carry no text, and a `pen` step's text is the holder's label.
+  function stepLine(step, tr, idx) {
+    var l = STEP_LEAD[step.k] || STEP_LEAD.done, right, verb, object;
+    var clk = step.ms > 0 ? clock(step.ms) : "";
+    if (step.k === "thought") { verb = tr("step_thought"); object = ""; right = clk || tr("step_done"); }
+    else if (step.k === "pen") {
+      verb = tr("step_pen");
+      object = (clk ? clk.slice(1, -1) : "") + (step.text ? " · " + tr("step_pen_who", { who: step.text }) : "");
+      right = tr("step_done");
+    }
+    else if (step.k === "stopped") { verb = tr("step_stopped_n", { n: idx || 0 }); object = ""; right = tr("step_stopped"); }
+    else if (step.k === "edit") { verb = tr("step_edit"); object = String(step.text || ""); right = step.n > 0 ? "+" + step.n : tr("step_done"); }   // "✓ Edit Header/* +31"
+    else if (step.k === "plan") { verb = tr("step_plan"); object = String(step.text || ""); right = tr("step_done"); }
+    else {
+      var p = splitText(step.text); verb = p.verb; object = p.object;
+      right = step.k === "error" ? tr("step_error") : clk || tr("step_done");
+    }
+    return { lead: l[0], verb: verb, object: object, right: right, tone: l[1] };
+  }
+
+  var PHASE_LEAD = { pen_wait: ["◷", "warn"], pen_held: ["◆", "muted"] };
+  function livePhase(phase, nowMs, usualMs) {
+    var l = PHASE_LEAD[phase.phase] || ["⠇", "text"], p = splitText(phase.text);
+    var since = typeof phase.since === "number" ? phase.since : nowMs, long = isLong(since, nowMs, usualMs);
+    var st = phase.step && phase.step[1] > 0 ? [phase.step[0] | 0, phase.step[1] | 0] : null;
+    return { lead: l[0], verb: p.verb, object: p.object, right: clock(nowMs - since), tone: long ? "warn" : l[1], long: long, phase: phase.phase || null, step: st };
+  }
+
+  function mini(chats, conn, tr) {
+    if (typeof tr !== "function") throw new Error("ChatsCore.mini needs tr");
+    var groups = group(chats);
+    var pick = function (key) { return groups.filter(function (g) { return g.key === key; })[0]; };
+    var needs = (chats || []).filter(function (c) { return c.state === "needs_you"; });
+    if (needs.length) return { ch: "◷", tone: "warn", text: tr("mini_needs", { n: needs.length }) };
+    if (conn === "connecting") return { ch: "⠇", tone: "faint", text: tr("mini_connecting") };
+    if (conn === "outdated") return { ch: "↻", tone: "warn", text: tr("mini_outdated") };
+    if (conn === "offline") return { ch: "✕", tone: "err", text: tr("mini_offline") };
+    var errs = pick("error");
+    if (errs) return { ch: "✕", tone: "err", text: tr("mini_err", { title: errs.items[0].title || "" }) };
+    var work = pick("working");
+    if (work) return { ch: "⠇", tone: "text", text: tr("mini_work", { title: work.items[0].title || "", n: work.items.length }) };
+    var done = count(chats, ["done_unseen"]);
+    if (done) return { ch: "✓", tone: "ok", text: tr("mini_done", { n: done }) };
+    return { ch: "·", tone: "faint", text: tr("mini_ready") };
+  }
+
+  var HEAD_TONE = { needs_you: "warn", error: "err", holding: "text", running: "text", queued_pen: "warn", queued_slot: "muted", done_unseen: "ok", stopped: "muted", idle: "muted" };
+  // chat: the row, plus `plan: true` when the open thread holds a plan nobody has decided on.
+  // live: {step: [i, N], verb} while a turn of an approved plan runs.
+  function headStatus(chat, tr, live) {
+    var s = norm(chat && chat.state), tone = HEAD_TONE[s];
+    if (s === "needs_you" && chat.plan) return { text: tr("hs_plan"), tone: tone };
+    if ((s === "running" || s === "holding") && live && live.step) return { text: tr("hs_step", { i: live.step[0], n: live.step[1], verb: live.verb || "" }), tone: tone };
+    if (s === "running" && chat.mode === "ask") return { text: tr("hs_ask"), tone: tone };
+    return { text: tr("hs_" + s), tone: tone };
+  }
+
+  // The time column of a row. updated: epoch seconds. nowMs comes in, so a test keeps its own clock.
+  // fmt: {hhmm(sec), date(sec)} does the locale. Under a minute: now; under an hour: 3m; then 2h while
+  // it is the same day and under 6 hours; the clock time for earlier today; yesterday; a date.
+  function ago(updated, nowMs, tr, fmt) {
+    if (!updated) return "";
+    var diff = nowMs - updated * 1000;
+    if (diff < 60000) return tr("t_now");
+    if (diff < 3600000) return Math.floor(diff / 60000) + "m";
+    var d = new Date(updated * 1000), n = new Date(nowMs);
+    var day = function (x) { return new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(); };
+    var days = Math.round((day(n) - day(d)) / 86400000);
+    if (days <= 0) return diff < 6 * 3600000 ? Math.floor(diff / 3600000) + "h" : fmt.hhmm(updated);
+    return days === 1 ? tr("t_yesterday") : fmt.date(updated);
+  }
+
+  // The holding bar: 10 cells filled by step {i, n}; empty when the step is not known.
+  function bar(step) {
+    if (!step || !(step.n > 0) || !(step.i >= 0)) return "";
+    var f = Math.min(10, Math.max(0, Math.floor(step.i * 10 / step.n))), out = "";
+    for (var k = 0; k < 10; k++) out += k < f ? "▰" : "▱";
+    return out;
+  }
+
+  return { GROUPS: GROUPS, group: group, glyph: glyph, summary: summary, clock: clock, usual: usual, isLong: isLong,
+           stepLine: stepLine, livePhase: livePhase, mini: mini, headStatus: headStatus, ago: ago, bar: bar };
+})();
+</script>
+
 <script>
 // Icons: Solar icon set by 480 Design — CC BY 4.0
 // https://www.figma.com/community/file/1166831539721848736
@@ -768,6 +1176,25 @@ const ICONS = {
 // The bar status line is English in both, as before.
 const I18N = {
   uk: {
+    placeholderNew: "Напиши, що зробити: це відкриє новий чат", untitled: "Без назви", listNew: "Новий чат", listSearch: "Пошук чатів", listSearchPh: "Знайти чат", listBack: "До списку чатів", listMore: "Ще", listEmptyH: "Що робити з цим файлом?", listEmptyP: "Напиши нижче: відкриється новий чат", listNone: "Нічого не знайдено", grp_needs_you: "Чекають на тебе", grp_error: "Помилки", grp_working: "Працюють", grp_queued_slot: "У черзі", grp_done: "Готово", grp_earlier: "Раніше",
+    t_now: "щойно", t_yesterday: "Вчора", sub_holding: "тримає перо", sub_queue: "чекає на перо · {n}-й", sub_offline: "міст не відповідає", sub_terminal: "термінал", gl_more: "… ще {n} · Дивитись усі", gl_actions: "Дії", gl_search_text: "Шукати в тексті чатів", gl_assign: "Нове завдання: “{q}”", band_off: "міст не відповідає · те, що ти пишеш, лишається", band_retry: "Спробувати ще", band_full: "{n}/3 чатів працюють · новий чат чекатиме", band_outdated: "є нова версія плагіна · запусти плагін знову", ph_starting: "Починаю", ph_tool: "Працюю у Figma", ph_pen_wait: "Чекаю на перо", ph_pen_held: "Тримаю перо",
+    step_thought: "Думав", step_pen: "Отримав перо через", step_pen_who: "чекав на {who}", step_stopped_n: "Зупинено після {n} кроків", step_done: "[готово]", step_error: "[помилка]", step_stopped: "[стоп]", long_suffix: "довше, ніж зазвичай",
+    turn: "хід", steps_n: "{n} кроків", pen_wait_line: "Чекаю на перо · {who} править · {n}-й", see: "Дивитись", resume: "Продовжити", undo_mine: "⌘Z скасує весь цей хід", undo_after: "{who} змінював після цього ходу · ⌘Z спершу скасує його правки", chat_gone: "Цей чат видалено деінде", menu_rename: "Перейменувати", menu_delete: "Видалити чат", menu_delete_sure: "Точно видалити?",  title_label: "Назва чату",
+    sum_chats: "{n} чатів", sum_working: "{n} працюють", sum_needs: "{n} чекають на тебе",
+    mini_needs: "{n} чекають на тебе", mini_err: "{title}: помилка", mini_work: "{title} · {n} працюють", mini_done: "{n} готово", mini_ready: "готово до роботи", mini_connecting: "підключаюсь…", mini_outdated: "перезапусти плагін", mini_offline: "міст не відповідає",
+    band_limit: "ліміт вичерпано", band_limit_until: "ліміт вичерпано до {until}", band_limit_wait: "чати в черзі не запустяться", note_kept: "усе, що вже змінено, лишається", note_died: "Зупинено · агент вийшов з кодом {n}", note_died_nocode: "Зупинено · агент вийшов", note_log: "Дивитись лог", note_auth: "Claude Code не увійшов в акаунт · відкрий термінал на комп'ютері з мостом і введи", note_lost: "стару сесію не знайдено · відкрито нову", chip_rerun: "Запустити хід знову", chip_resend: "Надіслати знову",
+    lost_line: "Немає зв'язку · {host}", lost_retry: "[ще раз за {n} с]", lost_note: "хід іде далі на мості · після з'єднання з'являться кроки, що пропущені", ntf_done: "✓ {title}: готово", ntf_needs: "◷ {title}: чекає на тебе", ntf_error: "✕ {title}: помилка", mini_open: "Відкрити Figmosha",
+    hs_needs_you: "чекає на тебе", hs_error: "помилка", hs_holding: "працює · тримає перо", hs_running: "працює", hs_queued_pen: "чекає на перо", hs_queued_slot: "чекає на чергу", hs_done_unseen: "готово", hs_stopped: "зупинено", hs_idle: "вільний",
+    mode_label: "Режим", level_label: "Рівень мислення", mode_plan: "План", mode_ask: "Питання", menu_mode: "Змінити режим",
+    md_edit_sub: "читає і пише · перо потрібне під час запису", md_plan_sub: "читає, дає план · перо бере після твого схвалення", md_ask_sub: "лише читає · перо не потрібне",
+    lv_fast: "Швидко", lv_deep: "Глибоко", lv_fast_sub: "Sonnet · низький effort", lv_deep_sub: "Opus · думає довше", lv_codex_sub: "модель за замовчуванням · effort: {effort}",
+    hint_mode: "⇧Tab змінює режим", mode_next: "новий режим діє з наступного ходу", ph_plan: "Порада до плану…",
+    hs_plan: "план · чекає на схвалення", sub_plan: "план · чекає на схвалення", hs_ask: "режим «Питання» · перо не потрібне", hs_step: "Крок {i}/{n} · {verb}", step_edit: "Правка", step_plan: "План",
+    plan_head: "План · чекає на твоє схвалення", plan_approve: "Схвалити", plan_feedback: "Порада", plan_redo: "Переписати",
+    plan_folded: "План v{v} · кроків: {n}", plan_tag_replaced: "[замінено]", plan_approved: "План, кроків: {n} · ти схвалив",
+    ask_parallel: "{who} тримає перо · цей чат лише читає, тож іде одразу",
+    ro_step: "Зупинено · режим «{mode}» не дозволяє змінювати файл", ro_note: "чат у режимі «{mode}» змінив файл (змін: {n}) · хід зупинено · ⌘Z скасує", ro_allow: "Дозволити правки",
+    chg_layers: "шарів: {n}", chg_more: "… ще {n}", chg_page_only: "лише відкрита сторінка", chg_select: "Вибрати на полотні", chg_chip: "Дивитись зміни {n}", chg_left: "{n}/{m} шарів лишилось на сторінці",
     connecting: "Connecting…", connected: "connected", error: "Error", reconnecting: "Reconnecting…",
     rerunBar: "New version: re-run plugin", updateBar: "New version {v}", updateBtn: "Update",
     updateTitle: "Figmosha {v} is out (this is {c}) — open the release notes",
@@ -779,10 +1206,15 @@ const I18N = {
     message: "Повідомлення", send: "Надіслати", back: "Назад до чату", scale: "Масштаб інтерфейсу",
     theme: "Тема", themeSystem: "Як у Figma", themeLight: "Світла", themeDark: "Темна", lang: "Мова",
     you: "Ти", system: "Система", photo: "Фото",
-    noBridge: "Немає зв'язку з мостом", notSent: "Не вийшло надіслати", noPhoto: "Не вийшло відкрити фото",
+    noBridge: "Немає зв'язку з мостом", heldOffline: "Збережено, надішлеться після з'єднання", notSent: "Не вийшло надіслати", noPhoto: "Не вийшло відкрити фото",
     notStopped: "Не вийшло зупинити", gone: "Цього повідомлення вже немає",
     answers: "Відповіді {d} з {n}", yourAnswer: "Твоя відповідь", answerTo: "Відповідь на питання {i}",
     sendAnswer: "Надіслати відповідь",
+    plus: "Додати", pl_sel: "Виділені шари", mode_edit: "Правка",
+    hint_idle: "Enter надіслати", hint_busy: "Enter у чергу · Esc Esc зупинити", hint_ask: "1–4 вибрати · Enter надіслати · Esc пропустити",
+    ph_more: "Напиши ще…", ph_answer: "Або напиши відповідь…", ph_offline: "Пиши, надішлеться після з'єднання…",
+    queued_chip: "↳ У черзі: “{t}”", queued_more: " +{n}", ask_head: "◷ Claude питає · {i}/{n}", ask_other: "Інша відповідь…", ask_done: "✓ відповідь дано", pick_for_me: "Обери сам",
+    peek_head: "◷ {name} чекає на тебе", peek_open: "Відкрити", peek_done: "✓ {name} · відповідь дано", peek_done_pen: " · чекає на перо, {n}-й", row_menu: "Дії з чатом",
     rerunTitle: "Плагін оновився.", rerunSub: "Перезапусти його. Тоді запрацює нова версія.", rerunGo: "Перезапустити",
     updTitle: "Є нова версія {v}.", updYours: "У тебе версія {c}. ", updSub: "Оновити відкриє опис нової версії.",
     updGo: "Оновити", skip: "Пропустити", quote: "Цитувати",
@@ -808,12 +1240,31 @@ const I18N = {
     wfEmpty: "Скілів ще немає.", wfSave: "Зберегти цю розмову як скіл",
     wfSavePrompt: "Перетвори те, що ми зробили в цій розмові, на скіл проєкту: коротка назва (a-z, 0-9, -), опис, коли його вживати, і кроки. Спершу покажи мені назву й опис, а після моєї згоди збережи через h.projectSet({skills: {...}}).",
     layer_builtin: "вбудований", layer_project: "проєкт", layer_personal: "мій",
-    remTitle: "Запам'ятати?", remProj: "У проєкт", remMine: "Для мене", remSkip: "Пропустити",
+    remTitle: "Запам'ятати для проєкту?", remProj: "Запам'ятати", remMine: "Для мене", remSkip: "Лише цього разу",
     remDoneProj: "Збережено в контекст проєкту", remDoneMine: "Збережено у твій контекст",
-    pendTitle: "{by} змінив контекст проєкту", pendSub: "Агент візьме його, коли ти погодишся. Доти працює зі старим.", pendUse: "Використати", pendLook: "Переглянути", ctxPending: "чекає твоєї згоди",
+    pendTitle: "Довіряти власним інструкціям файлу?", pendSub: "{by} змінив їх. Доки не довіряєш, чат працює без них.", pendUse: "Довіряти", pendLook: "Переглянути", ctxPending: "чекає твоєї згоди",
     ctxGenPrompt: "Склади контекст проєкту для цього файлу за скілом project-context: пройди файл (сторінки, змінні, стилі, компоненти, як названо шари) і запиши короткий конспект у контекст проєкту через h.projectSet. Потім коротко скажи, що записав.",
   },
   en: {
+    placeholderNew: "Tell Claude what to do: this opens a new chat", untitled: "Untitled", listNew: "New chat", listSearch: "Search chats", listSearchPh: "Find a chat", listBack: "Back to the chats", listMore: "More", listEmptyH: "What to do with this file?", listEmptyP: "Type below: a new chat opens", listNone: "Nothing found", grp_needs_you: "Waiting for you", grp_error: "Errors", grp_working: "Working", grp_queued_slot: "Queued", grp_done: "Done", grp_earlier: "Earlier",
+    t_now: "now", t_yesterday: "Yesterday", sub_holding: "holding the pen", sub_queue: "waiting for the pen · #{n}", sub_offline: "bridge disconnected", sub_terminal: "terminal", gl_more: "… {n} more chats · See all", gl_actions: "Actions", gl_search_text: "Search inside chats", gl_assign: "New task: “{q}”", band_off: "bridge disconnected · what you type is kept", band_retry: "Retry", band_full: "{n}/3 chats running · a new chat waits its turn", band_outdated: "new plugin version · run the plugin again", ph_starting: "Starting", ph_tool: "Working in Figma", ph_pen_wait: "Waiting for the pen", ph_pen_held: "Holding the pen",
+    step_thought: "Thought", step_pen: "Got the pen after", step_pen_who: "waited for {who}", step_stopped_n: "Stopped after {n} steps", step_done: "[done]", step_error: "[error]", step_stopped: "[stopped]", long_suffix: "longer than usual",
+    turn: "turn", steps_n: "{n} steps", pen_wait_line: "Waiting for the pen · {who} is editing · #{n}", see: "See", resume: "Continue", undo_mine: "⌘Z undoes this whole turn", undo_after: "{who} edited after this turn · ⌘Z undoes that chat's first", chat_gone: "This chat was deleted elsewhere", menu_rename: "Rename", menu_delete: "Delete chat", menu_delete_sure: "Really delete?",  title_label: "Chat title",
+    sum_chats: "{n} chats", sum_working: "{n} working", sum_needs: "{n} need you",
+    mini_needs: "{n} need you", mini_err: "{title} failed", mini_work: "{title} · {n} working", mini_done: "{n} done", mini_ready: "ready", mini_connecting: "connecting…", mini_outdated: "re-run plugin", mini_offline: "bridge disconnected",
+    band_limit: "limit used up", band_limit_until: "limit used up until {until}", band_limit_wait: "waiting chats will not run", note_kept: "everything already changed stays", note_died: "Stopped · the agent exited with code {n}", note_died_nocode: "Stopped · the agent exited", note_log: "See log", note_auth: "Claude Code is not logged in · open a terminal on the bridge computer and type", note_lost: "the old session was not found · a new one is open", chip_rerun: "Run the turn again", chip_resend: "Send again",
+    lost_line: "Connection lost · {host}", lost_retry: "[retry in {n}s]", lost_note: "the turn still runs at the bridge · the missing steps appear once it reconnects", ntf_done: "✓ {title} done", ntf_needs: "◷ {title} needs you", ntf_error: "✕ {title} failed", mini_open: "Open Figmosha",
+    hs_needs_you: "needs you", hs_error: "error", hs_holding: "working · holds the pen", hs_running: "working", hs_queued_pen: "waiting for the pen", hs_queued_slot: "waiting for a slot", hs_done_unseen: "done", hs_stopped: "stopped", hs_idle: "idle",
+    mode_label: "Mode", level_label: "Thinking level", mode_plan: "Plan", mode_ask: "Ask", menu_mode: "Change mode",
+    md_edit_sub: "reads and writes · needs the pen to write", md_plan_sub: "reads, gives a plan · takes the pen after you approve", md_ask_sub: "read only · never needs the pen",
+    lv_fast: "Fast", lv_deep: "Deep", lv_fast_sub: "Sonnet · low effort", lv_deep_sub: "Opus · thinks longer", lv_codex_sub: "default model · {effort} effort",
+    hint_mode: "⇧Tab switch mode", mode_next: "the new mode applies from the next turn", ph_plan: "Feedback on the plan…",
+    hs_plan: "plan · waiting for approval", sub_plan: "plan · waiting for approval", hs_ask: "Ask mode · no pen needed", hs_step: "Step {i}/{n} · {verb}", step_edit: "Edit", step_plan: "Plan",
+    plan_head: "Plan · waiting for your approval", plan_approve: "Approve", plan_feedback: "Feedback", plan_redo: "Rewrite",
+    plan_folded: "Plan v{v} · {n} steps", plan_tag_replaced: "[replaced]", plan_approved: "Plan, {n} steps · you approved",
+    ask_parallel: "{who} holds the pen · this chat only reads, so it runs now",
+    ro_step: "Stopped · {mode} mode may not change files", ro_note: "{mode} mode chat changed the file ({n} changes) · turn stopped · ⌘Z undoes", ro_allow: "Allow editing",
+    chg_layers: "{n} layers", chg_more: "… {n} more", chg_page_only: "open page only", chg_select: "Select on canvas", chg_chip: "View changes {n}", chg_left: "{n}/{m} layers still on the page",
     connecting: "Connecting…", connected: "connected", error: "Error", reconnecting: "Reconnecting…",
     rerunBar: "New version: re-run plugin", updateBar: "New version {v}", updateBtn: "Update",
     updateTitle: "Figmosha {v} is out. You have {c}. Open the release notes",
@@ -825,10 +1276,15 @@ const I18N = {
     message: "Message", send: "Send", back: "Back to the chat", scale: "Interface scale",
     theme: "Theme", themeSystem: "Like Figma", themeLight: "Light", themeDark: "Dark", lang: "Language",
     you: "You", system: "System", photo: "Photo",
-    noBridge: "No link to the bridge", notSent: "Could not send", noPhoto: "Could not open the photo",
+    noBridge: "No link to the bridge", heldOffline: "Held, it sends when the bridge is back", notSent: "Could not send", noPhoto: "Could not open the photo",
     notStopped: "Could not stop", gone: "This message is gone",
     answers: "Answers {d} of {n}", yourAnswer: "Your answer", answerTo: "Answer to question {i}",
     sendAnswer: "Send the answer",
+    plus: "Add", pl_sel: "Selected layers", mode_edit: "Edit",
+    hint_idle: "Enter send", hint_busy: "Enter queue · Esc Esc stop", hint_ask: "1–4 pick · Enter send · Esc skip",
+    ph_more: "Add a message…", ph_answer: "Or type your answer…", ph_offline: "Type now, it sends when the bridge is back…",
+    queued_chip: "↳ Queued: “{t}”", queued_more: " +{n}", ask_head: "◷ Claude asks · {i}/{n}", ask_other: "Another answer…", ask_done: "✓ answered", pick_for_me: "You choose",
+    peek_head: "◷ {name} needs you", peek_open: "Open", peek_done: "✓ {name} · answered", peek_done_pen: " · waiting for the pen, #{n}", row_menu: "Chat actions",
     rerunTitle: "The plugin is updated.", rerunSub: "Restart it. Then the new version works.", rerunGo: "Restart",
     updTitle: "New version {v}.", updYours: "You have version {c}. ", updSub: "Update opens the notes of the new version.",
     updGo: "Update", skip: "Skip", quote: "Quote",
@@ -854,12 +1310,31 @@ const I18N = {
     wfEmpty: "No skills yet.", wfSave: "Save this chat as a skill",
     wfSavePrompt: "Turn what we did in this chat into a project skill: a short name (a-z, 0-9, -), a description of when to use it, and the steps. Show me the name and the description first, and after I agree save it with h.projectSet({skills: {...}}).",
     layer_builtin: "built-in", layer_project: "project", layer_personal: "mine",
-    remTitle: "Remember this?", remProj: "To the project", remMine: "For me", remSkip: "Skip",
+    remTitle: "Remember for the project?", remProj: "Remember", remMine: "For me", remSkip: "Just this time",
     remDoneProj: "Saved to the project context", remDoneMine: "Saved to your context",
-    pendTitle: "{by} changed the project context", pendSub: "The agent takes it once you agree. Until then it works with the old one.", pendUse: "Use it", pendLook: "Look", ctxPending: "waits for you to agree",
+    pendTitle: "Trust this file's own instructions?", pendSub: "{by} changed them. Until you trust them, the chat runs without them.", pendUse: "Trust", pendLook: "Preview", ctxPending: "waits for you to agree",
     ctxGenPrompt: "Draft the project context for this file with the project-context skill: go through the file (pages, variables, styles, components, how layers are named) and write a short summary into the project context with h.projectSet. Then say briefly what you wrote.",
   },
   vi: {
+    placeholderNew: "Nói cho Claude biết cần làm gì: sẽ mở một chat mới", untitled: "Chưa đặt tên", listNew: "Chat mới", listSearch: "Tìm chat", listSearchPh: "Tìm một chat", listBack: "Về danh sách chat", listMore: "Thêm", listEmptyH: "Làm gì với file này?", listEmptyP: "Gõ ở ô bên dưới: sẽ mở chat mới", listNone: "Không tìm thấy gì", grp_needs_you: "Đang chờ bạn", grp_error: "Lỗi", grp_working: "Đang chạy", grp_queued_slot: "Đang xếp hàng", grp_done: "Xong", grp_earlier: "Trước đó",
+    t_now: "vừa xong", t_yesterday: "Hôm qua", sub_holding: "giữ bút", sub_queue: "chờ bút · thứ {n}", sub_offline: "mất kết nối", sub_terminal: "terminal", gl_more: "… {n} chat nữa · Xem tất cả", gl_actions: "Hành động", gl_search_text: "Tìm trong nội dung chat", gl_assign: "Giao việc mới: “{q}”", band_off: "mất kết nối bridge · tin bạn gõ vẫn giữ", band_retry: "Thử lại", band_full: "{n}/3 chat đang chạy · chat mới sẽ chờ lượt", band_outdated: "có bản plugin mới · chạy lại plugin", ph_starting: "Đang bắt đầu", ph_tool: "Đang làm trong Figma", ph_pen_wait: "Đang chờ bút", ph_pen_held: "Đang giữ bút",
+    step_thought: "Đã nghĩ", step_pen: "Nhận bút sau", step_pen_who: "chờ {who}", step_stopped_n: "Đã dừng sau {n} bước", step_done: "[xong]", step_error: "[lỗi]", step_stopped: "[dừng]", long_suffix: "lâu hơn thường lệ",
+    turn: "lượt", steps_n: "{n} bước", pen_wait_line: "Chờ bút · {who} đang sửa · thứ {n}", see: "Xem", resume: "Làm tiếp", undo_mine: "⌘Z hoàn tác cả lượt này", undo_after: "{who} đã sửa sau lượt này · ⌘Z sẽ hoàn tác của chat đó trước", chat_gone: "Chat này đã bị xoá ở nơi khác", menu_rename: "Đổi tên", menu_delete: "Xoá chat", menu_delete_sure: "Xoá thật?",  title_label: "Tên chat",
+    sum_chats: "{n} chat", sum_working: "{n} đang làm", sum_needs: "{n} cần bạn",
+    mini_needs: "{n} chat cần bạn", mini_err: "{title} lỗi", mini_work: "{title} · {n} đang làm", mini_done: "{n} chat xong", mini_ready: "sẵn sàng", mini_connecting: "đang kết nối…", mini_outdated: "chạy lại plugin", mini_offline: "mất kết nối bridge",
+    band_limit: "hết hạn mức", band_limit_until: "hết hạn mức đến {until}", band_limit_wait: "chat chờ sẽ không chạy", note_kept: "các thay đổi đã ghi vẫn giữ", note_died: "Dừng · agent thoát với mã {n}", note_died_nocode: "Dừng · agent đã thoát", note_log: "Xem log", note_auth: "Claude Code chưa đăng nhập · mở terminal trên máy chạy bridge và gõ", note_lost: "phiên cũ không tìm thấy · đã mở phiên mới", chip_rerun: "Chạy lại lượt", chip_resend: "Gửi lại",
+    lost_line: "Mất kết nối · {host}", lost_retry: "[thử lại {n}s]", lost_note: "lượt vẫn chạy ở bridge · nối lại sẽ hiện các bước còn thiếu", ntf_done: "✓ {title} xong", ntf_needs: "◷ {title} cần bạn", ntf_error: "✕ {title} lỗi", mini_open: "Mở Figmosha",
+    hs_needs_you: "cần bạn", hs_error: "lỗi", hs_holding: "đang làm · giữ bút", hs_running: "đang làm", hs_queued_pen: "chờ bút", hs_queued_slot: "chờ lượt", hs_done_unseen: "xong", hs_stopped: "đã dừng", hs_idle: "rảnh",
+    mode_label: "Chế độ", level_label: "Mức suy nghĩ", mode_plan: "Kế hoạch", mode_ask: "Hỏi", menu_mode: "Đổi chế độ",
+    md_edit_sub: "đọc và ghi · cần bút khi ghi", md_plan_sub: "đọc, đưa kế hoạch · chỉ lấy bút sau khi bạn duyệt", md_ask_sub: "chỉ đọc · không cần bút",
+    lv_fast: "Nhanh", lv_deep: "Kỹ", lv_fast_sub: "Sonnet · effort thấp", lv_deep_sub: "Opus · nghĩ lâu hơn", lv_codex_sub: "model mặc định · effort {effort}",
+    hint_mode: "⇧Tab đổi chế độ", mode_next: "chế độ mới áp dụng từ lượt sau", ph_plan: "Góp ý cho kế hoạch…",
+    hs_plan: "kế hoạch · chờ bạn duyệt", sub_plan: "kế hoạch · chờ bạn duyệt", hs_ask: "chế độ Hỏi · không cần bút", hs_step: "Bước {i}/{n} · {verb}", step_edit: "Sửa", step_plan: "Kế hoạch",
+    plan_head: "Kế hoạch · chờ bạn duyệt", plan_approve: "Duyệt", plan_feedback: "Góp ý", plan_redo: "Viết lại",
+    plan_folded: "Kế hoạch v{v} · {n} bước", plan_tag_replaced: "[thay]", plan_approved: "Kế hoạch {n} bước · bạn đã duyệt",
+    ask_parallel: "{who} đang giữ bút · chat này chỉ đọc nên chạy luôn",
+    ro_step: "Dừng · chế độ {mode} không được sửa file", ro_note: "chat chế độ {mode} vừa sửa file ({n} thay đổi) · đã dừng lượt · ⌘Z để hoàn tác", ro_allow: "Cho phép sửa",
+    chg_layers: "{n} layer", chg_more: "… {n} nữa", chg_page_only: "chỉ tính trang đang mở", chg_select: "Chọn trên canvas", chg_chip: "Xem thay đổi {n}", chg_left: "{n}/{m} layer còn trên trang",
     connecting: "Connecting…", connected: "connected", error: "Error", reconnecting: "Reconnecting…",
     rerunBar: "New version: re-run plugin", updateBar: "New version {v}", updateBtn: "Update",
     updateTitle: "Figmosha {v} đã ra mắt. Bạn đang dùng {c}. Mở ghi chú phát hành",
@@ -867,14 +1342,19 @@ const I18N = {
     stUpdate: "Có phiên bản mới {v}", stOk: "Đã kết nối", stLinkErr: "Mất liên kết với bridge",
     stConn: "Đang kết nối với bridge", stSlot: ". Tệp {i} trên {n}",
     settings: "Cài đặt", chatWith: "Trò chuyện với Claude", commands: "Lệnh của Claude", stop: "Dừng tác vụ",
-    unquote: "Bỏ trích dẫn", ctxOff: "Không gửi vùng chọn", ctxPage: "Trang {p}", ctxMany: "Đã chọn {n}", attach: "Đính kèm ảnh", placeholder: "Nói cho Claude biết cần làm gì trong tệp này",
+    unquote: "Bỏ trích dẫn", ctxOff: "Không gửi vùng chọn", ctxPage: "Trang {p}", ctxMany: "Đã chọn {n}", attach: "Đính kèm ảnh", placeholder: "Giao việc cho Claude…",
     message: "Tin nhắn", send: "Gửi", back: "Quay lại cuộc trò chuyện", scale: "Tỷ lệ giao diện",
     theme: "Giao diện", themeSystem: "Theo Figma", themeLight: "Sáng", themeDark: "Tối", lang: "Ngôn ngữ",
     you: "Bạn", system: "Hệ thống", photo: "Ảnh",
-    noBridge: "Mất liên kết với bridge", notSent: "Không gửi được", noPhoto: "Không mở được ảnh",
+    noBridge: "Mất liên kết với bridge", heldOffline: "Đã giữ, sẽ gửi khi nối lại", notSent: "Không gửi được", noPhoto: "Không mở được ảnh",
     notStopped: "Không dừng được", gone: "Tin nhắn này không còn nữa",
     answers: "Đã trả lời {d} trên {n}", yourAnswer: "Câu trả lời của bạn", answerTo: "Trả lời câu hỏi {i}",
     sendAnswer: "Gửi câu trả lời",
+    plus: "Thêm", pl_sel: "Layer đang chọn", mode_edit: "Sửa",
+    hint_idle: "Enter gửi", hint_busy: "Enter xếp tin · Esc Esc dừng", hint_ask: "1–4 chọn · Enter gửi · Esc bỏ qua",
+    ph_more: "Nhắn thêm…", ph_answer: "Hoặc gõ câu trả lời…", ph_offline: "Gõ trước, gửi khi nối lại…",
+    queued_chip: "↳ Đã xếp: “{t}”", queued_more: " +{n}", ask_head: "◷ Claude hỏi · {i}/{n}", ask_other: "Trả lời khác…", ask_done: "✓ đã trả lời", pick_for_me: "Bạn tự chọn",
+    peek_head: "◷ {name} cần bạn", peek_open: "Mở", peek_done: "✓ {name} · đã trả lời", peek_done_pen: " · chờ bút thứ {n}", row_menu: "Tuỳ chọn chat",
     rerunTitle: "Plugin đã được cập nhật.", rerunSub: "Hãy khởi động lại để dùng phiên bản mới.", rerunGo: "Khởi động lại",
     updTitle: "Có phiên bản mới {v}.", updYours: "Bạn đang dùng phiên bản {c}. ", updSub: "Nút Cập nhật sẽ mở ghi chú của phiên bản mới.",
     updGo: "Cập nhật", skip: "Bỏ qua", quote: "Trích dẫn",
@@ -901,9 +1381,9 @@ const I18N = {
     wfEmpty: "Chưa có skill nào.", wfSave: "Lưu cuộc chat này thành skill",
     wfSavePrompt: "Biến những gì ta vừa làm trong cuộc chat này thành một skill của dự án: tên ngắn (a-z, 0-9, -), mô tả khi nào dùng, và các bước. Cho tôi xem tên và mô tả trước, khi tôi đồng ý thì lưu bằng h.projectSet({skills: {...}}).",
     layer_builtin: "có sẵn", layer_project: "dự án", layer_personal: "của tôi",
-    remTitle: "Ghi nhớ?", remProj: "Vào dự án", remMine: "Cho riêng tôi", remSkip: "Bỏ qua",
+    remTitle: "Nhớ cho project?", remProj: "Nhớ", remMine: "Cho riêng tôi", remSkip: "Chỉ lần này",
     remDoneProj: "Đã lưu vào context dự án", remDoneMine: "Đã lưu vào context của bạn",
-    pendTitle: "{by} đã sửa context dự án", pendSub: "Agent chỉ dùng bản mới sau khi bạn đồng ý. Trước đó vẫn dùng bản cũ.", pendUse: "Dùng bản mới", pendLook: "Xem", ctxPending: "chờ bạn đồng ý",
+    pendTitle: "Tin hướng dẫn riêng của file?", pendSub: "{by} đã sửa. Chưa tin thì chat chạy không có phần hướng dẫn đó.", pendUse: "Tin dùng", pendLook: "Xem trước", ctxPending: "chờ bạn đồng ý",
   },
 };
 let uiLang = "uk";
@@ -919,7 +1399,8 @@ const I18N_DOM = [
   ["#setbtn", "title aria-label", "settings"], ["#chatbtn", "title aria-label", "chatWith"],
   ["#update", "text", "updateBtn"], ["#chat", "aria-label", "chatWith"], ["#cCmds", "aria-label", "commands"],
   ["#cStop", "title aria-label", "stop"], ["#cQbarX", "title aria-label", "unquote"], ["#cCtxX", "title aria-label", "ctxOff"],
-  ["#cClip", "title aria-label", "attach"], ["#cInput", "placeholder", "placeholder"], ["#cInput", "aria-label", "message"],
+  ["#cClip", "title aria-label", "attach"], ["#cClip span", "text", "attach"], ["#cProj span", "text", "projCtx"], ["#cPlus", "title aria-label", "plus"],
+  ["#cInput", "aria-label", "message"],
   ["#cSend", "title aria-label", "send"], ["#settings", "aria-label", "settings"], ["#sBack", "title aria-label", "back"],
   ["#settings h2", "text", "settings"], ["#sScaleH", "text", "scale"], ["#sThemeH", "text", "theme"],
   ['#sTheme option[value="system"]', "text", "themeSystem"], ['#sTheme option[value="light"]', "text", "themeLight"],
@@ -928,7 +1409,7 @@ const I18N_DOM = [
   ["#sProjH", "text", "projCtx"], ["#sMineH", "text", "myCtx"], ["#sProj", "text", "ctxEdit"], ["#sMine", "text", "ctxEdit"],
   ["#ceBack", "title aria-label", "ctxBack"], ["#ceGen", "text", "ctxGen"], ["#ceSave", "text", "ctxSave"],
   ["#ceProjL", "text", "projOf"], ["#ceNewGo", "text", "projCreate"], ["#ceNewName", "placeholder", "projNamePh"],
-  ["#ceOwnL", "text", "ownSetup"], ["#cWf", "title aria-label", "wfTitle"], ["#wfTitle", "text", "wfTitle"],
+  ["#ceOwnL", "text", "ownSetup"], ["#cWf", "title aria-label", "wfTitle"], ["#cWf span", "text", "wfTitle"], ["#wfTitle", "text", "wfTitle"],
   ["#wfBack", "title aria-label", "back"], ["#wfScopeL", "text", "wfScope"], ['#wfScope option[value="sel"]', "text", "wfSel"],
   ['#wfScope option[value="page"]', "text", "wfPage"], ['#wfScope option[value="file"]', "text", "wfFile"],
   ["#wfEmpty", "text", "wfEmpty"], ["#wfSave", "text", "wfSave"],
@@ -950,7 +1431,7 @@ const iconEl = document.getElementById("icon");
 const peersEl = document.getElementById("peers");
 const updateEl = document.getElementById("update");
 let ws = null;
-let reconnectTimer = null;
+let reconnectTimer = null, reconnectAt = 0;   // reconnectAt: when the pending reconnect timer fires (0: none)
 const recentLog = [];
 let identity = { fileKey: null, name: null, docSig: null, pluginVersion: null };
 
@@ -962,7 +1443,7 @@ function sendHello() {
       fileKey: identity.fileKey, name: identity.name, docSig: identity.docSig,
     }));
   } catch (e) {}
-  chatLoad();  // the bridge now knows this file: ask for its chat
+  chatHello();  // the bridge now knows this file: ask for its chats
   sendProject();
   try { ws.send(JSON.stringify({ type: "project-user-get" })); } catch (e) {}
 }
@@ -1017,7 +1498,8 @@ function render() {
   iconEl.setAttribute("aria-label", label);
   document.body.className = (failed ? "err" : stale ? "ok outdated" : offer ? "ok update" : state)
     + (multi ? " multi" : "") + (busy ? " busy" : "")
-    + (uiMode === "chat" ? " chatmode" : "") + (unread ? " unread" : "") + (chat.busy ? " cbusy" : "");
+    + (uiMode === "chat" ? " chatmode" : "") + (unread ? " unread" : "") + (anyBusy() ? " cbusy" : "");
+  renderMini();
 }
 
 // A failed exec turns the status icon red for 2s, then it goes back to normal.
@@ -1059,12 +1541,15 @@ function shortId(id) {
 
 function connect() {
   clearTimeout(reconnectTimer);
+  reconnectAt = 0;
   setStatus(t("connecting"), "pending");
+  if (lost) renderView();   // the lost line drops its countdown: no timer is pending now
   let sock;
   try {
     sock = ws = new WebSocket(SERVER);
   } catch (e) {
     log("[ws] new WebSocket failed: " + e.message);
+    reconnectAt = Date.now() + 2000;
     reconnectTimer = setTimeout(connect, 2000);
     return;
   }
@@ -1074,8 +1559,10 @@ function connect() {
     // hello time if this build is still behind.
     outdated = false;
     update = null;
+    lost = false;
     renderChat();
     setStatus(identity.name || t("connected"), "ok");
+    renderView();
     log("[ws] connected" + (identity.name ? ` as ${identity.name}` : ""));
     sendHello();
     // In case identity hasn't arrived from the plugin yet, ask for it.
@@ -1093,8 +1580,9 @@ function connect() {
       log(`[exec] ${shortId(msg.id)} code=${(msg.code || "").length}b`);
       execStarted(msg.id);
       // timeout rides along: h.ck() in code.js stops a run once it has passed.
-      parent.postMessage({ pluginMessage: {
-        type: "exec", id: msg.id, code: msg.code, timeout: msg.timeout } }, "*");
+      const pm = { type: "exec", id: msg.id, code: msg.code, timeout: msg.timeout };
+      if (msg.snap === true) pm.snap = true;      // a chat's first write of a hold: rebuild the name cache
+      parent.postMessage({ pluginMessage: pm }, "*");
     } else if (msg.type === "ping") {
       // Liveness probe: the bridge sends this when another plugin instance
       // wants the slot. Answering keeps ours.
@@ -1102,6 +1590,12 @@ function connect() {
     } else if (msg.type === "abort") {
       // The bridge gave up on this run; code.js marks it so h.ck() throws.
       parent.postMessage({ pluginMessage: { type: "abort", id: msg.id } }, "*");
+    } else if (msg.type === "select") {
+      // The designer asked to see what a turn changed: code.js selects those nodes and answers `selected`.
+      parent.postMessage({ pluginMessage: { type: "select", ids: msg.ids } }, "*");
+    } else if (msg.type === "commit-undo") {
+      // A chat's turn ended while it held the pen: code.js closes the undo step it wrote.
+      parent.postMessage({ pluginMessage: { type: "commit-undo" } }, "*");
     } else if (msg.type === "update") {
       // A newer release (vX.Y.Z tag) than the bridge's VERSION; url = its release page.
       // latest null: the bridge withdrew the offer.
@@ -1114,8 +1608,9 @@ function connect() {
       log(`[outdated] running ${msg.running}, bridge has ${msg.expected}`);
       render();
       renderChat();
+      renderView();
     } else if (msg.type === "chat") {
-      if (msg.doc === identity.docSig) chatEvent(msg.event);
+      if (msg.doc === identity.docSig) chatEvent(msg.event, msg.chat);
     } else if (msg.type === "new-doc-id") {
       // This file is a copy of another open file: code.js takes a new id, then says hello again.
       parent.postMessage({ pluginMessage: { type: "new-doc-id" } }, "*");
@@ -1151,8 +1646,11 @@ function connect() {
     // bridge restart, or this tab's socket dropped. Just reconnect.
     setStatus(t("reconnecting"), "pending");
     log("[ws] disconnected");
+    lost = true;
     agentOffline();
+    reconnectAt = Date.now() + 2000;
     reconnectTimer = setTimeout(connect, 2000);
+    renderView();
   };
 }
 
@@ -1174,13 +1672,19 @@ window.onmessage = (e) => {
     return;
   }
   if (m.type === "ui-mode") { setMode(m.mode); return; }  // code.js resized the window
+  if (m.type === "open-chat") { openFromOutside(typeof m.chat === "string" ? m.chat : null); return; }   // the notify button
   if (m.type === "context") { setCtx(m.context); return; }  // the selection or the page changed
+  if (m.type === "selected") {   // the answer to "select on canvas": fewer layers than asked means some are gone or on another page
+    if (selectAsk && m.n < selectAsk) toast(t("chg_left", { n: m.n | 0, m: selectAsk }));
+    selectAsk = 0;
+    return;
+  }
   if (m.type === "project") {  // the file's project context
     const had = project !== null, was = had && project.meta ? project.meta.id : undefined;
     project = m.project || null;
     const now = project && project.meta ? project.meta : {};
     if (had && now.id && now.id !== was) toast(t("projJoined", { name: now.name || now.id }));
-    sendProject(m.self === true); renderCtxEd(); return;
+    sendProject(m.self === true); renderCtxEd(); renderList(); return;
   }
   if (m.type === "project-saved") {
     const r = remWait && remWait.how === "proj" ? remWait : null;
@@ -1193,6 +1697,7 @@ window.onmessage = (e) => {
   if (m.type === "settings") { applySettings(m); return; }  // stored scale and theme, on start
   if (m.type === "onboarding") { showOnboard(m.show === true); return; }  // first run of this user
   if (m.type === "welcome") { showWelcome(m.show === true); return; }  // first run in this file
+  if (m.type === "chat-last") { lastChat = typeof m.chat === "string" ? m.chat : null; boot(); return; }   // from code.js
   if (m.type === "notice-skips") { skips = { update: m.update || null, rerun: m.rerun || null }; render(); renderChat(); return; }
   if (m.type === "result" || m.type === "error") {
     if (m.type === "error") flashError();
@@ -1266,17 +1771,95 @@ function renderCtx() {
   box.hidden = !on;
   if (on) box.querySelector("span").textContent = ctxLabel(ctxNow);
 }
-function setCtx(c) { ctxNow = validCtx(c); ctxOff = false; renderCtx(); }
-function chatSend(body, withCtx) {
-  if (!ws || ws.readyState !== WebSocket.OPEN) { toast(t("noBridge")); return false; }
+function setCtx(c) { ctxNow = validCtx(c); ctxOff = false; renderCtx(); if (view === "thread") renderChat(); }   // the changes card names the page
+// What was typed while the bridge was away (docs/CHAT.md, Offline): {chat, body}. chat is the chat it was
+// typed for, null for a new one. It goes out when the bridge is back and that chat is loaded.
+let offlineQ = [];
+const wsDown = () => !ws || ws.readyState !== WebSocket.OPEN;
+// An entry leaves the queue only once its send went out; one that fails stays (with the ones after it, in order).
+function flushOffline(id) {
+  if (wsDown()) return;
+  for (const q of offlineQ.filter((x) => x.chat === id)) {
+    if (!(id ? rawSend(q.body) : startChat(q.body))) break;
+    offlineQ = offlineQ.filter((x) => x !== q);
+    lastSent = q.body;
+  }
+}
+// The designer opens a chat again while the bridge is still away: what was held for it goes back into the composer.
+function restoreOffline(id) {
+  if (!wsDown()) return;
+  const mine = offlineQ.filter((q) => q.chat === id);
+  if (!mine.length) return;
+  offlineQ = offlineQ.filter((q) => q.chat !== id);
+  cInput.value = mine.map((q) => q.body.text).concat(cInput.value.trim()).filter(Boolean).join("\n");
+  grow(cInput);
+}
+const dropHeld = (id) => { offlineQ = offlineQ.filter((q) => q.chat !== id); };
+// hold: the composer's own plain text is kept while the bridge is away; an answer, a button or a photo
+// keeps its toast and its place on screen (the designer sends it again).
+function chatSend(body, withCtx, hold) {
+  const down = !ws || ws.readyState !== WebSocket.OPEN;
   // A slash command goes without the selection, except a workflow run, which needs it.
   if (ctxNow && !ctxOff && (withCtx || !/^\/\S/.test(body.text || ""))) body = Object.assign({}, body, { context: ctxNow });
-  try { ws.send(JSON.stringify(Object.assign({ type: "chat-send" }, body))); } catch (e) { toast(t("notSent")); return false; }
+  if (down) {
+    if (!hold || body.answer || (body.images && body.images.length)) { toast(t("noBridge")); return false; }
+    offlineQ.push({ chat: openId || null, body }); toast(t("heldOffline")); return true;
+  }
+  // No chat open (the list, the settings, the welcome): the text starts a chat of its own.
+  if (!openId) return startChat(body);
+  return rawSend(body);
+}
+// Always this window's own chat: the bridge's "current chat" is shared by every tab of the file.
+function rawSend(body) {
+  try { ws.send(JSON.stringify(Object.assign({ type: "chat-send", chat: openId }, body))); } catch (e) { toast(t("notSent")); return false; }
   return true;
 }
-function chatLoad() {
-  if (!ws || ws.readyState !== WebSocket.OPEN || !identity.docSig) return;
-  try { ws.send(JSON.stringify({ type: "chat-load", lang: uiLang })); } catch (e) {}  // lang: the chat language
+// chat-new, once at a time: until `opened` comes (or 5 s pass) another request joins the first.
+// A send from outside a chat waits in `held` (all of them, in order) and goes to the chat that opens.
+// No `opened` within 5 s: the texts go back to the composer, so nothing is lost and a later
+// plain "new chat" does not send them.
+let newSince = 0, newTimer = null, held = [], parked = [];   // parked: expired texts waiting for the list
+function requestChat() {
+  if (newSince && Date.now() - newSince < 5000) return true;
+  if (!wsSend({ type: "chat-new" })) { toast(t("noBridge")); return false; }
+  newSince = Date.now();
+  clearTimeout(newTimer);
+  newTimer = setTimeout(() => {
+    newTimer = null; newSince = 0;
+    // Only the list's composer gets the text back; from a thread it waits until the list shows.
+    if (view === "list") { if (restoreHeld()) toast(t("notSent")); } else { parked = parked.concat(held); held = []; }
+  }, 5000);
+  return true;
+}
+function startChat(first) {
+  if (!requestChat()) return false;
+  held.push(Object.assign({}, first));
+  return true;
+}
+function restoreHeld() {
+  if (!held.length) return false;
+  const imgs = [].concat(...held.map((b) => b.images || []));
+  cInput.value = held.map((b) => b.text).concat(cInput.value.trim()).filter(Boolean).join("\n");
+  grow(cInput);
+  if (imgs.length && !attached.length) { attached = imgs; renderAtt(); }
+  held = [];
+  return true;
+}
+// One message to the bridge; false when the socket is not there.
+function wsSend(m) {
+  if (!ws || ws.readyState !== WebSocket.OPEN || !identity.docSig) return false;
+  try { ws.send(JSON.stringify(m)); return true; } catch (e) { return false; }
+}
+// A message to code.js (clientStorage lives there).
+const toCode = (m) => parent.postMessage({ pluginMessage: m }, "*");
+// (Re)load the open chat; with none open there is nothing to load. lang: the chat language.
+function chatLoad() { if (openId) wsSend({ type: "chat-load", chat: openId, lang: uiLang }); }
+// The socket is up and the file known: the list, the agent settings, which chat was open last time.
+function chatHello() {
+  wsSend({ type: "chat-list" });      // the bridge answers with the list and the agent settings
+  if (!booted) toCode({ type: "chat-last-get" });
+  chatLoad();
+  flushOffline(null);
 }
 
 let toastTimer = null;
@@ -1285,11 +1868,27 @@ function toast(text) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove("on"), 2600);
 }
 
-function chatEvent(ev) {
+// Every event names its chat (chatId). Only the open chat's events reach the thread; the others
+// reach the list through the file's `chats` event. The bridge's "current chat" is never used here.
+function chatEvent(ev, chatId) {
   if (!ev) return;
   if (ev.kind === "refused") {
-    toast(t("notSent"));
-    if (lastSent && !cInput.value) { cInput.value = lastSent.text || ""; grow(cInput); }
+    // `for` names the request. Only a send, or a new chat, is a text the designer loses; a refused seen,
+    // stop or load (of a chat deleted a moment ago) changes nothing here.
+    if (ev.for === "chat-new") {
+      toast(t("notSent"));
+      newSince = 0; clearTimeout(newTimer); restoreHeld();
+    } else if (ev.for === "chat-plan") {
+      toast(t("notSent")); planSent.clear(); if (view === "thread") renderChat();
+    } else if (ev.for === "chat-mode") {
+      toast(t("notSent")); wsSend({ type: "chat-list" });   // the row shows what the bridge holds again
+    } else if (!ev.for || ev.for === "chat-send") {
+      toast(t("notSent"));
+      const mine = !chatId || chatId === openId;
+      // A refused answer can be tried again: only the last one sent, and only when it was this chat's.
+      if (mine && qLast) { qSent.delete(qLast); qLast = null; renderChat(); renderComposer(); }
+      if (mine && lastSent && !cInput.value) { cInput.value = lastSent.text || ""; grow(cInput); }
+    }
     return;
   }
   if (ev.kind === "settings" || ev.kind === "providers") {
@@ -1298,19 +1897,600 @@ function chatEvent(ev) {
     renderCmds();
     return;
   }
+  if (ev.kind === "chats") { chatsEvent(ev); return; }
+  if (ev.kind === "opened") {      // the chat this window asked for with chat-new
+    const id = ev.chat || chatId, first = held;
+    held = []; newSince = 0; clearTimeout(newTimer);
+    if (id) { openChat(id); first.forEach((b) => { rawSend(b); lastSent = b; }); }
+    else { held = first; restoreHeld(); }
+    return;
+  }
+  if (ev.kind === "message" && ev.message.from !== "me" && ev.message.from !== "turn" && uiMode !== "chat") unread = true;
+  if (!openId || chatId !== openId) return;
+  if (ev.kind === "ctx") { openCtx = typeof ev.pct === "number" ? ev.pct : null; renderMeter(); return; }
+  if (ev.kind === "phase") { phaseEv = ev.phase ? ev : null; if (!ev.phase) stopping = false; renderLive(); renderThreadHead(); return; }
   const was = chat;
   chat = C.reduce(chat, ev);
   if (ev.kind === "history") {
     if (ev.providers !== undefined || ev.settings) { agentEvent(ev); syncAgentName(); }
     if (agentProvider() === "codex") chat = Object.assign({}, chat, { commands: was.commands });  // keep the Claude list
   }
+  trackQueue(ev, was);
+  if (ev.kind === "history") { openCtx = ev.ctx; loaded[openId] = chat.messages; flushOffline(openId); }   // search finds it even when the thread was never left
+  if (ev.kind === "busy" && !ev.busy && afterStop) flushAfterStop();
   if (chat.busy && !was.busy) { busySince = ev.kind === "history" && chat.activity.length ? chat.activity[0].t * 1000 : Date.now(); }
   if (!chat.busy || ev.kind === "history") stopping = false;  // fresh history: a stop may not have arrived
-  if (ev.kind === "message" && ev.message.from !== "me" && uiMode !== "chat") unread = true;
+  // The bridge's history carries the current phase (it sends a phase only when it changes). Without it the
+  // row's phase stands in; a pen wait then gets its holder and place from the file's pen (liveInfo).
+  if (ev.kind === "history") {
+    const r = chats.find((c) => c.id === openId);
+    phaseEv = !chat.busy ? null : ev.phase && ev.phase.phase ? Object.assign({ kind: "phase" }, ev.phase) : { phase: (r && r.phase) || "thinking", text: "", since: busySince };
+  }
+  else if (!chat.busy) phaseEv = null;
+  // A turn that ends while the designer watches it is seen.
+  if (ev.kind === "busy" && !ev.busy && uiMode === "chat") wsSend({ type: "chat-seen", chat: openId });
   render();
   renderChat();
   renderCmds();
+  renderThreadHead();
 }
+
+// ── the two screens: the file's chats (list) and one chat (thread) ──
+// view: which screen shows; openId: the chat of the thread, null on the list. chats and pen come from
+// the file's latest `chats` event. booted: the window has chosen its first screen.
+let view = "list", openId = null, chats = [], pen = null, phaseEv = null;
+let openCtx;                // context % of the open chat from its history / ctx events; undefined: the row's own
+const modeNote = new Set(); // chats whose mode changed mid-turn: "applies from the next turn" until that turn ends
+const planSent = new Set(); // plan message ids with an approve / redo on its way
+const openPlans = new Set(); // approved plans the designer opened again
+let selectAsk = 0;          // how many layers the last "select on canvas" asked for
+let booted = false, gotChats = false, openSeen = false, lastChat;   // lastChat: undefined until code.js answers
+let searchOn = false, searchQ = "", searchContent = false, showAllEarlier = false, runningN = 0, lost = false;
+const loaded = {};          // chat id -> its messages, kept when its thread closes (search inside chats)
+const answered = new Set(); // "chat:msg:i" of answers sent from the list, until the list moves on
+let skelOn = false;         // 200 ms without a list: show the skeleton
+const SEARCH_MIN = 6, EARLIER_MAX = 5, TITLE_MAX = 80;
+let project = null;        // {context, skills, meta} from code.js (the list draws its workflow chips)
+const WORKING = ["holding", "running", "queued_pen"];
+const MODES = ["edit", "plan", "ask"], LEVELS = ["fast", "deep"], CHG_SHOW = 6;   // CHG_SHOW: items the changes card shows of the 50 the bridge keeps
+const RUN_STATES = ["holding", "running", "queued_pen", "queued_slot"];
+const anyBusy = () => chat.busy || chats.some((c) => WORKING.indexOf(c.state) >= 0);
+const openRow = () => chats.find((c) => c.id === openId) || null;
+const connState = () => (outdated ? "outdated" : state === "err" || lost ? "offline" : state === "ok" ? "" : "connecting");
+
+// figma.notify for the collapsed plugin: a chat that just became done, needs you or failed. Once per
+// (chat, state, updated), never for the first list after open, and only while the plugin is the bar.
+const NOTIFY_STATES = { done_unseen: "ntf_done", needs_you: "ntf_needs", error: "ntf_error" };
+const prevState = {}, told = new Set();
+let sawChats = false;
+function notifyChanges(list) {
+  for (const c of list) {
+    const was = prevState[c.id], key = NOTIFY_STATES[c.state];
+    prevState[c.id] = c.state;
+    if (!sawChats || !key || was === c.state || uiMode !== "bar") continue;
+    const id = `${c.id}:${c.state}:${c.updated}`;
+    if (told.has(id)) continue;
+    if (told.size > 200) told.clear();
+    told.add(id);
+    toCode({ type: "notify", text: t(key, { title: clip(c.title || t("untitled"), 60) }), chat: c.id });
+  }
+  for (const id of Object.keys(prevState)) if (!list.some((c) => c.id === id)) delete prevState[id];
+  sawChats = true;
+}
+function chatsEvent(ev) {
+  chats = Array.isArray(ev.chats) ? ev.chats.filter((c) => c && c.id) : [];
+  notifyChanges(chats);
+  pen = ev.pen || null;
+  runningN = ev.running | 0;
+  openCtx = undefined;
+  offlineQ = offlineQ.filter((q) => q.chat === null || chats.some((c) => c.id === q.chat));   // a deleted chat's held text has nowhere to go
+  for (const id of [...modeNote]) { const r = chats.find((c) => c.id === id); if (!r || RUN_STATES.indexOf(r.state) < 0) modeNote.delete(id); }
+  for (const id of Object.keys(loaded)) if (!chats.some((c) => c.id === id)) delete loaded[id];
+  // An answer sent from the list is done once the row no longer asks it.
+  for (const k of [...answered]) if (!chats.some((c) => c.ask && k === `${c.id}:${c.ask.msg}:${c.ask.i}`)) answered.delete(k);
+  // The open chat was deleted (here or in another window): back to the list. Only once the list has
+  // shown it: a list from before the chat was made must not bounce a chat that was just opened.
+  if (view === "thread") {
+    if (openRow()) openSeen = true;
+    else if (openSeen) { toast(t("chat_gone")); showList(false); return; }
+  }
+  gotChats = true;
+  boot();
+  render();
+  renderView();
+  if (view === "thread") renderChat();   // the plan gate, the notes and the Allow editing button follow the row
+}
+// The first screen: the list, unless the plugin closed on a thread less than 10 minutes ago (code.js decides).
+function boot() {
+  if (booted || !gotChats || lastChat === undefined) return;
+  booted = true;
+  if (pendingNav && uiMode === "chat") { const n = pendingNav; pendingNav = null; goTo(n); return; }   // a click or notify that came first wins
+  if (lastChat && view === "list" && chats.some((c) => c.id === lastChat)) openChat(lastChat);
+}
+function showList(ask) {
+  const was = view;
+  if (openId && chat.messages.length) loaded[openId] = chat.messages;
+  view = "list"; openId = null; phaseEv = null; openSeen = false; openCtx = undefined; closeMenu(); cancelTitleEdit(); resetThreadState();
+  chat = C.initialState(); stopping = false; quoteId = null; renderAtt(); setQuote(null);
+  toCode({ type: "chat-view", chat: null });
+  if (ask !== false) wsSend({ type: "chat-list" });
+  render();
+  renderView();
+  if (parked.length) { const h = held; held = parked; parked = []; restoreHeld(); held = h; }
+  if (was !== "list" && uiMode === "chat") cInput.focus();
+}
+function openChat(id) {
+  if (!id) return;
+  view = "thread"; openId = id; phaseEv = null; openSeen = chats.some((c) => c.id === id); closeMenu(); cancelTitleEdit(); resetThreadState();
+  chat = C.initialState(); stopping = false; unread = false; openCtx = undefined;
+  restoreOffline(id);
+  cMsgs._seen = false; cMsgs._html = "";
+  wsSend({ type: "chat-load", chat: id, lang: uiLang });
+  if (uiMode === "chat") wsSend({ type: "chat-seen", chat: id });   // a bar is not looking: seen waits for setMode
+  toCode({ type: "chat-view", chat: id });
+  render();
+  renderView();
+  renderChat();
+  if (uiMode === "chat") cInput.focus();
+}
+function newChat() { requestChat(); }
+
+const clip = (x, n) => (x.length > n ? x.slice(0, n - 1).trimEnd() + "…" : x);
+const dateFmt = { hhmm, date: (s) => new Date(s * 1000).toLocaleDateString(t("locale"), { day: "numeric", month: "short" }) };
+const phaseWord = (p) => {
+  const code = typeof p === "string" ? p : p && p.phase;
+  return !code ? "" : { thinking: t("thinking"), writing: t("writing"), stopping: t("stopping") }[code] || t("ph_" + code);
+};
+const isTerminal = (h) => !!h && !String(h.id || "").startsWith("chat:");
+const offline = () => state === "err" || lost;
+// The sub line of a row (mono): what it is doing, waiting for, or asking.
+function subOf(c, gl) {
+  if (offline() && gl.ch === "⠇") return t("sub_offline");
+  if (c.state === "needs_you" && !c.ask && c.plan) return t("sub_plan");   // the bridge marks a row with a plan waiting for approval
+  if (c.state === "holding") { const b = ChatsCore.bar(c.step && { i: c.step[0], n: c.step[1] }); return (b ? b + " " : "") + t("sub_holding"); }
+  if (c.state === "queued_pen") {
+    const n = ((pen && pen.queue) || []).findIndex((e) => e && e.id === "chat:" + c.id);
+    if (n >= 0) return t("sub_queue", { n: n + 1 });
+  }
+  const busy = ["running", "queued_pen", "queued_slot"].indexOf(c.state) >= 0;
+  return clip(c.sub || (busy ? phaseWord(c.phase) : ""), 60);
+}
+// The first needs_you row shows its question open, with up to two numbered answers.
+const askRow = () => { const g = ChatsCore.group(chats).find((x) => x.key === "needs_you"); const c = g && g.items[0]; return c && c.ask ? c : null; };
+const askKey = (c) => `${c.id}:${c.ask.msg}:${c.ask.i}`;
+// The first needs_you row with a question or a plan waiting for approval (row.plan) shows it open.
+const needsRow = () => { const g = ChatsCore.group(chats).find((x) => x.key === "needs_you"); return (g && g.items.find((c) => c.ask || c.plan)) || null; };
+function askHtml(c) {
+  if (!c.ask && !c.plan) return "";
+  if (!c.ask) return `<div class="gask"><div class="gq">${C.esc(t("sub_plan"))}</div><button class="gopen" type="button" data-open="${C.esc(c.id)}">${C.esc(t("peek_open"))}</button></div>`;
+  const a = c.ask, done = answered.has(askKey(c));
+  return `<div class="gask"><div class="gq">${C.esc(clip(a.q, 140))}</div><div class="gopts">`
+    + (a.opts || []).slice(0, 2).map((o, i) => `<button class="gopt" type="button" data-n="${i}"${done ? " disabled" : ""}><kbd>${i + 1}</kbd><span>${C.esc(clip(String(o), 40))}</span></button>`).join("") + `</div></div>`;
+}
+// One answer: the option's text, to the chat that asked, naming its question (as the thread does).
+function answerAsk(c, n) {
+  const a = c && c.ask, o = a && (a.opts || [])[n];
+  if (!o || answered.has(askKey(c))) return false;
+  if (!wsSend({ type: "chat-send", chat: c.id, text: String(o), answer: { msg: a.msg, i: a.i } })) { toast(t("noBridge")); return false; }
+  answered.add(askKey(c));
+  if (view === "thread") foldPeek(c);
+  renderList();
+  renderComposer();
+  return true;
+}
+// The number keys answer: one handler for the list, the thread's question card and the peek. Not while typing.
+// Settings, the workflow screen and the context editor cover the chat: its keys must not act behind them.
+const chatCovered = () => ["settings-open", "wf-open", "ctxed-open"].some((c) => rootEl.classList.contains(c));
+function onAnswerKey(e) {
+  if (chatCovered()) return false;
+  if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || e.isComposing) return false;
+  const n = ["1", "2", "3", "4"].indexOf(e.key);
+  if (n < 0 || uiMode !== "chat" || welcomeOn || onboardOn) return false;
+  const el = e.target;
+  if (el && el.closest && el.closest("input, textarea, select, [contenteditable]")) return false;
+  let ok = false;
+  if (view === "list") ok = n < 2 && answerAsk(askRow(), n);
+  else if (view === "thread") {
+    // The open chat's own question first (up to 4 options), else the peek of another chat (2).
+    const a = openAsk();
+    if (a && a.opts[n]) ok = answerOpen(a, a.opts[n].t);
+    else { const pk = peekFor(chats, openId); ok = !a && n < 2 && !!pk && !peekDone && answerAsk(pk, n); }
+  }
+  if (!ok) return false;
+  e.preventDefault();
+  return true;
+}
+document.addEventListener("keydown", onAnswerKey);
+
+const skelHtml = () => Array.from({ length: 6 }, (_, i) => `<div class="gskel" style="opacity:${(1 - i * 0.15).toFixed(2)}"><i></i><b></b></div>`).join("");
+function emptyHtml() {
+  const names = Object.keys((project && project.skills) || {});
+  return `<div class="gempty"><b>${C.esc(t("listEmptyH"))}</b><span class="gmono">${C.esc(t("listEmptyP"))}</span>`
+    + (names.length ? `<div class="gchips">${names.map((n) => `<button class="gchip" type="button" data-skill="${C.esc(n)}">/${C.esc(n)}</button>`).join("")}</div>` : "") + `</div>`;
+}
+function noneHtml() {
+  return `<div class="gmono gnone">${C.esc(t("listNone"))}</div><div class="ggroup">${C.esc(t("gl_actions"))}</div>`
+    + (searchContent ? "" : `<button class="gact" type="button" data-act="content">${C.esc(t("gl_search_text"))}</button>`)
+    + `<button class="gact" type="button" data-act="assign"><span>${C.esc(t("gl_assign", { q: clip(searchQ.trim(), 40) }))}</span><kbd>⌘↵</kbd></button>`;
+}
+const hasText = (id, q) => (loaded[id] || []).some((m) => String(m.text || "").toLowerCase().includes(q));
+// rowMenu: the id whose ⋯ menu is open; rowEdit: {id, value} while its title is edited in place.
+let rowMenu = null, rowEdit = null, listRendering = false, rowModeFor = null;   // rowModeFor: the row whose menu shows the mode choices
+const MORE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 10.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 0 0 0-3m7 0a1.5 1.5 0 1 0 0 3a1.5 1.5 0 0 0 0-3m7 0a1.5 1.5 0 1 0 0 3a1.5 1.5 0 0 0 0-3"/></svg>';
+function listRowHtml(c, gl, withAsk) {
+  const dim = offline() && gl.ch === "⠇", id = C.esc(c.id);
+  const glyph = `<span class="gl tone-${dim ? "faint" : gl.tone}" aria-hidden="true">${C.esc(gl.ch)}</span>`;
+  const time = `<span class="gw">${C.esc(ChatsCore.ago(c.updated, Date.now(), t, dateFmt))}</span>`;
+  const editing = rowEdit && rowEdit.id === c.id;
+  const main = editing
+    ? `<div class="grow editing" data-id="${id}">${glyph}<span class="gb"><input class="grin" maxlength="${TITLE_MAX}" value="${C.esc(rowEdit.value)}" aria-label="${C.esc(t("title_label"))}"><span class="gs">${C.esc(subOf(c, gl))}</span></span></div>`
+    : `<button class="grow" type="button" data-id="${id}">${glyph}<span class="gb"><span class="gt">${C.esc(clip(c.title || t("untitled"), TITLE_MAX))}</span><span class="gs">${C.esc(subOf(c, gl))}</span></span>${time}</button>`
+      + `<button class="grmore" type="button" data-more="${id}" aria-haspopup="menu" aria-expanded="${rowMenu === c.id}" aria-label="${C.esc(t("row_menu"))}" title="${C.esc(t("row_menu"))}">${MORE_SVG}</button>`
+      + (rowMenu === c.id ? (rowModeFor === c.id ? `<div class="grmenu modes" role="menu">${modeItemsHtml(c, c.id)}</div>`
+        : `<div class="grmenu" role="menu"><button type="button" role="menuitem" data-rm="rename" data-id="${id}">${C.esc(t("menu_rename"))}</button><button type="button" role="menuitem" data-rm="mode" data-id="${id}">${C.esc(t("menu_mode"))}</button><button type="button" role="menuitem" data-rm="delete" data-id="${id}">${C.esc(t("menu_delete"))}</button></div>`) : "");
+  return `<div class="gitem">${main}${withAsk ? askHtml(c) : ""}</div>`;
+}
+function closeRowMenu() { disarm(); rowModeFor = null; if (rowMenu) { rowMenu = null; renderList(); } }
+function startRowEdit(id) {
+  const c = chats.find((x) => x.id === id);
+  if (!c) return;
+  disarm(); rowMenu = null; rowEdit = { id, value: c.title || "" };
+  renderList();
+}
+function endRowEdit(save) {
+  const e = rowEdit; if (!e) return;
+  rowEdit = null;
+  const c = chats.find((x) => x.id === e.id), v = e.value.trim();
+  if (save && c && v && v !== (c.title || "") && wsSend({ type: "chat-rename", chat: e.id, title: v })) c.title = v;
+  renderList();
+}
+function rowMenuAct(what, btn) {
+  const id = btn.dataset.id;
+  if (what === "rename") startRowEdit(id);
+  else if (what === "mode") { rowModeFor = id; renderList(); const f = $c("gGroups").querySelector(".grmenu .mmi"); if (f) f.focus(); }
+  else if (what === "delete") {
+    confirmClick(btn, t("menu_delete"), t("menu_delete_sure"), () => {
+      rowMenu = null;
+      wsSend({ type: "chat-delete", chat: id });
+      chats = chats.filter((c) => c.id !== id); delete loaded[id]; dropHeld(id);
+      renderList();
+    });
+  }
+}
+function renderList() {
+  const q = searchQ.trim().toLowerCase();
+  const shown = q ? chats.filter((c) => (c.title || t("untitled")).toLowerCase().includes(q) || (searchContent && hasText(c.id, q))) : chats;
+  const box = $c("gGroups");
+  const sb = $c("gSearchBtn");
+  sb.hidden = chats.length < SEARCH_MIN;
+  if (sb.hidden && searchOn) closeSearch();
+  let html = "";
+  if (!gotChats) {
+    html = skelOn ? skelHtml() : "";
+  } else if (!chats.length) {
+    html = emptyHtml();
+  } else if (!shown.length) {
+    html = noneHtml();
+  } else {
+    const first = needsRow(), term = isTerminal(pen && pen.holder) ? pen.holder : null;
+    const groups = ChatsCore.group(shown);
+    if (term && !q && !groups.some((g) => g.key === "working")) {
+      const at = groups.findIndex((g) => ChatsCore.GROUPS.indexOf(g.key) > ChatsCore.GROUPS.indexOf("working"));
+      groups.splice(at < 0 ? groups.length : at, 0, { key: "working", items: [] });
+    }
+    html = groups.map((g) => {
+      const fold = g.key === "earlier" && !q && !showAllEarlier && g.items.length > EARLIER_MAX;
+      const items = fold ? g.items.slice(0, EARLIER_MAX) : g.items;
+      const tl = g.key === "working" && term && !q ? `<div class="gterm gmono">❯ ${C.esc(term.label || term.id)} · ${C.esc(t("sub_terminal"))}</div>` : "";
+      return `<div class="ggroup">${C.esc(t("grp_" + g.key))}<span class="gn">${g.items.length + (tl ? 1 : 0)}</span></div>` + tl
+        + items.map((c) => listRowHtml(c, ChatsCore.glyph(c.state), first && c.id === first.id)).join("")
+        + (fold ? `<button class="gmore gmono" type="button" data-act="more">${C.esc(t("gl_more", { n: g.items.length - EARLIER_MAX }))}</button>` : "");
+    }).join("");
+  }
+  // A title being edited in place keeps its field: a push from the bridge must not rebuild it (the caret,
+  // the IME). box._html stays old, so the list catches up as soon as the edit ends.
+  if (box._html !== html && !(rowEdit && box.querySelector(".grin"))) {
+    listRendering = true; box.innerHTML = html; box._html = html; listRendering = false;
+    // A two-step delete in progress moves onto the fresh button; an edited title gets its field back.
+    if (sureBtn && !sureBtn.isConnected && sureBtn.dataset.rm) {
+      const nb = box.querySelector('[data-rm="delete"]');
+      if (nb) { nb._idle = sureBtn._idle; nb.textContent = sureBtn.textContent; nb.classList.add("sure"); sureBtn = nb; }
+    }
+    const inp = box.querySelector(".grin");
+    if (inp && document.activeElement !== inp) { inp.focus(); try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (e) {} }
+  }
+  $c("gFile").textContent = identity.name || "";
+  $c("gSum").textContent = chats.length ? ChatsCore.summary(chats, t) : "";
+}
+// The band of the list: the bridge is gone, the plugin build is old, or every slot is busy.
+const limitText = (until, wait) => "✕ " + (until ? t("band_limit_until", { until }) : t("band_limit")) + (wait ? " · " + t("band_limit_wait") : "");
+function listBand() {
+  if (offline()) return { cls: "off", text: t("band_off"), retry: true };
+  if (outdated) return { cls: "violet", text: t("band_outdated") };
+  const lim = chats.find((c) => c.state === "error" && c.err && c.err.kind === "rate_limit");
+  if (lim) return { cls: "off", text: limitText(lim.err.until, true) };
+  if (runningN >= 3) return { cls: "full", text: t("band_full", { n: runningN }) };
+  return null;
+}
+// The band of the thread: the bridge is gone, or this chat stopped on the usage limit; else the mini line.
+function threadBand() {
+  if (offline()) return { cls: "off", text: t("band_off"), retry: true };
+  const r = openRow();
+  if (r && r.state === "error" && r.err && r.err.kind === "rate_limit") return { cls: "off", text: limitText(r.err.until, false) };
+  return null;
+}
+const bandHtml = (b) => `<span>${C.esc(b.text)}</span>` + (b.retry ? `<button type="button" class="gretry" data-act="retry">${C.esc(t("band_retry"))}</button>` : "");
+function renderBands() {
+  const m = ChatsCore.mini(chats, connState(), t), lb = listBand(), bl = $c("gBand");
+  bl.hidden = !lb; bl.className = "gband" + (lb ? " " + lb.cls : "");
+  bl.innerHTML = lb ? bandHtml(lb) : "";
+  const el = $c("gBandT"), tb = view === "thread" ? threadBand() : null;
+  el.hidden = !tb && m.tone === "faint";
+  el.className = "gband" + (tb ? " " + tb.cls : "");
+  el.innerHTML = tb ? bandHtml(tb) : `<span class="tone-${m.tone}" aria-hidden="true">${C.esc(m.ch)}</span><span>${C.esc(m.text)}</span>`;
+}
+const REDUCED = "(prefers-reduced-motion: reduce)";
+const reduced = () => !!(window.matchMedia && matchMedia(REDUCED).matches);
+let titleEdit = null;
+function renderThreadHead() {
+  if (view !== "thread") return;
+  const r = openRow(), L = liveInfo();
+  const hs = ChatsCore.headStatus(r && Object.assign({}, r, { plan: hasPendingPlan() }), t, L && L.step ? { step: L.step, verb: L.verb } : null);
+  if (!titleEdit) $c("gTitle").textContent = (r && r.title) || t("untitled");
+  const st = $c("gStatus"); st.textContent = hs.text; st.className = "gstatus tone-" + hs.tone;
+  $c("gBack").classList.toggle("dot", chats.some((c) => c.id !== openId && c.state === "needs_you"));
+  renderMeter();
+  renderThreadFoot();
+}
+// Rename in place: Enter saves, Esc (or leaving the field) cancels.
+function editTitle() {
+  if (view !== "thread" || titleEdit) return;
+  closeMenu();
+  const el = $c("gTitle"), r = openRow(), inp = document.createElement("input");
+  inp.className = "gtitle"; inp.value = (r && r.title) || ""; inp.maxLength = TITLE_MAX; inp.setAttribute("aria-label", t("title_label"));
+  el.hidden = true; el.after(inp); titleEdit = inp;
+  const done = (save) => {
+    if (titleEdit !== inp) return;
+    titleEdit = null;
+    const v = inp.value.trim();
+    inp.remove(); el.hidden = false;
+    if (save && v && v !== ((r && r.title) || "") && wsSend({ type: "chat-rename", chat: openId, title: v }) && r) r.title = v;
+    renderThreadHead();
+  };
+  inp.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); done(true); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(false); }
+  });
+  inp.addEventListener("blur", () => done(false));
+  inp.focus(); inp.select();
+}
+function cancelTitleEdit() { if (titleEdit) { const i = titleEdit; titleEdit = null; i.remove(); $c("gTitle").hidden = false; } }
+// Two-step confirm without a modal: the first click turns the item into the sure-label for 3 s, the second click acts.
+let sureBtn = null, sureTimer = null;
+function disarm() {
+  clearTimeout(sureTimer); sureTimer = null;
+  if (sureBtn) { sureBtn.textContent = sureBtn._idle; sureBtn.classList.remove("sure"); sureBtn = null; }
+}
+function confirmClick(btn, idle, sure, act) {
+  if (sureBtn === btn) { disarm(); act(); return; }
+  disarm();
+  btn._idle = idle; btn.textContent = sure; btn.classList.add("sure"); sureBtn = btn;
+  sureTimer = setTimeout(disarm, 3000);
+}
+const closeMenu = () => { if (!sureBtn || !sureBtn.dataset.rm) disarm(); $c("gMenu").hidden = true; $c("gMore").setAttribute("aria-expanded", "false"); };
+function toggleMenu() {
+  const m = $c("gMenu"), open = m.hidden;
+  if (!open) { closeMenu(); return; }
+  m.hidden = !open; $c("gMore").setAttribute("aria-expanded", String(open));
+  if (open) m.querySelector("button").focus();
+}
+function menuAct(what, btn) {
+  if (what === "rename") { closeMenu(); editTitle(); }
+  else if (what === "delete" && openId) {
+    confirmClick(btn, t("menu_delete"), t("menu_delete_sure"), () => {
+      const id = openId;
+      closeMenu();
+      wsSend({ type: "chat-delete", chat: id });
+      chats = chats.filter((c) => c.id !== id); delete loaded[id]; dropHeld(id);
+      showList();
+    });
+  }
+}
+// The chip after a finished turn: Continue; after an error, by its kind: the limit continues, a crash
+// or a missing login sends my last message again (no message of mine: no chip).
+const CHIP_TEXT = { resume: "resume", rerun: "chip_rerun", resend: "chip_resend" };
+let chipAct = null;
+const lastMeText = (ms) => { const m = [...ms].reverse().find((x) => x.from === "me"); return m && String(m.text || "").trim() ? String(m.text) : ""; };
+function footChip(ms) {
+  const last = ms[ms.length - 1];
+  if (!last) return null;
+  if (last.from === "turn" && (last.end === "done" || last.end === "stopped")) return "resume";
+  const lm = [...ms].reverse().find((x) => x.from !== "turn");
+  if (!lm || lm.from !== "system") return null;
+  if (lm.kind === "rate_limit") return "resume";
+  if (lm.kind === "died") return lastMeText(ms) ? "rerun" : null;
+  if (lm.kind === "authentication_failed") return lastMeText(ms) ? "resend" : null;
+  return null;
+}
+// After a finished turn: the chip, and what Cmd+Z will undo (T10 own write, T11 a later writer).
+function renderThreadFoot() {
+  const chip = $c("cChip"), note = $c("cNote");
+  const ms = view === "thread" ? chat.messages : [], lastMsg = ms[ms.length - 1];
+  const idle = !chat.busy && !phaseEv;
+  chipAct = idle ? footChip(ms) : null;
+  chip.hidden = !chipAct;
+  if (chipAct) chip.textContent = t(CHIP_TEXT[chipAct]);
+  const chg = idle ? newestChanges(ms) : null, cc = $c("cChg");   // View changes: the newest turn that changed something
+  cc.hidden = !chg;
+  if (chg) { cc.textContent = t("chg_chip", { n: chg.changes.n }); cc.dataset.turn = chg.id; }
+  // The undo notes follow the row once the chat is idle, whatever the last turn ended with (an error turn may have written).
+  const r = openRow(), u = r && r.undo;
+  const lostRun = view === "thread" && offline() && !idle;   // N10: the turn goes on at the bridge
+  const text = lostRun ? t("lost_note") : !(idle && ms.some((m) => m.from === "turn")) ? "" : u === "mine" ? t("undo_mine") : u && u.after ? t("undo_after", { who: u.after === "terminal" ? t("sub_terminal") : u.after }) : "";
+  note.hidden = !text; note.textContent = text;
+  note.classList.toggle("warn", !!(u && u.after));
+}
+let startTimer = null;
+const SPIN = '<span class="braille"><i>⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏</i></span>';
+// What the live line shows now: the bridge's phase, or (no phase event yet) one worked out from the chat.
+function liveInfo() {
+  if (view !== "thread" || !openId || (!chat.busy && !phaseEv)) return null;
+  const cur = chat.activity[chat.activity.length - 1], now = Date.now();
+  const ev = phaseEv ? Object.assign({}, phaseEv) : { phase: "thinking", text: "", since: busySince };
+  if (typeof ev.since !== "number") ev.since = busySince;
+  if (ev.phase === "pen_wait" && !ev.pen) {
+    const at = pen && pen.queue ? pen.queue.findIndex((e) => e.id === "chat:" + openId) : -1;
+    if (at >= 0) ev.pen = { holder: pen.holder && pen.holder.label, position: at + 1 };
+  }
+  if (offline()) {   // N10: the turn goes on at the bridge; this line says the window lost it
+    const n = reconnectAt > 0 ? Math.max(1, Math.ceil((reconnectAt - now) / 1000)) : 0;
+    return { ph: "lost", since: ev.since, lead: "✕", leadTone: "err", text: t("lost_line", { host: SERVER.replace(/^wss?:\/\//, "").replace(/\/.*$/, "") }), quiet: false, shimmer: false, hold: null, right: n ? t("lost_retry", { n }) : "", rightTone: "err" };
+  }
+  if (stopping) ev.phase = "stopping";
+  else if (ev.phase === "thinking" || ev.phase === "tool") {
+    if (chat.stream) ev.phase = "writing";
+    else if (!ev.text && cur) { ev.phase = "tool"; ev.text = cur.text; }
+  }
+  const p = ChatsCore.livePhase(ev, now, ChatsCore.usual(chat.messages.filter((m) => m.from === "turn")));
+  const ph = ev.phase;
+  const calm = reduced();
+  const lead = ph === "pen_wait" ? "◷" : ph === "tool" ? "⠇" : "◆";
+  const leadTone = ph === "pen_wait" ? "warn" : ph === "thinking" ? "text" : "muted";
+  let text = ph === "tool" ? ev.text || t("ph_tool") : ph === "pen_wait" ? t("pen_wait_line", { who: (ev.pen && ev.pen.holder) || "?", n: (ev.pen && ev.pen.position) || 1 })
+    : ph === "pen_held" ? ev.text || t("ph_pen_held") : ph === "stopping" ? t("stopping") + "…" : ph === "starting" ? t("ph_starting") : t("thinking");
+  // An approved plan's turn: the live line says which step it is on ("Step 2/3 · Moving").
+  const r = openRow(), st = ph === "thinking" || ph === "tool" ? (p.step || (r && r.step && r.step[1] > 0 ? r.step : null)) : null;
+  const verb = ph === "tool" ? p.verb || t("ph_tool") : text;
+  if (st) text = t("hs_step", { i: st[0], n: st[1], verb });
+  const quiet = ph === "writing" || (ph === "starting" && now - ev.since < 300);
+  const hold = ph === "pen_wait" && pen && pen.holder && String(pen.holder.id || "").startsWith("chat:") && pen.holder.label === (ev.pen && ev.pen.holder) ? pen.holder.id.slice(5) : null;
+  const right = p.long ? p.right.slice(0, -1) + " · " + t("long_suffix") + "]" : p.right;
+  return { ph, since: ev.since, step: st, verb, lead: calm && lead === "⠇" ? "·" : lead, leadTone, text, quiet, shimmer: ph === "thinking" && !calm, hold, right, rightTone: p.long ? "warn" : "faint" };
+}
+function renderLive() {
+  renderComposer();
+  const row = $c("cTyping"), L = liveInfo();
+  row.hidden = !L;
+  if (L && L.quiet && L.ph === "starting" && !startTimer) {   // the starting line shows at 300 ms, not at the next tick
+    startTimer = setTimeout(() => { startTimer = null; renderLive(); }, Math.max(1, 300 - (Date.now() - L.since)));
+  }
+  $c("cGlow").classList.toggle("on", !!L && L.ph !== "pen_wait" && L.ph !== "lost");
+  if (!L) return;
+  row.classList.toggle("quiet", L.quiet);
+  const lead = $c("cLead"), step = $c("cStep"), time = $c("cTime");
+  const leadHtml = L.quiet ? "" : L.lead === "⠇" ? SPIN : C.esc(L.lead);
+  if (lead._h !== leadHtml + L.leadTone) { lead.innerHTML = leadHtml; lead.className = "gl tone-" + L.leadTone; lead._h = leadHtml + L.leadTone; }
+  const textHtml = L.quiet ? "" : C.esc(L.text) + (L.hold ? ` <button type="button" class="gsee" data-chat="${C.esc(L.hold)}">${C.esc(t("see"))}</button>` : "");
+  if (step._h !== textHtml) { step.innerHTML = textHtml; step._h = textHtml; }
+  step.className = (L.shimmer && !L.quiet ? "shimmer" : "") + (L.ph === "pen_wait" ? " tone-warn" : "");
+  const right = L.quiet ? "" : L.right;
+  if (time.textContent !== right) time.textContent = right;
+  time.className = "gw tone-" + L.rightTone;
+  $c("cStop").disabled = stopping;
+}
+function renderView() {
+  const list = view === "list";
+  $c("gList").hidden = !list; $c("gThread").hidden = list;
+  if (list) { $c("cTyping").hidden = true; $c("cGlow").classList.remove("on"); closeMenu(); }
+  renderList(); renderBands(); renderThreadHead(); renderLive();
+  showWfSave();
+}
+function openSearch() {
+  searchOn = true;
+  const el = $c("gSearch"); el.hidden = false; $c("gSearchBtn").setAttribute("aria-expanded", "true");
+  el.focus();
+}
+function closeSearch() {
+  searchOn = false; searchQ = ""; searchContent = false;
+  const el = $c("gSearch"); el.hidden = true; el.value = ""; $c("gSearchBtn").setAttribute("aria-expanded", "false");
+  renderList();
+}
+// "New task": the typed words, as a message from the list (a new chat).
+function assignSearch() {
+  const text = searchQ.trim();
+  if (text && chatSend({ text })) { lastSent = { text }; closeSearch(); }
+}
+function retryBridge() {
+  clearTimeout(reconnectTimer);
+  const old = ws;
+  connect();
+  try { if (old) old.close(); } catch (e) {}
+}
+function wireScreens() {
+  $c("gGroups").addEventListener("click", (e) => {
+    const mb = e.target.closest(".grmore");
+    if (mb) { const id = mb.dataset.more; disarm(); rowModeFor = null; rowMenu = rowMenu === id ? null : id; renderList(); if (rowMenu) { const f = $c("gGroups").querySelector(".grmenu button"); if (f) f.focus(); } else { const b = $c("gGroups").querySelector(`.grmore[data-more="${id}"]`); if (b) b.focus(); } return; }
+    const rm = e.target.closest("[data-rm]"); if (rm) { rowMenuAct(rm.dataset.rm, rm); return; }
+    const pm = e.target.closest("[data-md], [data-lv]"); if (pm) { pickMode(pm); return; }
+    const op = e.target.closest(".gopen"); if (op) { openChat(op.dataset.open); return; }
+    if (e.target.closest(".grin")) return;
+    const o = e.target.closest(".gopt"); if (o) { answerAsk(askRow(), +o.dataset.n); return; }
+    const chip = e.target.closest(".gchip"); if (chip) { chatSend({ text: "/" + chip.dataset.skill }); return; }
+    const act = e.target.closest("[data-act]");
+    if (act) {
+      if (act.dataset.act === "more") { showAllEarlier = true; renderList(); }
+      else if (act.dataset.act === "content") { searchContent = true; renderList(); }
+      else if (act.dataset.act === "assign") assignSearch();
+      return;
+    }
+    const b = e.target.closest(".grow"); if (b) openChat(b.dataset.id);
+  });
+  $c("gGroups").addEventListener("input", (e) => { if (rowEdit && e.target.classList.contains("grin")) rowEdit.value = e.target.value; });
+  $c("gGroups").addEventListener("keydown", (e) => {
+    if (!e.target.classList.contains("grin")) return;
+    if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); endRowEdit(true); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); endRowEdit(false); }
+  });
+  $c("gGroups").addEventListener("focusout", (e) => { if (!listRendering && rowEdit && e.target.classList && e.target.classList.contains("grin")) endRowEdit(false); });
+  document.addEventListener("click", (e) => { if (rowMenu && !e.target.closest(".grmenu, .grmore")) closeRowMenu(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && rowMenu && !e.defaultPrevented) { e.preventDefault(); const id = rowMenu; closeRowMenu(); const b = $c("gGroups").querySelector(`.grmore[data-more="${id}"]`); if (b) b.focus(); } });
+  $c("gBand").addEventListener("click", (e) => { if (e.target.closest("[data-act=retry]")) retryBridge(); });
+  $c("gBandT").addEventListener("click", (e) => { if (e.target.closest("[data-act=retry]")) retryBridge(); });
+  $c("gBack").onclick = () => showList();
+  $c("gTitle").onclick = editTitle;
+  $c("gMore").onclick = toggleMenu;
+  $c("gMenu").addEventListener("click", (e) => { const b = e.target.closest("[data-m]"); if (b) menuAct(b.dataset.m, b); });
+  document.addEventListener("click", (e) => { if (!$c("gMenu").hidden && !e.target.closest("#gMenu, #gMore")) closeMenu(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$c("gMenu").hidden && !e.defaultPrevented) { e.preventDefault(); closeMenu(); $c("gMore").focus(); } });
+  $c("cChip").onclick = () => {
+    if (!openId || !chipAct) return;
+    if (chipAct === "resume") { if (!wsSend({ type: "chat-send", chat: openId, text: t("resume") })) toast(t("noBridge")); return; }
+    const text = lastMeText(chat.messages);   // rerun and resend: my last message again, to this chat
+    if (text) chatSend({ text });
+  };
+  $c("cTyping").addEventListener("click", (e) => { const b = e.target.closest(".gsee"); if (b) openChat(b.dataset.chat); });
+  cMsgs.addEventListener("click", (e) => {
+    const lg = e.target.closest(".glogbtn");
+    if (lg) { const id = +lg.dataset.log; if (openLogs.has(id)) openLogs.delete(id); else openLogs.add(id); renderChat(); return; }
+    const f = e.target.closest(".gfold"); if (!f) return;
+    const id = +f.dataset.turn; if (openTurns.has(id)) openTurns.delete(id); else openTurns.add(id);
+    renderChat();
+  });
+  $c("gNew").onclick = newChat;
+  $c("gSearchBtn").onclick = () => { if (searchOn) closeSearch(); else openSearch(); };
+  $c("gSearch").addEventListener("input", (e) => { searchQ = e.target.value; searchContent = false; renderList(); });
+  $c("gSearch").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); assignSearch(); }
+    else if (e.key === "Escape") { e.preventDefault(); closeSearch(); }
+  });
+  document.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && String(e.key).toLowerCase() === "k" && view === "list" && uiMode === "chat" && chats.length >= SEARCH_MIN) { e.preventDefault(); openSearch(); }
+  });
+  // 200 ms with no list from the bridge: a skeleton instead of an empty screen.
+  setTimeout(() => { if (!gotChats) { skelOn = true; renderList(); } }, 200);
+  // Every 60 s while a thread is open: code.js keeps "when the plugin was last seen open".
+  setInterval(() => { if (view === "thread" && openId) toCode({ type: "chat-view", chat: openId }); }, 60000);
+}
+wireScreens();
+const LABELS = [["#gSearchBtn", "listSearch"], ["#gNew", "listNew"], ["#gBack", "listBack"], ["#gMore", "listMore"]];
+const screenTexts = () => {
+  LABELS.forEach(([sel, key]) => { const el = document.querySelector(sel); if (el) { el.title = t(key); el.setAttribute("aria-label", t(key)); } });
+  $c("gSearch").placeholder = t("listSearchPh"); $c("gSearch").setAttribute("aria-label", t("listSearch"));
+  $c("gMenu").querySelectorAll("[data-m]").forEach((b) => { b.textContent = t("menu_" + b.dataset.m); });
+  renderView();
+};
+LANG_HOOKS.push(screenTexts);
+screenTexts();
 
 // ── agent: provider, model and effort (the bridge holds them, see docs/CHAT.md) ──
 // providers: undefined = an older bridge (the chat as before), [] = no agent found.
@@ -1369,6 +2549,7 @@ function renderAgent() {
   rootEl.classList.toggle("noagent", none);
   if (none) renderNoAgent();
   if (had !== none) placeGlow();
+  if (typeof renderMeter === "function") renderMeter();   // Codex has no meter
   if (fsel) { const el = document.querySelector(fsel); if (el && el !== document.activeElement && !el.closest("[hidden]")) el.focus({ preventScroll: true }); }
 }
 function renderNoAgent() {
@@ -1432,13 +2613,52 @@ $c("cCmds").addEventListener("mousedown", (e) => {
   if (el) pickCmd(cmdList.findIndex((c) => c.name === el.dataset.cmd));
 });
 
+// A stored question is a plain string, or {q, opts: [{t, why}]} when the agent named its options.
+function qParse(raw) {
+  if (raw && typeof raw === "object") {
+    const opts = (Array.isArray(raw.opts) ? raw.opts : []).filter((o) => o && typeof o.t === "string" && o.t).map((o) => ({ t: o.t, why: typeof o.why === "string" ? o.why : "" }));
+    return { q: String(raw.q == null ? "" : raw.q), opts };
+  }
+  return { q: String(raw == null ? "" : raw), opts: [] };
+}
+const qSent = new Set();   // "msg-i" of answers sent from the card, until the answer message arrives
+let qLast = null;          // the last of them: the one a `refused` event gives back
+const qMark = (k) => { qSent.add(k); qLast = k; };
+// The question the keys answer: the first unanswered one of the last agent message, unless the designer moved on.
+function openAsk() {
+  if (view !== "thread") return null;
+  const ms = chat.messages, ans = {};
+  ms.forEach((x) => { if (x.answer) ans[x.answer.msg + "-" + x.answer.i] = x.text; });
+  for (let k = ms.length - 1; k >= 0; k--) {
+    const m = ms[k];
+    if (m.from === "turn" || m.from === "system") continue;
+    if (m.from === "me") { if (m.answer) continue; return null; }
+    if (m.from !== "claude" || !Array.isArray(m.questions)) return null;
+    const i = m.questions.findIndex((_, j) => ans[m.id + "-" + j] === undefined && !qSent.has(m.id + "-" + j));
+    if (i < 0) return null;
+    const q = qParse(m.questions[i]);
+    return { msg: m.id, i, n: m.questions.length, q: q.q, opts: q.opts };
+  }
+  return null;
+}
+function qOptHtml(o, k, key, state) {
+  const mark = state === "chosen" ? CHECK : state === "key" ? `<kbd>${k + 1}</kbd>` : "";
+  return `<button type="button" class="qopt${state === "chosen" ? " chosen" : ""}" data-k="${key}" data-n="${k}"${state === "chosen" || state === "off" ? " disabled" : ""}>${mark}<span class="qot">${C.esc(o.t)}</span>${o.why ? `<span class="qwhy">${C.esc(o.why)}</span>` : ""}</button>`;
+}
 function qsHtml(m, ans) {
-  const n = m.questions.length, done = m.questions.filter((_, i) => ans[m.id + "-" + i] !== undefined).length;
-  return `<div class="qs"><div class="qs-head"><span>${t("answers", { d: done, n })}</span><i style="--p:${done / n}" aria-hidden="true"></i></div>${m.questions.map((q, i) => {
-    const a = ans[m.id + "-" + i];
-    return `<div class="qa${a !== undefined ? " done" : ""}"><div class="qq"><span class="qn">${a !== undefined ? CHECK : i + 1}</span><span>${C.renderText(q)}</span></div>${a !== undefined
-      ? `<div class="qans">${C.esc(a)}</div>`
-      : `<form class="qf" data-k="${m.id}-${i}"><textarea rows="1" placeholder="${t("yourAnswer")}" aria-label="${t("answerTo", { i: i + 1 })}"></textarea><button type="submit" class="qsend" aria-label="${t("sendAnswer")}" title="${t("send")}">${SEND_SVG}</button></form>`}</div>`;
+  const n = m.questions.length, done = m.questions.filter((_, i) => ans[m.id + "-" + i] !== undefined).length, cur = openAsk();
+  return `<div class="qs"><div class="qs-head"><span>${t("answers", { d: done, n })}</span><i style="--p:${done / n}" aria-hidden="true"></i></div>${m.questions.map((raw, i) => {
+    const q = qParse(raw), key = m.id + "-" + i, a = ans[key], sent = qSent.has(key);
+    const body = `<div class="qq">${C.renderText(q.q)}</div>`;
+    if (a !== undefined) {
+      const hit = q.opts.findIndex((o) => o.t === a);
+      return `<div class="qa done"><div class="qh">${C.esc(t("ask_done"))}</div>${body}`
+        + (hit >= 0 ? `<div class="qopts">${q.opts.map((o, k) => qOptHtml(o, k, key, k === hit ? "chosen" : "off")).join("")}</div>` : `<div class="qans">${C.esc(a)}</div>`) + `</div>`;
+    }
+    const active = !!cur && cur.msg === m.id && cur.i === i;
+    return `<div class="qa"><div class="qh">${C.esc(t("ask_head", { i: i + 1, n }))}</div>${body}`
+      + (q.opts.length ? `<div class="qopts">${q.opts.map((o, k) => qOptHtml(o, k, key, sent ? "off" : active ? "key" : "")).join("")}</div>` : "")
+      + `<form class="qf" data-k="${key}"><textarea rows="1" placeholder="${q.opts.length ? t("ask_other") : t("yourAnswer")}" aria-label="${t("answerTo", { i: i + 1 })}"></textarea><button type="submit" class="qsend" aria-label="${t("sendAnswer")}" title="${t("send")}">${SEND_SVG}</button></form></div>`;
   }).join("")}</div>`;
 }
 
@@ -1468,21 +2688,47 @@ function remHtml(m) {
     const how = done[String(i)];
     if (how === "skip") return "";
     if (how) return `<div class="rem done">${C.esc(t(how === "proj" ? "remDoneProj" : "remDoneMine"))}: ${C.esc(line)}</div>`;
-    return `<div class="rem"><p><b>${C.esc(t("remTitle"))}</b> ${C.esc(line)}</p><div class="nacts">`
-      + ["proj", "mine", "skip"].map((h, k) => `<button type="button" class="nbtn${k === 0 ? " primary" : ""}" data-rem="${h}" data-mid="${m.id}" data-i="${i}">${C.esc(t(h === "proj" ? "remProj" : h === "mine" ? "remMine" : "remSkip"))}</button>`).join("")
+    return `<div class="rem"><div class="gch">◷ ${C.esc(t("remTitle"))}</div><p>${C.esc(line)}</p><div class="nacts">`
+      + ["proj", "skip", "mine"].map((h, k) => `<button type="button" class="nbtn${k === 0 ? " primary" : ""}" data-rem="${h}" data-mid="${m.id}" data-i="${i}">${C.esc(t(h === "proj" ? "remProj" : h === "mine" ? "remMine" : "remSkip"))}</button>`).join("")
       + "</div></div>";
   }).join("");
 }
+// A system message by its error kind (spec 7.2). The turn record above it already drew the ✕ step.
+// Gray is not an error; red is. Only the kinds with their own note come here; any other is the red bubble.
+const openLogs = new Set();   // ids of died notes whose log is open
+const newestRoWrote = () => { const x = [...(chat.messages || [])].reverse().find((y) => y.kind === "read_only_wrote"); return x ? x.id : null; };
+function sysNote(m) {
+  const gray = (x) => `<div class="gnote">${x}</div>`;
+  if (m.kind === "rate_limit") return gray(C.esc(t("note_kept")));
+  if (m.kind === "lost") return gray(C.esc(t("note_lost")));
+  if (m.kind === "read_only_wrote") {   // N7: a read-only chat changed the file; the bridge stopped the turn
+    const mode = t(m.mode === "plan" ? "mode_plan" : "mode_ask"), r = view === "thread" ? openRow() : null;
+    return stepHtml(ChatsCore.stepLine({ k: "error", text: t("ro_step", { mode }), ms: 0 }, t, 0))
+      + `<div class="gnote err">${C.esc(t("ro_note", { mode, n: m.n | 0 }))}</div>`
+      + (r && modeOf(r) !== "edit" && newestRoWrote() === m.id ? `<button type="button" class="nbtn" data-act="allow-edit">${C.esc(t("ro_allow"))}</button>` : "");
+  }
+  if (m.kind === "authentication_failed") return gray(C.esc(t("note_auth")) + `<pre class="gcmd">$ claude /login</pre>`);
+  if (m.kind !== "died") return "";
+  // The bridge sends the exit code (`code`) and the stderr tail (`log`). Old history has neither: the lines
+  // after the first one of its text are the log, and there is no code.
+  const hasCode = typeof m.code === "number" && isFinite(m.code);
+  const log = (typeof m.log === "string" ? m.log : String(m.text || "").split("\n").slice(1).join("\n")).trim(), open = openLogs.has(m.id);
+  return `<div class="gnote err">${C.esc(hasCode ? t("note_died", { n: m.code }) : t("note_died_nocode"))}</div>` + gray(C.esc(t("note_kept")))
+    + (log ? `<button type="button" class="glogbtn" data-log="${C.esc(m.id)}" aria-expanded="${open}"><span class="gl" aria-hidden="true">${open ? "▾" : "▸"}</span><span>${C.esc(t("note_log"))}</span></button>` + (open ? `<pre class="glog">${C.esc(log)}</pre>` : "") : "");
+}
 function rowHtml(m, last, ans) {
+  if (m.from === "turn") return "";   // a turn record is no message; it is drawn as its own block later
   const quote = m.quote ? `<button type="button" class="mq" data-goto="${m.quote.id}"><b>${whoName(m.quote)}</b><span>${C.esc(m.quote.text)}</span></button>` : "";
   const imgs = (m.images || []).map((u) => `<img class="mimg" src="${C.esc(BRIDGE + u)}" alt="">`).join("");
   const acts = m.actions && m === last && m.from === "claude" && !chat.busy
     ? `<div class="acts">${m.actions.map((x, i) => `<button type="button" class="act" data-act="${C.esc(x)}"><span class="ak" aria-hidden="true">${C.actionLetter(i)}</span><span>${C.esc(x)}</span></button>`).join("")}</div>` : "";
   const text = (m.text || "").trim();
   const rem = m.from === "claude" && Array.isArray(m.remember) ? remHtml(m) : "";
-  const bubble = text || m.questions || acts || rem ? `<div class="msg ${m.from}${m.from === "system" && !m.error ? " info" : ""}">${quote}${C.renderText(text)}${m.questions ? qsHtml(m, ans) : ""}${rem}${acts}</div>` : quote;
+  const note = m.from === "system" ? sysNote(m) : "";
+  const bubble = note ? note : text || m.questions || acts || rem ? `<div class="msg ${m.from}${m.from === "system" && !m.error ? " info" : ""}">${quote}${C.renderText(text)}${m.questions ? qsHtml(m, ans) : ""}${rem}${acts}</div>` : quote;
+  const plan = m.from === "claude" ? planHtml(m) : "";
   const ctx = m.from === "me" && validCtx(m.context) ? `<div class="mctx">${C.esc(ctxLabel(m.context))}</div>` : "";
-  return `<div class="mrow ${m.from}" data-mid="${m.id}">${imgs}${bubble}${ctx}<div class="mfoot"><small class="meta">${hhmm(m.t)}</small>${m.from === "system" ? "" : `<button type="button" class="qbtn" data-q="${m.id}" aria-label="${t("quote")}" title="${t("quote")}">${QUOTE_SVG}</button>`}</div></div>`;
+  return `<div class="mrow ${m.from}" data-mid="${m.id}">${imgs}${bubble}${plan}${ctx}<div class="mfoot"><small class="meta">${hhmm(m.t)}</small>${m.from === "system" ? "" : `<button type="button" class="qbtn" data-q="${m.id}" aria-label="${t("quote")}" title="${t("quote")}">${QUOTE_SVG}</button>`}</div></div>`;
 }
 
 // Follow new text while the list is at the bottom. Only a scroll up by the user stops this.
@@ -1495,6 +2741,7 @@ const chatShown = () => !rootEl.classList.contains("settings-open");
 function stickBottom() { if (!chatShown()) return; cMsgs.scrollTop = cMsgs.scrollHeight; autoTop = cMsgs.scrollTop; }
 cMsgs.addEventListener("scroll", () => {
   if (!chatShown()) return;
+  cMsgs.classList.toggle("scrolled", cMsgs.scrollTop > 0);
   chatStick = cMsgs.scrollHeight - cMsgs.scrollTop - cMsgs.clientHeight < 40 || cMsgs.scrollTop >= autoTop - 2;
 });
 // code.js resizes the window after a scale change or a mode switch: keep the bottom in view.
@@ -1508,24 +2755,204 @@ const cComposeEl = $c("cCompose");
 function placeGlow() { $c("cGlow").style.bottom = (cComposeEl.offsetHeight + 8 - 7) + "px"; }
 if (typeof ResizeObserver === "function") new ResizeObserver(placeGlow).observe(cComposeEl);
 
+// One finished step: glyph, verb in bold, the rest, and its time (or [done], [error], [stopped]).
+function stepHtml(line) {
+  return `<div class="gstep"><span class="gl tone-${line.tone}" aria-hidden="true">${C.esc(line.lead)}</span><span class="gst"><b>${C.esc(line.verb)}</b>${line.object ? " " + C.esc(line.object) : ""}</span><span class="gw">${C.esc(line.right)}</span></div>`;
+}
+// The turn's footer: [turn: 1m12] and a line. The time is the record's own, not the sum of its steps.
+function turnFooterHtml(m) {
+  const time = typeof m.ms === "number" ? ": " + ChatsCore.clock(m.ms).slice(1, -1) : "";
+  return `<div class="gfoot">[${C.esc(t("turn"))}${C.esc(time)}]</div>`;
+}
+// The steps of a turn. From 4 steps an older turn folds into "✓ N steps" (a click opens it).
+function turnStepsHtml(m, isNewest) {
+  const steps = (m.steps || []).map((x, i) => stepHtml(ChatsCore.stepLine(x, t, i)));
+  if (!steps.length) return "";
+  const fold = !isNewest && steps.length >= FOLD_AT, open = openTurns.has(m.id);
+  const head = fold ? `<button type="button" class="gfold" data-turn="${m.id}" aria-expanded="${open}"><span class="gl tone-ok" aria-hidden="true">✓</span><span>${C.esc(t("steps_n", { n: steps.length }))}</span></button>` : "";
+  return `<div class="mrow steps">${head}${fold && !open ? "" : steps.join("")}</div>`;
+}
+const FOLD_AT = 4, openTurns = new Set();   // openTurns: ids of folded turns the designer opened
+// The messages with each turn record drawn as its steps (before the first reply of that turn) and its footer.
+function threadHtml(last, ans) {
+  const ms = chat.messages, newest = ms.filter((m) => m.from === "turn").pop(), before = {};
+  // A turn's steps sit before the first reply of that turn: the first message that is not the designer's
+  // after the previous record. A queued message is stored at once, so "me" can come before the older reply.
+  let from = 0;
+  ms.forEach((m, j) => {
+    if (m.from !== "turn") return;
+    let k = from;
+    while (k < j && ms[k].from === "me") k++;
+    before[k] = (before[k] || "") + turnStepsHtml(m, m === newest);
+    from = j + 1;
+  });
+  return ms.map((m, i) => (before[i] || "") + (m.from === "turn" ? changesHtml(m) + turnFooterHtml(m) : rowHtml(m, last, ans))).join("");
+}
+
+// ── plan 3: the plan gate, the changes card ──
+function hasPendingPlan() { return chat.messages.some((m) => m.plan_state === "pending"); }
+function planVersion(m) { return chat.messages.filter((x) => Array.isArray(x.plan) && x.id <= m.id).length; }
+// A plan on a Claude message: pending is the gate (M2), replaced a folded line (M3), approved a line that opens (M4).
+function planHtml(m) {
+  const steps = Array.isArray(m.plan) ? m.plan : [];
+  if (!steps.length) return "";
+  const list = `<ol class="plan-steps">${steps.map((x) => `<li>${C.esc(String(x))}</li>`).join("")}</ol>`;
+  if (m.plan_state === "pending") {
+    const off = running_() || planSent.has(m.id) ? " disabled" : "";
+    return `<div class="plan-gate" data-plan="${m.id}"><div class="plan-head">◆ ${C.esc(t("plan_head"))}</div>${list}<div class="plan-acts">`
+      + `<button type="button" class="nbtn primary" data-act="approve" data-mid="${m.id}"${off}>${C.esc(t("plan_approve"))}</button>`
+      + `<button type="button" class="nbtn" data-act="feedback">${C.esc(t("plan_feedback"))}</button>`
+      + `<button type="button" class="nbtn" data-act="redo" data-mid="${m.id}"${off}>${C.esc(t("plan_redo"))}</button></div></div>`;
+  }
+  if (m.plan_state === "replaced") return stepHtml({ lead: "◆", tone: "muted", verb: t("plan_folded", { v: planVersion(m), n: steps.length }), object: "", right: t("plan_tag_replaced") });
+  if (m.plan_state === "approved") {
+    const open = openPlans.has(m.id);
+    return `<button type="button" class="plan-done" data-plan="${m.id}" aria-expanded="${open}"><span class="gl tone-muted" aria-hidden="true">◆</span><span>${C.esc(t("plan_approved", { n: steps.length }))}</span></button>${open ? list : ""}`;
+  }
+  return "";
+}
+function planAct(b, action) {
+  const mid = +b.dataset.mid;
+  if (b.disabled || planSent.has(mid) || running_()) return;
+  if (!wsSend({ type: "chat-plan", chat: openId, msg: mid, action, lang: uiLang })) { toast(t("noBridge")); return; }
+  planSent.add(mid);
+  renderChat();
+}
+function newestChanges(ms) { return [...ms].reverse().find((m) => m.from === "turn" && m.changes && m.changes.n > 0) || null; }
+// T10: "<page> · N layers +a −b", up to six items (a rename is an old line over a new one), "… M more", select on canvas.
+function changesHtml(m) {
+  const ch = m.changes;
+  if (!ch || !(ch.n > 0)) return "";
+  const items = Array.isArray(ch.items) ? ch.items.filter((x) => x && typeof x === "object") : [], shown = items.slice(0, CHG_SHOW);
+  const count = (k) => items.filter((x) => x.kind === k).length;
+  const page = ctxNow && ctxNow.page && ctxNow.page.name;
+  const name = (x) => C.esc(String((x.kind === "delete" ? x.from : x.to) || x.from || x.to || x.id || ""));
+  const rows = shown.map((x) => x.kind === "rename" && x.from != null   // an unknown old name (the cache was cleared): one line
+    ? `<div class="chg-pair"><div class="chg-old">${C.esc(String(x.from == null ? "" : x.from))}</div><div class="chg-new">${C.esc(String(x.to == null ? "" : x.to))}</div></div>`
+    : `<div class="chg-line"><span class="chg-k" aria-hidden="true">${x.kind === "create" ? "+" : x.kind === "delete" ? "−" : "~"}</span>${name(x)}</div>`).join("");
+  const more = ch.n - shown.length;
+  return `<div class="chg-card" data-turn="${m.id}"><div class="chg-head">${page ? C.esc(page) + " · " : ""}${C.esc(t("chg_layers", { n: ch.n }))} <span class="chg-add">+${count("create")}</span> <span class="chg-del">−${count("delete")}</span></div>`
+    + rows + (more > 0 ? `<div class="chg-more">${C.esc(t("chg_more", { n: more }))}</div>` : "")
+    + `<div class="chg-scope">${C.esc(t("chg_page_only"))}</div>`
+    + (items.length ? `<button type="button" class="nbtn" data-act="select" data-turn="${m.id}">${C.esc(t("chg_select"))}</button>` : "") + `</div>`;
+}
+function selectOnCanvas(turn) {
+  const m = chat.messages.find((x) => x.id === turn), ids = m && m.changes && Array.isArray(m.changes.items) ? [...new Set(m.changes.items.map((x) => x && x.id).filter((x) => typeof x === "string"))] : [];
+  if (!ids.length) return;
+  selectAsk = ids.length;
+  toCode({ type: "select", ids });
+}
+cMsgs.addEventListener("click", (e) => {
+  const done = e.target.closest(".plan-done");
+  if (done) { const id = +done.dataset.plan; if (openPlans.has(id)) openPlans.delete(id); else openPlans.add(id); renderChat(); return; }
+  const b = e.target.closest(".nbtn[data-act]");
+  if (!b) return;
+  const act = b.dataset.act;
+  if (act === "approve" || act === "redo") planAct(b, act);
+  else if (act === "feedback") cInput.focus();   // the text goes as a normal message; the bridge replaces the plan
+  else if (act === "allow-edit") setChatMode(openId, { mode: "edit" });
+  else if (act === "select") selectOnCanvas(+b.dataset.turn);
+});
+$c("cChg").onclick = () => {
+  const card = cMsgs.querySelector(`.chg-card[data-turn="${$c("cChg").dataset.turn}"]`);
+  if (!card) return;
+  card.scrollIntoView({ block: "center", behavior: reduced() ? "auto" : "smooth" });
+  card.classList.add("flash"); setTimeout(() => card.classList.remove("flash"), 1200);
+};
+
+// ── plan 3: the mode menu (M1) and the context meter ──
+function modeOf(r) { return r && MODES.indexOf(r.mode) >= 0 ? r.mode : "edit"; }
+// The line under Fast / Deep. Claude: the models the bridge picks. Codex: its default model and the effort the level sets.
+function levelSub(lv) {
+  if (agentProvider() !== "codex") return t(lv === "fast" ? "lv_fast_sub" : "lv_deep_sub");
+  const eff = effName(lv === "fast" ? "low" : "high"), prov = (agent.providers || []).find((x) => x.id === "codex");
+  const model = prov && (prov.models || []).find((m) => m.id === (agent.settings && agent.settings.model));
+  return model ? `${model.name || model.id} · ${eff}` : t("lv_codex_sub", { effort: eff });
+}
+// The choices of one chat: three modes, a rule, two levels, the key hint. Shared by the composer's menu and a list row's.
+function modeItemsHtml(r, id) {
+  const cur = modeOf(r), lv = (r && r.level) || null, did = C.esc(id);
+  const item = (attr, val, title, sub, on) => `<button type="button" class="mmi" role="menuitemradio" aria-checked="${on}" ${attr}="${val}" data-id="${did}"><span class="mmt">${C.esc(title)}</span><span class="mmc" aria-hidden="true">${on ? CHECK : ""}</span><span class="mms">${C.esc(sub)}</span></button>`;
+  return `<div class="mmh">${C.esc(t("mode_label"))}</div>` + MODES.map((m) => item("data-md", m, t("mode_" + m), t("md_" + m + "_sub"), m === cur)).join("")
+    + `<div class="mmsep" role="separator"></div><div class="mmh">${C.esc(t("level_label"))}</div>` + LEVELS.map((l) => item("data-lv", l, t("lv_" + l), levelSub(l), l === lv)).join("")
+    + `<div class="mmk gmono">${C.esc(t("hint_mode"))}</div>`;
+}
+function modeMenuOpen() { return !$c("gModeMenu").hidden; }
+function modeMenu(on) {
+  const m = $c("gModeMenu"), b = $c("gMode");
+  if (on && (b.disabled || plusOpen())) on = false;
+  m.hidden = !on; b.setAttribute("aria-expanded", String(on));
+  if (on) { renderMode(); const f = m.querySelector('[aria-checked="true"]') || m.querySelector(".mmi"); if (f) f.focus(); }
+}
+function renderMode() {
+  const r = view === "thread" ? openRow() : null, b = $c("gMode");
+  b.disabled = !r;
+  const label = t("mode_" + modeOf(r)) + " ⌄";
+  if (b.textContent !== label) b.textContent = label;
+  if (!r && modeMenuOpen()) modeMenu(false);
+  const m = $c("gModeMenu");
+  if (r && modeMenuOpen()) { const html = modeItemsHtml(r, openId); if (m._html !== html) { m.innerHTML = html; m._html = html; } }
+}
+// One change to a chat's mode or level. The row follows at once; the bridge's next list says the same.
+function setChatMode(id, patch) {
+  const r = chats.find((c) => c.id === id);
+  if (!r) return false;
+  const close = () => { modeMenu(false); rowMenu = null; rowModeFor = null; renderList(); };
+  if ("mode" in patch && patch.mode === modeOf(r) && Object.keys(patch).length === 1) { close(); return true; }
+  if (!wsSend(Object.assign({ type: "chat-mode", chat: id }, patch))) { toast(t("noBridge")); return false; }
+  const busy = RUN_STATES.indexOf(r.state) >= 0 || (id === openId && running_());
+  if ("mode" in patch) { if (busy) modeNote.add(id); r.mode = patch.mode; }
+  if ("level" in patch) r.level = patch.level;
+  close();
+  renderMode(); renderComposer(); renderThreadHead();
+  if (view === "thread") renderChat();
+  return true;
+}
+function pickMode(btn) {
+  const id = btn.dataset.id, r = chats.find((c) => c.id === id);
+  if (btn.dataset.md) setChatMode(id, { mode: btn.dataset.md });
+  else setChatMode(id, { level: r && r.level === btn.dataset.lv ? null : btn.dataset.lv });   // the checked level again: back to the general settings
+}
+$c("gMode").onclick = () => modeMenu(!modeMenuOpen());
+$c("gModeMenu").addEventListener("click", (e) => { const b = e.target.closest("[data-md], [data-lv]"); if (b) pickMode(b); });
+document.addEventListener("click", (e) => { if (modeMenuOpen() && !e.target.closest("#gModeMenu, #gMode")) modeMenu(false); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && modeMenuOpen() && !e.defaultPrevented) { e.preventDefault(); modeMenu(false); $c("gMode").focus(); } });
+LANG_HOOKS.push(() => { if (typeof renderMode === "function") renderMode(); });
+// The meter: ten cells and the percent; cells 9 and 10 turn warm from 80. Hidden with no figure, and for Codex.
+function renderMeter() {
+  const el = $c("gMeter"), r = view === "thread" ? openRow() : null;
+  const raw = openCtx !== undefined ? openCtx : r ? r.ctx : null;
+  const v = typeof raw === "number" && isFinite(raw) ? Math.max(0, Math.min(100, Math.round(raw))) : null;
+  let html = "";
+  if (v != null) {
+    const on = Math.round(v / 10);
+    html = `<span class="mcells" aria-hidden="true">${Array.from({ length: 10 }, (_, i) => `<i class="mcell${i < on ? " on" : ""}${v >= 80 && i >= 8 ? " warn" : ""}"></i>`).join("")}</span><span class="mpct">${v}%</span>`;
+  }
+  if (el._html !== html) { el.innerHTML = html; el._html = html; }
+  el.dataset.tone = v != null && v >= 80 ? "warn" : "ok";
+  el.hidden = v == null || agentProvider() === "codex";
+}
+
 function renderChat() {
-  document.body.classList.toggle("cbusy", chat.busy);
-  if (uiMode !== "chat") return;
+  document.body.classList.toggle("cbusy", anyBusy());
+  if (uiMode !== "chat" || view !== "thread") return;
   const box = cMsgs;
   if (!box._seen) chatStick = true;
-  const ty = $c("cTyping");
-  ty.hidden = !chat.busy; // before the scroll: the typing line makes the list shorter
-  $c("cGlow").classList.toggle("on", chat.busy);
+  renderLive();   // before the scroll: the live line makes the list shorter
   const ans = {};
   chat.messages.forEach((x) => { if (x.answer) ans[x.answer.msg + "-" + x.answer.i] = x.text; });
-  const last = chat.messages[chat.messages.length - 1];
-  let html = chat.messages.map((m) => rowHtml(m, last, ans)).join("");
+  const last = chat.messages.filter((x) => x.from !== "turn").pop();
+  let html = threadHtml(last, ans);
   if (chat.stream) html += `<div class="mrow claude"><div class="msg claude stream">${C.renderText(chat.stream)}</div></div>`;
   // No chat yet: the same card as the welcome screen (docs/CHAT.md, Empty chat).
   if (!html) {
     let card = "";
     try { card = welcomeBody(""); } catch (e) { /* before the welcome texts load */ }
     html = card ? `<div class="hint wempty">${card}</div>` : `<div class="hint">${t("empty")}</div>`;
+  }
+  const rr = openRow();
+  if (rr && modeOf(rr) === "ask" && running_() && pen && pen.holder && pen.holder.id !== "chat:" + openId) {   // M5: a read-only chat does not wait for the pen
+    html += `<div class="mrow system"><div class="gnote">${C.esc(t("ask_parallel", { who: pen.holder.label || pen.holder.id }))}</div></div>`;
   }
   html += noticeHtml() + pendHtml();
   if (box._html !== html) {
@@ -1540,24 +2967,161 @@ function renderChat() {
     box._seen = true;
   }
   if (chatStick) stickBottom();
-  if (chat.busy) {
-    const cur = chat.activity[chat.activity.length - 1];
-    const txt = (stopping ? t("stopping") : cur ? cur.text : chat.stream ? t("writing") : t("thinking")) + "…";
-    if ($c("cStep").textContent !== txt) $c("cStep").textContent = txt;
-    const sec = Math.max(0, Math.round((Date.now() - busySince) / 1000));
-    $c("cTime").textContent = sec < 60 ? t("sec", { n: sec }) : t("min", { n: Math.floor(sec / 60) });
-    $c("cStop").disabled = stopping;
-  }
 }
-setInterval(() => { if (chat.busy && uiMode === "chat") renderChat(); }, 1000);
+setInterval(() => { if (uiMode === "chat" && view === "thread" && (chat.busy || phaseEv)) renderLive(); }, 1000);
 
 function setMode(mode) {
   uiMode = mode === "chat" ? "chat" : "bar";
   if (uiMode !== "chat") openSettings(false);
   if (uiMode === "chat") unread = false;
   render();
-  if (uiMode === "chat") { cMsgs._seen = false; cMsgs._html = ""; renderChat(); (onboardOn ? $c("onNext") : cInput).focus(); }
+  if (uiMode === "chat" && view === "thread" && openId) wsSend({ type: "chat-seen", chat: openId });   // now it is looked at
+  if (uiMode === "chat") { cMsgs._seen = false; cMsgs._html = ""; renderView(); renderChat(); (onboardOn ? $c("onNext") : cInput).focus(); }
+  if (uiMode === "chat" && pendingNav && booted) { const n = pendingNav; pendingNav = null; goTo(n); }
 }
+
+// ── the mini bar (the collapsed plugin): Figmosha + ChatsCore.mini ──
+function renderMini() {
+  const el = $c("mini"), m = ChatsCore.mini(chats, connState(), t), ch = el.querySelector(".mch"), tx = el.querySelector(".mtx");
+  ch.textContent = m.ch; ch.className = "mch tone-" + m.tone; tx.textContent = m.text;
+  el.title = m.text; el.setAttribute("aria-label", t("mini_open") + ": " + m.text);
+}
+LANG_HOOKS.push(renderMini);
+// A click opens the plugin on the chat that needs me; on the list when several do; with none, on the chat
+// opened last (this window's thread; the list when it was closed). code.js resizes, then setMode lands there.
+let pendingNav = null;   // {chat} or {list: true}
+function goTo(nav) {
+  if (nav && nav.chat && chats.some((c) => c.id === nav.chat)) { if (!(view === "thread" && openId === nav.chat)) openChat(nav.chat); }
+  else showList(true);
+}
+// code.js's notify button: the window is chat-sized already; that chat, or the list when it is gone.
+function openFromOutside(id) { pendingNav = id ? { chat: id } : { list: true }; if (booted) { const n = pendingNav; pendingNav = null; goTo(n); } }
+function miniClick() {
+  const needs = chats.filter((c) => c.state === "needs_you"), r = view === "thread" ? openRow() : null;
+  pendingNav = needs.length === 1 ? { chat: needs[0].id } : needs.length > 1 ? { list: true } : r ? { chat: r.id } : { list: true };
+  toCode({ type: "ui-mode", mode: "chat" });
+}
+$c("mini").onclick = miniClick;
+
+// ── the pill composer: + menu, mode, send/stop, key hints, queued chip, peek ──
+const STOP_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3" fill="currentColor"/></svg>';
+let queued = [];   // queued: my messages sent while a turn runs, until the agent takes them
+// A message sent during a busy turn waits in the bridge's queue. Each turn record that lands means the
+// agent has taken the oldest of them (the next turn starts); a stop drops the rest.
+function trackQueue(ev, was) {
+  if (ev.kind === "history") {
+    queued = [];
+    if (chat.busy) {
+      const ms = chat.messages;
+      let lt = -1; ms.forEach((m, j) => { if (m.from === "turn") lt = j; });
+      queued = ms.slice(lt + 1).filter((m) => m.from === "me").slice(1).map((m) => ({ id: m.id, text: m.text || "" }));
+    }
+  } else if (ev.kind === "message" && ev.message) {
+    const m = ev.message;
+    if (m.from === "me" && was.busy && !queued.some((x) => x.id === m.id)) queued.push({ id: m.id, text: m.text || "" });
+    else if (m.from === "turn") queued.shift();
+  } else if (ev.kind === "busy" && !ev.busy) queued = [];
+}
+function plusOpen() { return !$c("cPlusMenu").hidden; }
+function plusMenu(on) {
+  const m = $c("cPlusMenu");
+  m.hidden = !on; $c("cPlus").setAttribute("aria-expanded", String(on));
+  if (on) { modeMenu(false); renderComposer(); const f = m.querySelector("button:not(:disabled)"); if (f) f.focus(); }
+}
+const CK_ON = (id) => $c(id).classList.contains("on");
+function renderComposer() {
+  const thread = view === "thread", run = thread && (chat.busy || !!phaseEv), ask = thread && !run ? openAsk() : null;
+  const planWait = thread && !run && !ask && hasPendingPlan();
+  cInput.placeholder = t(offline() ? "ph_offline" : !thread ? "placeholderNew" : run ? "ph_more" : ask ? "ph_answer" : planWait ? "ph_plan" : "placeholder");
+  $c("cHint").textContent = t(run ? "hint_busy" : ask && ask.opts.length ? "hint_ask" : "hint_idle") + (thread && !run && !(ask && ask.opts.length) ? " · " + t("hint_mode") : "");
+  const btn = $c("cSend"), mode = run ? (stopping ? "spin" : "stop") : "send", label = t(run ? (stopping ? "stopping" : "stop") : "send");
+  if (btn._mode !== mode) { btn.innerHTML = mode === "stop" ? STOP_SVG : mode === "spin" ? "" : SEND_SVG; btn._mode = mode; }
+  btn.className = "send" + (mode === "send" ? "" : " " + mode);
+  btn.setAttribute("aria-label", label); btn.title = label; btn.disabled = mode === "spin";
+  const cx = $c("cPlusCtx"), has = !!ctxNow;
+  cx.disabled = !has; cx.classList.toggle("on", has && !ctxOff); cx.setAttribute("aria-checked", String(has && !ctxOff));
+  cx.querySelector("span").textContent = t("pl_sel");
+  const q = thread && run ? queued[0] : null, qe = $c("gQueued");   // the one that runs next
+  const mn = $c("cModeNote"), mon = thread && run && modeNote.has(openId);   // C: a mode changed mid-turn waits for the next one
+  mn.hidden = !mon; mn.textContent = mon ? t("mode_next") : "";
+  renderMode();
+  qe.hidden = !q; qe.textContent = q ? t("queued_chip", { t: clip(q.text.replace(/\s+/g, " ").trim(), 60) }) + (queued.length > 1 ? t("queued_more", { n: queued.length - 1 }) : "") : "";
+  renderPeek();
+}
+
+// ── the peek: another chat that needs you, above the composer (spec 6.3) ──
+// peekDone: after an answer from the peek, one line for 4 s ("✓ name · answered · waiting for the pen #n").
+let peekDone = null, peekTimer = null;
+function peekFor(cs, id) {
+  const list = (cs || []).filter((c) => c && c.state === "needs_you" && c.id !== id && !(c.ask && answered.has(askKey(c))));
+  list.sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  return list[0] || null;
+}
+function foldPeek(c) {
+  peekDone = { id: c.id, name: c.title || t("untitled") };
+  clearTimeout(peekTimer);
+  peekTimer = setTimeout(() => { peekTimer = null; peekDone = null; renderComposer(); }, 4000);
+}
+function renderPeek() {
+  const box = $c("gPeek"), c = view === "thread" && uiMode === "chat" ? peekFor(chats, openId) : null;
+  let html = "", state = "";
+  if (view === "thread" && peekDone) {
+    const r = chats.find((x) => x.id === peekDone.id), n = r && r.state === "queued_pen" ? ((pen && pen.queue) || []).findIndex((e) => e && e.id === "chat:" + r.id) : -1;
+    html = `<div class="gpd gmono">${C.esc(t("peek_done", { name: peekDone.name }))}${n >= 0 ? C.esc(t("peek_done_pen", { n: n + 1 })) : ""}</div>`; state = "answered";
+  } else if (c) {
+    const a = c.ask, q = a ? a.q : c.plan ? t("sub_plan") : c.sub || "";
+    html = `<div class="gph"><span>${C.esc(t("peek_head", { name: clip(c.title || t("untitled"), 40) }))}</span></div>`
+      + (q ? `<div class="gq">${C.esc(clip(q, 140))}</div>` : "")
+      + `<div class="gopts">` + (a && Array.isArray(a.opts) ? a.opts.slice(0, 2) : []).map((o, i) => `<button class="gopt popt" type="button" data-n="${i}"><kbd>${i + 1}</kbd><span>${C.esc(clip(String(o), 40))}</span></button>`).join("")
+      + `<button class="gopen" type="button" data-open="${C.esc(c.id)}">${C.esc(t("peek_open"))}</button></div>`;
+    state = "ask";
+  }
+  box.hidden = !html; box.classList.toggle("done", state === "answered"); box.dataset.state = state;
+  if (box._html !== html) { box.innerHTML = html; box._html = html; }
+}
+$c("gPeek").addEventListener("click", (e) => {
+  const o = e.target.closest(".popt"), op = e.target.closest(".gopen");
+  if (o) answerAsk(peekFor(chats, openId), +o.dataset.n);
+  else if (op) openChat(op.dataset.open);
+});
+// Esc Esc (two within 600 ms) stops a running turn; Esc alone on an open question lets Claude choose.
+let lastEsc = 0;
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || e.repeat || e.defaultPrevented || e.isComposing || view !== "thread" || uiMode !== "chat" || welcomeOn || onboardOn || chatCovered()) return;
+  if (!$c("gMenu").hidden || titleEdit || plusOpen() || modeMenuOpen()) return;
+  if (running_()) {
+    const now = Date.now();
+    if (now - lastEsc <= 600) { lastEsc = 0; e.preventDefault(); doStop(); } else lastEsc = now;
+    return;
+  }
+  lastEsc = 0;
+  const el = e.target, a = openAsk();
+  if (!a || (el && el.value)) return;   // typed words are not thrown away by Esc
+  e.preventDefault();
+  answerOpen(a, t("pick_for_me"));
+});
+// An answer from the thread's own card (an option, a key, or Esc).
+function answerOpen(a, text) {
+  if (!chatSend({ text, answer: { msg: a.msg, i: a.i } })) return false;
+  qMark(a.msg + "-" + a.i);
+  renderChat(); renderComposer();
+  return true;
+}
+function resetThreadState() {
+  qSent.clear(); qLast = null; queued = []; planSent.clear(); modeMenu(false); restoreAfterStop(); lastEsc = 0;
+  clearTimeout(peekTimer); peekTimer = null; peekDone = null;
+  disarm(); rowMenu = null; rowEdit = null; plusMenu(false);
+}
+$c("cPlus").onclick = () => plusMenu(!plusOpen());
+$c("cPlusMenu").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b || b.disabled) return;
+  if (b.id === "cPlusCtx") { ctxOff = !ctxOff; renderCtx(); renderComposer(); plusMenu(false); }
+  else if (b.id === "cProj") { plusMenu(false); openWf(false); openCtxEd("proj"); }
+  else if (b.id === "cWf") plusMenu(false);
+});
+document.addEventListener("click", (e) => { if (plusOpen() && !e.target.closest("#cPlusMenu, #cPlus")) plusMenu(false); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && plusOpen() && !e.defaultPrevented) { e.preventDefault(); plusMenu(false); $c("cPlus").focus(); } });
+LANG_HOOKS.push(() => { if (typeof renderComposer === "function") renderComposer(); });
 
 function grow(t) { t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 140) + "px"; }
 function setQuote(id) {
@@ -1597,6 +3161,12 @@ $c("chatbtn").onclick = () => {
 cInput.addEventListener("input", () => { grow(cInput); cmdSel = 0; if (cmdShut !== cInput.value) cmdShut = null; renderCmds(); });
 cInput.addEventListener("keydown", (e) => {
   if (cmdKey(e)) { e.preventDefault(); e.stopPropagation(); return; }
+  if (e.key === "Tab" && e.shiftKey && !e.isComposing && view === "thread" && openRow()) {   // ⇧Tab: Edit -> Plan -> Ask
+    e.preventDefault();
+    setChatMode(openId, { mode: MODES[(MODES.indexOf(modeOf(openRow())) + 1) % MODES.length] });
+    return;
+  }
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.isComposing && running_()) { e.preventDefault(); sendAfterStop(); return; }
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); cCompose.requestSubmit(); }
 });
 // Images from the clipboard. Some apps fill only clipboardData.items, not files.
@@ -1613,27 +3183,73 @@ cInput.addEventListener("paste", (e) => {
 $c("cQbarX").onclick = () => setQuote(null);
 $c("cCtxX").onclick = () => { ctxOff = true; renderCtx(); cInput.focus(); };
 LANG_HOOKS.push(renderCtx);
-$c("cClip").onclick = () => $c("cFile").click();
+$c("cClip").onclick = () => { plusMenu(false); $c("cFile").click(); };
 $c("cFile").addEventListener("change", (e) => { addFiles([...e.target.files]); e.target.value = ""; });
 $c("cAtt").addEventListener("click", (e) => { const b = e.target.closest("[data-rm]"); if (b) { attached.splice(+b.dataset.rm, 1); renderAtt(); } });
-$c("cStop").onclick = () => {
-  if (!ws || ws.readyState !== WebSocket.OPEN) { toast(t("noBridge")); return; }
-  stopping = true; renderChat();
-  try { ws.send(JSON.stringify({ type: "chat-stop" })); } catch (e) { stopping = false; renderChat(); toast(t("notStopped")); }
-};
-cCompose.addEventListener("submit", (e) => {
-  e.preventDefault();
+// A stop the bridge never answers (lost, or the turn was already over) must not lock Stop for good:
+// after STOP_MS stopping lets go, and Esc Esc or the button can try again.
+const STOP_MS = 5000;
+let stopAt = 0;
+function doStop() {
+  if (stopping) return true;   // already on its way: no second chat-stop
+  if (!ws || ws.readyState !== WebSocket.OPEN) { toast(t("noBridge")); return false; }
+  stopping = true; stopAt = Date.now(); renderChat(); renderComposer();
+  setTimeout(() => { if (stopping && Date.now() - stopAt >= STOP_MS - 100) { stopping = false; renderChat(); renderComposer(); } }, STOP_MS);
+  try { ws.send(JSON.stringify({ type: "chat-stop", chat: openId })); return true; } catch (e) { stopping = false; renderChat(); renderComposer(); toast(t("notStopped")); return false; }
+}
+$c("cStop").onclick = doStop;
+// The composer's content as a message body, or null when there is nothing to send.
+function takeBody() {
   const text = cInput.value.trim(), images = attached.slice(), q = quoteId;
-  if (!text && !images.length) return;
+  if (!text && !images.length) return null;
   const body = { text };
   if (images.length) body.images = images;
   if (q) body.quote = q;
-  if (!chatSend(body)) return;
-  lastSent = body;
+  return body;
+}
+function clearComposer() {
   cInput.value = ""; grow(cInput); renderCmds(); attached = []; renderAtt(); setQuote(null);
   cMsgs._seen = false;  // jump to the bottom when my message lands
+}
+// A running turn: the round button is Stop, not Send (Enter still queues a message).
+const running_ = () => view === "thread" && (chat.busy || !!phaseEv);
+$c("cSend").addEventListener("click", (e) => { if (running_()) { e.preventDefault(); doStop(); } });
+cCompose.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const body = takeBody();
+  if (!body) return;
+  if (!chatSend(body, false, true)) return;   // from the list it starts a new chat first
+  lastSent = body;
+  clearComposer();
   if (welcomeOn && closeWelcome()) cInput.focus();  // the first message from the welcome screen
 });
+// ⌘Enter while Claude works: stop, then send this message as soon as the turn is over.
+// The message waits in afterStop (held, with a timer) until the turn is over. It is never dropped:
+// a failed send, a timeout while still busy, or leaving the chat puts it back in the composer.
+let afterStop = null;
+const AFTER_STOP_MS = 5000;
+function restoreAfterStop() {
+  const h = afterStop; if (!h) return;
+  afterStop = null; clearTimeout(h.timer);
+  const typed = cInput.value.trim() || attached.length;
+  if (!typed) {
+    cInput.value = h.body.text || ""; grow(cInput);
+    if (h.body.images && h.body.images.length) { attached = h.body.images.slice(); renderAtt(); }
+  }
+  toast(t("notSent"));
+}
+function flushAfterStop() {
+  const h = afterStop; if (!h) return;
+  afterStop = null; clearTimeout(h.timer);
+  if (chatSend(h.body)) { lastSent = h.body; return; }
+  afterStop = h; restoreAfterStop();
+}
+function sendAfterStop() {
+  const body = takeBody();
+  if (!body || !doStop()) return;
+  afterStop = { body, timer: setTimeout(() => { if (afterStop) { if (running_()) restoreAfterStop(); else flushAfterStop(); } }, AFTER_STOP_MS) };
+  clearComposer();
+}
 cMsgs.addEventListener("click", (e) => {
   const nb = e.target.closest(".notice [data-n]");
   if (nb) {
@@ -1647,6 +3263,12 @@ cMsgs.addEventListener("click", (e) => {
     skips = Object.assign({}, skips, { [kind]: version });
     parent.postMessage({ pluginMessage: { type: "notice-skip", kind, version } }, "*");
     render(); renderChat();
+    return;
+  }
+  const qo = e.target.closest(".qopt");
+  if (qo && !qo.disabled) {
+    const [msg, i] = qo.dataset.k.split("-").map(Number), m = chat.messages.find((x) => x.id === msg), o = m && Array.isArray(m.questions) ? qParse(m.questions[i]).opts[+qo.dataset.n] : null;
+    if (o && chatSend({ text: o.t, answer: { msg, i } })) { qMark(qo.dataset.k); renderChat(); renderComposer(); }
     return;
   }
   const qb = e.target.closest(".qbtn"); if (qb) { setQuote(+qb.dataset.q); return; }
@@ -1672,6 +3294,7 @@ cMsgs.addEventListener("submit", (e) => {
   const t = f.querySelector("textarea"), text = t.value.trim(); if (!text) { t.focus(); return; }
   const [msg, i] = f.dataset.k.split("-").map(Number);
   if (!chatSend({ text, answer: { msg, i } })) return;
+  qMark(f.dataset.k);
   f.classList.add("sending"); t.disabled = true;
   delete qDraft[f.dataset.k];
   const next = [...f.closest(".qs").querySelectorAll(".qf")].find((x) => x !== f);
@@ -1734,7 +3357,6 @@ if (typeof MutationObserver === "function") new MutationObserver(applyTheme).obs
 if (typeof matchMedia === "function") { const mq = matchMedia("(prefers-color-scheme: dark)"); if (mq.addEventListener) mq.addEventListener("change", applyTheme); }
 // ─── context editor: project (in the Figma file) and personal (on the bridge computer) ───
 // docs/PROJECT.md. code.js reads and writes the project context; the bridge keeps the personal one.
-let project = null;        // {context, skills, meta} from code.js
 let userCtx = null;        // {context} from the bridge
 let ceKind = null;         // "proj" | "mine" while the editor is open
 let ceDirty = false;       // edited and not saved: an update from elsewhere does not overwrite it
@@ -1837,22 +3459,22 @@ cMsgs.addEventListener("click", (e) => {
   // The card says saved only once the save went through (remWait, see project-saved and project-user).
   if (how === "proj") {
     if (!project) { toast(t("ctxNoFile")); return; }
-    remWait = { mid, i, how };
+    remWait = { mid, i, how, chat: openId };
     parent.postMessage({ pluginMessage: { type: "project-save", patch: { context: appendRemembered(project.context, line) } } }, "*");
   } else if (how === "mine") {
-    remWait = { mid, i, how };
+    remWait = { mid, i, how, chat: openId };
     try { ws.send(JSON.stringify({ type: "project-user-remember", line })); } catch (err) { remWait = null; toast(t("notSent")); }
-  } else remDone({ mid, i, how });
+  } else remDone({ mid, i, how, chat: openId });
 });
 let remWait = null;
 function remDone(r) {
-  try { ws.send(JSON.stringify({ type: "chat-remember", mid: r.mid, i: r.i, how: r.how })); } catch (err) { toast(t("notSent")); }
+  try { ws.send(JSON.stringify({ type: "chat-remember", chat: r.chat || openId, mid: r.mid, i: r.i, how: r.how })); } catch (err) { toast(t("notSent")); }
 }
 // A changed project waiting for this designer: a card at the end of the chat.
 function pendHtml() {
   const p = userCtx && userCtx.pending;
   if (!p || !p.hash) return "";
-  return `<div class="mrow notice" data-kind="pending" role="status"><div class="ncard"><div class="nhead"><div class="ntext"><b>${C.esc(t("pendTitle", { by: p.by || "?" }))}</b><span>${C.esc(t("pendSub"))}</span></div></div>`
+  return `<div class="mrow notice" data-kind="pending" role="status"><div class="ncard confirm"><div class="nhead"><div class="ntext"><div class="gch">◷ ${C.esc(t("pendTitle"))}</div><span>${C.esc(t("pendSub", { by: p.by || "?" }))}</span></div></div>`
     + `<div class="nacts"><button type="button" class="nbtn primary" data-pend="use">${C.esc(t("pendUse"))}</button><button type="button" class="nbtn" data-pend="look">${C.esc(t("pendLook"))}</button></div></div></div>`;
 }
 cMsgs.addEventListener("click", (e) => {
@@ -1871,9 +3493,11 @@ function renderWf() {
     + `<small>${C.esc(k.description || "")}</small></div><button type="button" class="nbtn primary" data-run="${C.esc(k.name)}">${C.esc(t("wfRun"))}</button></div>`).join("");
 }
 function openWf(on) {
-  if (on) { closeCtxEd(); openSettings(false); try { ws.send(JSON.stringify({ type: "project-user-get" })); } catch (e) {} renderWf(); }
+  if (on) { showWfSave(); closeCtxEd(); openSettings(false); try { ws.send(JSON.stringify({ type: "project-user-get" })); } catch (e) {} renderWf(); }
   rootEl.classList.toggle("wf-open", on);
 }
+// "Save this chat as a skill" is about a chat: with none open it is not offered.
+function showWfSave() { $c("wfSave").hidden = !openId; }
 LANG_HOOKS.push(renderWf);
 $c("cWf").onclick = () => openWf(!rootEl.classList.contains("wf-open"));
 $c("wfBack").onclick = () => { openWf(false); cInput.focus(); };
@@ -1888,6 +3512,7 @@ $c("wfList").addEventListener("click", (e) => {
   cMsgs._seen = false;
 });
 $c("wfSave").onclick = () => {
+  if (!openId) return;
   if (!chatSend({ text: t("wfSavePrompt") })) return;
   openWf(false);
   cMsgs._seen = false;

@@ -32,10 +32,15 @@ import aiohttp
 from aiohttp import web, WSMsgType
 
 import chat
+import pen
 import project
 
 
-PENDING: dict = {}        # rid -> {"future", "logs", "t0", "conn"}
+PENDING: dict = {}        # rid -> {"future", "logs", "t0", "conn", "agent", "parallel"}
+RECENT: dict = {}         # rid -> {"agent", "parallel", "conn", "t0", "end"}: execs that ended a moment ago,
+RECENT_KEEP = 5.0         # seconds. The plugin credits a change to an exec for 1 s after it ended.
+SNAPS: dict = {}          # (pen key, chat agent) -> (grant time, conn) of the hold whose exec got `snap`
+_BG: set = set()          # fire-and-forget tasks, kept so they are not collected half way
 PLUGINS: dict = {}        # conn_id -> {"ws", "fileKey", "name", "docSig"}
 SLOT_PROBE_TIMEOUT = 1.0  # how long an incumbent connection has to answer a ping
 LOCKS: dict = {}          # conn_id -> asyncio.Lock — one exec at a time per file
@@ -373,7 +378,26 @@ def _doc_key(conn_id):
     """
     info = PLUGINS.get(conn_id) or {}
     sig = info.get("docSig")
-    return f"doc:{sig}" if sig else conn_id
+    return pen.doc_key(sig) if sig else conn_id
+
+
+def pen_key(conn_id):
+    """The pen's key: the document's docSig (the chat layer's `doc`), else the conn id."""
+    return _doc_key(conn_id)
+
+
+ACTIVE = {}      # (pen key, chat agent) -> its execs now in the handler, for chats that keep the pen
+PEN_SLICE = 1.0  # seconds; a pen wait checks that its caller is still there this often
+
+
+def _gone(request):
+    t = request.transport
+    return t is None or t.is_closing()
+
+
+CHAT_AGENT = re.compile(r"^chat:c[0-9a-f]{8}$")
+CHAT_TYPES = ("chat-load", "chat-send", "chat-stop", "chat-remember", "chat-list", "chat-new",
+              "chat-rename", "chat-delete", "chat-seen", "chat-mode", "chat-plan")
 
 
 def _lock_for(key):
@@ -618,7 +642,7 @@ async def plugin_ws_handler(request: web.Request):
                 await _send_update(ws)
                 await _broadcast_peers()
                 continue
-            if mtype in ("chat-load", "chat-send", "chat-stop", "chat-remember") or mtype in chat.SETTINGS_TYPES:
+            if mtype in CHAT_TYPES or mtype in chat.SETTINGS_TYPES:
                 await _chat_from_plugin(ws, conn_id, m)
                 continue
             if mtype in project.TYPES:
@@ -629,6 +653,12 @@ async def plugin_ws_handler(request: web.Request):
                     await project.from_plugin(ws, doc, m, peers)
                 except Exception as e:   # must not drop the plugin socket
                     print(f"[project] {mtype} failed: {e!r}")
+                continue
+            if mtype == "changes":
+                try:
+                    await _on_changes(conn_id, m)
+                except Exception as e:   # must not drop the plugin socket
+                    print(f"[changes] failed: {e!r}")
                 continue
             if mtype == "pong":
                 # Answer to a liveness probe: this slot is defended, so a new
@@ -815,13 +845,126 @@ async def exec_handler(request: web.Request) -> web.Response:
 
     # Reads are safe to fan out; anything that mutates must take the file's lock.
     if parallel:
-        return await _dispatch(target_ws, conn_id, code, timeout, force)
+        return await _dispatch(target_ws, conn_id, code, timeout, force, agent=agent, parallel=True)
 
     key = _doc_key(conn_id)
-    lock = _lock_for(key)
+    p = pen.get(pen_key(conn_id))
+    is_chat = bool(agent and CHAT_AGENT.match(agent))
+    # A chat keeps the pen for its whole turn on its OWN file only. On any other file its exec is
+    # one-shot, like a terminal's: take, run, give back.
+    own_doc = chat.doc_of_agent(agent) if is_chat else None
+    keeps = bool(own_doc and p.key == pen.doc_key(own_doc))
+    cid = agent.split(":", 1)[1] if keeps else None
+    if keeps and not chat.turn_on(own_doc, cid):
+        return _turn_over()
+    if is_chat:
+        ok, mode = chat.can_write(agent)
+        if not ok:
+            return _read_only(mode)
+    # Only a chat that keeps the pen has a place in line between tries; every other exec is one-shot.
+    who = agent if keeps else "exec:" + uuid.uuid4().hex
+    label = (chat.label_of(own_doc or (info.get("docSig") or ""), agent) if is_chat
+             else (agent or "terminal"))
+    # A chat waits one try at a time and polls again, so it never sits on a request longer than PEN_TRY.
+    wait = min(queue_timeout, pen.PEN_TRY) if keeps else queue_timeout
+    holder = p.holder
+    waited = keeps and (
+        (holder is not None and holder["id"] != who)
+        or (p.reserved is not None and p.reserved != who)
+        or any(e["id"] == who for e in p.queue))
+    before = holder["label"] if holder else "another caller"
+    granted = False
+    over = False
+    writes0 = p.nwrites
+    # Visible in /status from the moment it queues for the pen, not only for the lock.
     q = QUEUE.setdefault(key, {"waiting": [], "running": None})
     me = {"agent": agent, "since": time.time()}
     q["waiting"].append(me)
+    akey = (p.key, who) if keeps else None
+    if akey:
+        ACTIVE[akey] = ACTIVE.get(akey, 0) + 1
+    try:
+        had = holder is not None and holder["id"] == who
+        # In slices: without handler cancellation a caller that hung up is not
+        # told, so it must be noticed here or it would be granted the pen.
+        deadline = time.monotonic() + wait
+        while True:
+            step = max(0.0, min(PEN_SLICE, deadline - time.monotonic()))
+            granted = await p.acquire(who, label, step)
+            if granted or time.monotonic() >= deadline:
+                break
+            if _gone(request):
+                break
+            if keeps and not chat.turn_on(own_doc, cid):
+                break
+        if _gone(request):
+            if not akey or ACTIVE.get(akey, 0) <= 1:    # not while a sibling exec of this chat still waits
+                if granted and not had:
+                    p.release(who)
+                else:
+                    p.leave(who)
+            print("[pen] caller left while waiting for the pen")
+            return web.json_response({"ok": False, "error": "caller disconnected"},
+                                     status=499)
+        if keeps and not chat.turn_on(own_doc, cid):
+            over = True      # the turn ended while it waited (stop, delete, end): never the holder
+            if granted:
+                p.release(who)
+            p.leave(who)
+            return _turn_over()
+        if not granted:
+            st = p.state()
+            now = (st["holder"] or {}).get("label") or "another caller"
+            again = ("send the same command again to keep your place in line" if keeps
+                     else "try again")
+            return web.json_response({
+                "ok": False,
+                "error": (f"pen busy: {now} is editing this file. Nothing was run; {again}."),
+                "pen": st,
+            }, status=503)
+        if waited:
+            return web.json_response({
+                "ok": False, "pen": "granted",
+                "error": (f"You now hold the pen. {before} changed the file while you "
+                          f"waited: re-read the nodes you need, then send your change again."),
+            }, status=409)
+        return await _run_locked(request, key, agent, target_ws, conn_id, code,
+                                 timeout, queue_timeout, force, p, who, q, me)
+    finally:
+        if akey:
+            ACTIVE[akey] -= 1
+            if ACTIVE[akey] <= 0:
+                del ACTIVE[akey]
+        if me in q["waiting"]:   # every exit that did not reach _run_locked
+            q["waiting"].remove(me)
+        if not keeps and not over:
+            if granted:
+                p.release(who)
+            else:
+                p.leave(who)
+            doc = info.get("docSig")
+            if granted and doc and p.nwrites != writes0:
+                # it wrote and the pen goes back: every tab closes that step of undo
+                await chat.commit_undo(doc)
+
+
+def _turn_over():
+    return web.json_response(
+        {"ok": False, "error": "This chat's turn is over: nothing ran."}, status=409)
+
+
+def _read_only(mode):
+    """A chat in Ask mode, or in Plan before approval, tried to write: nothing ran, the pen is untouched."""
+    return web.json_response({"ok": False, "read_only": mode, "error": (
+        f"This chat is in {mode.capitalize()} mode: it can only read. Use --parallel to read; "
+        "ask the designer to switch to Edit to change the file.")}, status=403)
+
+
+async def _run_locked(request, key, agent, target_ws, conn_id, code, timeout,
+                      queue_timeout, force, p, who, q, me) -> web.Response:
+    """The per-document lock and the run itself; the caller holds the pen and is in
+    q["waiting"] as `me` (since it began queueing for the pen)."""
+    lock = _lock_for(key)
     try:
         got = await _acquire(lock, queue_timeout)
     finally:
@@ -832,11 +975,11 @@ async def exec_handler(request: web.Request) -> web.Response:
         # Busy for longer than the caller agreed to wait. Nothing was sent to
         # the plugin, so retrying later is safe — unlike after a 504.
         holder = q["running"] or {}
-        who = holder.get("agent") or "another caller"
+        who_ = holder.get("agent") or "another caller"
         held = int(time.time() - holder["since"]) if holder else 0
         return web.json_response({
             "ok": False,
-            "error": (f"file busy: {who} has been running for {held}s and "
+            "error": (f"file busy: {who_} has been running for {held}s and "
                       f"{len(q['waiting'])} more are waiting — gave up after "
                       f"{queue_timeout:g}s in the queue. Nothing was run; retry later "
                       f"or raise queue_timeout."),
@@ -855,8 +998,18 @@ async def exec_handler(request: web.Request) -> web.Response:
             return web.json_response({"ok": False, "error": "caller disconnected"},
                                      status=499)
         q["running"] = {"agent": agent, "since": time.time()}
+        # A chat's first write of a hold of the pen has the plugin rebuild its name cache, so a rename
+        # can say what the layer was called. Another hold, or another window, starts over.
+        grant = ((p.holder or {}).get("since"), conn_id)
+        snap = bool(agent and CHAT_AGENT.match(agent) and SNAPS.get((p.key, agent)) != grant)
+
+        def sent():
+            p.wrote(who)
+            if snap:
+                SNAPS[(p.key, agent)] = grant
         return await _dispatch(target_ws, conn_id, code, timeout, force,
-                               meta={"queued_ms": queued_ms})
+                               meta={"queued_ms": queued_ms}, on_sent=sent,
+                               agent=agent, snap=snap)
     finally:
         q["running"] = None
         lock.release()
@@ -906,6 +1059,61 @@ async def _acquire(lock, timeout) -> bool:
     return False
 
 
+def _prune_recent():
+    now = time.monotonic()
+    for r in [r for r, e in RECENT.items() if now - e["end"] > RECENT_KEEP]:
+        del RECENT[r]
+
+
+def _exec_info(rid):
+    """An exec the plugin names in `changes`: running, or ended within RECENT_KEEP seconds."""
+    _prune_recent()
+    return PENDING.get(rid) or RECENT.get(rid)
+
+
+def _write_on_doc(conn_id):
+    """True when a write exec (not a --parallel read) ran on this document a moment ago or still runs:
+    a change batch that names only reads may be its work, so nobody is blamed for it."""
+    _prune_recent()
+    key = _doc_key(conn_id)
+    return any(not e.get("parallel") and _doc_key(e.get("conn")) == key
+               for e in list(RECENT.values()) + list(PENDING.values()))
+
+
+async def _on_changes(conn_id, m):
+    """The plugin reports what changed on its open page, with the rids of the execs that may own it.
+    A write exec of a chat gets them (the newest one when a pen hand-off left several). A change with
+    only reads of a chat that may not write behind it is a violation: that turn is stopped."""
+    rids = [r for r in (m.get("rids") if isinstance(m.get("rids"), list) else []) if isinstance(r, str)][:50]
+    items = [i for i in (m.get("items") if isinstance(m.get("items"), list) else []) if isinstance(i, dict)]
+    n = m.get("n")
+    n = n if type(n) is int and n >= len(items) else len(items)
+    if not rids or not n:
+        return
+    known = [(r, _exec_info(r)) for r in rids]
+    writes = [e for _, e in known if e and not e.get("parallel")]
+    chats_ = sorted((e for e in writes if CHAT_AGENT.match(e.get("agent") or "")), key=lambda e: e["t0"])
+    if chats_:
+        agent = chats_[-1]["agent"]
+        own = chat.doc_of_agent(agent)
+        if own:
+            chat.on_changes(own, agent, items, n)
+    if writes or any(e is None for _, e in known):     # a write exec may own these changes, or one we do not know
+        return
+    if _write_on_doc(conn_id):      # another write on this file just ended: these may be its own changes
+        return
+    for _, e in known:
+        agent = e.get("agent") or ""
+        if not CHAT_AGENT.match(agent):
+            continue
+        own = chat.doc_of_agent(agent)
+        if own and chat.can_write(agent)[0] is False and chat.turn_on(own, agent.split(":", 1)[1]):
+            task = asyncio.get_running_loop().create_task(chat.violation(own, agent.split(":", 1)[1], n, items))
+            _BG.add(task)
+            task.add_done_callback(_BG.discard)
+            return
+
+
 async def _send_abort(target_ws, rid):
     try:
         await target_ws.send_str(json.dumps({"id": rid, "type": "abort"}))
@@ -935,7 +1143,8 @@ def _abandon(rid, conn_id, timeout, target_ws):
     asyncio.get_running_loop().create_task(_send_abort(target_ws, rid))
 
 
-async def _dispatch(target_ws, conn_id, code, timeout, force, meta=None) -> web.Response:
+async def _dispatch(target_ws, conn_id, code, timeout, force, meta=None,
+                    on_sent=None, agent=None, parallel=False, snap=False) -> web.Response:
     """Send one exec to a plugin and await its reply. Caller holds the lock."""
     # Per document, not per connection: a timed-out script in one tab still
     # runs in the document a caller routed through another tab would write to.
@@ -953,7 +1162,8 @@ async def _dispatch(target_ws, conn_id, code, timeout, force, meta=None) -> web.
 
     rid = str(uuid.uuid4())
     fut: asyncio.Future = asyncio.get_running_loop().create_future()
-    PENDING[rid] = {"future": fut, "logs": [], "t0": time.time(), "conn": conn_id}
+    PENDING[rid] = {"future": fut, "logs": [], "t0": time.time(), "conn": conn_id,
+                    "agent": agent, "parallel": parallel}
 
     try:
         try:
@@ -967,8 +1177,10 @@ async def _dispatch(target_ws, conn_id, code, timeout, force, meta=None) -> web.
             # letting the next caller in alongside it (seen on Linux, where the
             # write awaits the socket). So the send always completes, and a caller
             # cancelled here is treated like any caller that left mid-run.
-            send = asyncio.ensure_future(target_ws.send_str(json.dumps(
-                {"id": rid, "type": "exec", "code": code, "timeout": timeout})))
+            msg = {"id": rid, "type": "exec", "code": code, "timeout": timeout}
+            if snap:        # the plugin rebuilds its name cache first (see code.js, snapNames)
+                msg["snap"] = True
+            send = asyncio.ensure_future(target_ws.send_str(json.dumps(msg)))
             try:
                 await asyncio.shield(send)
             except asyncio.CancelledError:
@@ -985,6 +1197,9 @@ async def _dispatch(target_ws, conn_id, code, timeout, force, meta=None) -> web.
         except Exception as e:
             return web.json_response(
                 {"ok": False, "error": f"send to plugin failed: {e}"}, status=500)
+
+        if on_sent:
+            on_sent()
 
         try:
             result = await asyncio.wait_for(fut, timeout=timeout)
@@ -1014,7 +1229,11 @@ async def _dispatch(target_ws, conn_id, code, timeout, force, meta=None) -> web.
     finally:
         # Always reap, including on client disconnect / task cancellation —
         # otherwise /status `pending` inflates permanently.
-        PENDING.pop(rid, None)
+        gone = PENDING.pop(rid, None)
+        _prune_recent()
+        if gone is not None:    # the plugin may still report its changes for a second
+            RECENT[rid] = {"agent": gone.get("agent"), "parallel": gone.get("parallel"), "conn": conn_id,
+                           "t0": gone["t0"], "end": time.monotonic()}
 
 
 def _result_text(result) -> str:
@@ -1102,6 +1321,9 @@ def _files_payload():
                          "for_s": int(time.time() - running["since"])} if running else None),
             "waiting": [w["agent"] or "?" for w in q.get("waiting", [])],
         }
+        pen_state = (pen.PENS.get(pen_key(cid)) or pen.Pen(pen_key(cid))).state()
+        pen_state.pop("writes", None)
+        entry["pen"] = pen_state
         chat_state = chat.status_of(i.get("docSig")) if i.get("docSig") else None
         if chat_state is not None:
             entry["chat"] = chat_state
@@ -1162,8 +1384,20 @@ async def clear_handler(request: web.Request) -> web.Response:
     dropped = [r for r, o in list(ABANDONED.items()) if o.get("doc", o.get("conn")) == doc]
     for r in dropped:
         ABANDONED.pop(r, None)
-    return web.json_response({"ok": True, "cleared": [r[:8] for r in dropped],
-                              "file": info.get("name")})
+    # a pen held by a chat that has no turn running is an orphan: free it
+    freed = None
+    p = pen.PENS.get(pen_key(conn_id))
+    h = p.holder if p else None
+    if h and CHAT_AGENT.match(h["id"]):
+        own = chat.doc_of_agent(h["id"])
+        if not (own and chat.turn_on(own, h["id"].split(":", 1)[1])):
+            freed = h["label"]
+            p.release(h["id"])
+            p.leave(h["id"])
+    out = {"ok": True, "cleared": [r[:8] for r in dropped], "file": info.get("name")}
+    if freed:
+        out["pen_freed"] = freed
+    return web.json_response(out)
 
 
 async def targets_handler(request: web.Request) -> web.Response:
@@ -1193,6 +1427,8 @@ async def root_handler(request: web.Request) -> web.Response:
             "GET /chat?doc=": ("a file's agent chat: {messages, busy, activity, session, commands, "
                                "providers, settings, models}"),
             "POST /chat/send": "{doc, text, images?, quote?, answer?, lang?} -> {ok, id}",
+            "POST /chat/mode": "{doc, chat, mode?: edit|plan|ask, level?: fast|deep|null} -> {ok, current, chats}",
+            "POST /chat/plan": "{doc, chat, msg, action: approve|redo} -> {ok, id, current, chats}; 409 when msg is not the pending plan",
             "POST /chat/stop": "{doc} -> interrupt the agent in that file's chat",
             "GET /chat/settings": "{ok, providers, settings: {provider, model, effort}, models}",
             "POST /chat/settings": "{provider?, model?, effort?} -> the same shape, or 400",
@@ -1216,10 +1452,14 @@ async def _chat_from_plugin(ws, conn_id, m):
     doc = (PLUGINS.get(conn_id) or {}).get("docSig")
 
     async def refuse(error):
-        # The UI shows a toast and puts the text back: a send is never silently lost.
+        # The UI shows a toast and puts the text back: a send is never silently lost. The event names
+        # the request it answers (`for`) and, on the envelope, the chat it was about, so a refused
+        # `chat-seen` of a deleted chat is not taken for a failed send.
         try:
-            await ws.send_str(json.dumps({"type": "chat", "doc": doc, "event": {
-                "kind": "refused", "error": error}}))
+            out = {"type": "chat", "doc": doc, "event": {"kind": "refused", "error": error, "for": m["type"]}}
+            if isinstance(m.get("chat"), str):
+                out["chat"] = m["chat"]
+            await ws.send_str(json.dumps(out))
         except Exception:
             pass
 
@@ -1239,20 +1479,58 @@ async def _chat_from_plugin(ws, conn_id, m):
             if status != 200:
                 await refuse(out.get("error"))
         elif m["type"] == "chat-stop":
-            await chat.stop(doc)
+            cid = m.get("chat")
+            if cid is not None and not chat.index(doc).get(cid):
+                await refuse(chat.BAD_CHAT)
+            else:
+                await chat.stop(doc, cid)
         elif m["type"] == "chat-remember":
             await chat.remembered(doc, m)
+        elif m["type"] == "chat-mode":
+            status, out = await chat.set_mode(doc, m.get("chat"), m.get("mode"),
+                                              m["level"] if "level" in m else ...)
+            if status != 200:
+                await refuse(out.get("error"))
+        elif m["type"] == "chat-plan":
+            status, out = await chat.plan(doc, m)
+            if status != 200:
+                await refuse(out.get("error"))
+        elif m["type"] in ("chat-list", "chat-new", "chat-rename", "chat-delete", "chat-seen"):
+            status, out = await chat.manage(doc, m["type"][5:], m)
+            if status != 200:
+                await refuse(out.get("error"))
+            elif m["type"] == "chat-list":      # a read pushes to nobody else: answer this tab
+                await ws.send_str(json.dumps({"type": "chat", "doc": doc, "event": chat.chats_event(doc)},
+                                             ensure_ascii=False))
+                await chat.from_plugin(ws, doc, {"type": "chat-settings"})    # the list needs the agent too
+            elif m["type"] == "chat-new":       # only the tab that asked opens the new chat
+                await ws.send_str(json.dumps({"type": "chat", "doc": doc, "chat": out["chat"],
+                                              "event": {"kind": "opened", "chat": out["chat"]}}))
         else:
-            st = chat.state(doc, m.get("lang"))
-            await ws.send_str(json.dumps({"type": "chat", "doc": doc, "event": {
+            st = chat.load(doc, m.get("lang"), m.get("chat"))
+            await ws.send_str(json.dumps({"type": "chat", "doc": doc, "chat": st["chat"], "event": {
                 "kind": "history", "messages": st["messages"], "busy": st["busy"],
-                "activity": st["activity"], "commands": st["commands"], "lang": st["lang"],
+                "activity": st["activity"], "phase": st.get("phase"), "ctx": st.get("ctx"), "commands": st["commands"], "lang": st["lang"],
                 **{k: st[k] for k in ("providers", "settings", "models") if k in st}}},
                 ensure_ascii=False))
     except Exception as e:   # a chat failure must not drop the plugin socket
         print(f"[chat] {m['type']} failed: {e!r}")
-        if m["type"] == "chat-send":
+        if m["type"] == "chat-send" or isinstance(e, chat.BadChat):
             await refuse(str(e))
+
+
+FONTS_DIR = HERE / "fonts"
+FONT_NAME = re.compile(r"^[A-Za-z-]+\.woff2$")
+
+
+async def font_handler(request: web.Request):
+    """The plugin UI's fonts (Geist). Static and read-only, so no guard; nothing outside fonts/."""
+    name = request.match_info["name"]
+    path = (FONTS_DIR / name).resolve() if FONT_NAME.match(name) else None
+    if path is None or path.parent != FONTS_DIR.resolve() or not path.is_file():
+        return web.Response(status=404, text="not found")
+    return web.Response(body=path.read_bytes(), content_type="font/woff2",
+                        headers={"Cache-Control": "max-age=31536000", "Access-Control-Allow-Origin": "*"})
 
 
 def build_app() -> web.Application:
@@ -1260,10 +1538,13 @@ def build_app() -> web.Application:
     app.router.add_get("/", root_handler)
     app.router.add_get("/status", status_handler)
     app.router.add_get("/targets", targets_handler)
+    app.router.add_get("/fonts/{name}", font_handler)
     app.router.add_post("/exec", exec_handler)
     app.router.add_post("/clear", clear_handler)
     app.router.add_get("/plugin", plugin_ws_handler)
     chat.setup(app, guard=_guard, peers=_chat_peers, tabs=_chat_tabs)
+    if chat.on_pen not in pen.LISTENERS:    # a chat's state follows the pen (waiting, holding)
+        pen.on_change(chat.on_pen)
     return app
 
 
