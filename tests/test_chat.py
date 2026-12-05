@@ -2295,7 +2295,7 @@ def test_create_names_and_lists_chats(chat_env):
     assert chats.valid_chat(a["id"]) and chats.valid_chat(b["id"]) and a["id"] != b["id"]
     assert [c["id"] for c in ix.chats] == [b["id"], a["id"]]
     assert ix.current == b["id"]
-    assert set(a) == {"id", "title", "created", "updated", "done_at", "seen_at", "stopped", "ok"}
+    assert set(a) == {"id", "title", "created", "updated", "done_at", "seen_at", "stopped", "ok", "mode", "level"}
 
 
 def test_title_from_first_words():
@@ -2903,27 +2903,133 @@ def test_phase_events_follow_the_turn(chat_env, monkeypatch):
 
 
 def test_a_burst_of_changes_sends_the_first_at_once_and_the_rest_as_one(chat_env, monkeypatch):
+    monkeypatch.setattr(chat, "NOTIFY_GAP", 0.03)      # a short gap: no real sleep over 100 ms
+    tick, sent = {"n": 0}, []
+
+    def changing(doc):
+        tick["n"] += 1
+        return {"kind": "chats", "current": None, "chats": [], "pen": None, "running": 0, "n": tick["n"]}
+
+    async def record(doc, ev):                          # what the tabs would be sent, counted at the sender
+        sent.append(ev["n"])
+    monkeypatch.setattr(chat, "chats_event", changing)
+    monkeypatch.setattr(chat, "_push_doc", record)
+
+    async def go():
+        for _ in range(20):
+            await chat.notify("dA")
+        assert len(sent) == 1                            # the first at once, before the gap ends
+        await until(lambda: len(sent) == 2, what="the trailing event")
+        await asyncio.sleep(chat.NOTIFY_GAP * 2)
+        assert len(sent) == 2                            # twenty changes, two events
+        assert sent[-1] == tick["n"]                     # the last one carries the latest state
+        await chat.notify("dA")
+        assert len(sent) == 3                            # a change after the quiet goes at once, not after a gap
+    run_for(go())
+
+
+# ─── mode and thinking level per chat ────────────────────────────────────
+
+def argv_flag(start, name):
+    argv = start["argv"]
+    return argv[argv.index(name) + 1]
+
+
+def test_new_chat_is_edit_and_follows_the_last_mode(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            c1 = await new_chat(c, "dA")
+            assert {r["id"]: (r["mode"], r["level"]) for r in await chat_list(c, "dA")}[c1] == ("edit", None)
+            status, _ = await post(c, "/chat/mode", doc="dA", chat=c1, mode="ask")
+            assert status == 200
+            c2 = await new_chat(c, "dA")
+            rows = {r["id"]: r for r in await chat_list(c, "dA")}
+            assert rows[c1]["mode"] == "ask" and rows[c2]["mode"] == "ask"
+    run(go())
+
+
+def test_old_entries_without_mode_read_as_edit(chat_env):
+    ix = chat.index("dA")
+    cid = ix.create()["id"]
+    del ix.get(cid)["mode"], ix.get(cid)["level"]
+    row = next(r for r in chat.chats_event("dA")["chats"] if r["id"] == cid)
+    assert (row["mode"], row["level"]) == ("edit", None)
+
+
+def test_level_picks_model_and_effort(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            cid = await new_chat(c, "dA")
+            for n, (level, want) in enumerate([("fast", ("sonnet", "low")), ("deep", ("opus", "high")),
+                                               (None, ("opus", "medium"))], 1):
+                status, _ = await post(c, "/chat/mode", doc="dA", chat=cid, level=level)
+                assert status == 200
+                await post(c, "/chat/send", doc="dA", chat=cid, text="say hi")
+                await chat_idle(c, "dA", cid, n)
+                s = starts(chat_env)[-1]
+                assert (argv_flag(s, "--model"), argv_flag(s, "--effort")) == want
+    run(go())
+
+
+def test_mode_change_restarts_claude_with_the_mode_prompt(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            cid = await new_chat(c, "dA")
+            await post(c, "/chat/send", doc="dA", chat=cid, text="say one")
+            await chat_idle(c, "dA", cid, 1)
+            await post(c, "/chat/mode", doc="dA", chat=cid, mode="ask")
+            await post(c, "/chat/send", doc="dA", chat=cid, text="say two")
+            await chat_idle(c, "dA", cid, 2)
+        first, second = starts(chat_env)
+        assert chat.MODE_PROMPT["ask"] not in prompt_of(first)
+        assert chat.MODE_PROMPT["ask"] in prompt_of(second) and "Ask mode" in prompt_of(second)
+        assert "--resume" in second["argv"]
+    run(go())
+
+
+def test_mode_change_mid_turn_waits_for_the_next_turn(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            cid = await new_chat(c, "dA")
+            await post(c, "/chat/mode", doc="dA", chat=cid, mode="ask")
+            await post(c, "/chat/send", doc="dA", chat=cid, text="hold one")
+            s = chat.SESSIONS[("dA", cid)]
+            await until(lambda: s.sent, what="the turn reached claude")
+            key = s._claude_key()
+            status, _ = await post(c, "/chat/mode", doc="dA", chat=cid, mode="edit")
+            assert status == 200
+            assert s.turn_mode == "ask" and s._claude_key() == key        # this turn keeps its mode
+            assert {r["id"]: r["mode"] for r in await chat_list(c, "dA")}[cid] == "edit"
+            release(chat_env)
+            await chat_idle(c, "dA", cid, 1)
+            await post(c, "/chat/send", doc="dA", chat=cid, text="say two")
+            await chat_idle(c, "dA", cid, 2)
+            assert s.turn_mode == "edit"
+        first, second = starts(chat_env)
+        assert "Ask mode" in prompt_of(first) and "Ask mode" not in prompt_of(second)
+    run(go())
+
+
+def test_bad_mode_is_refused(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            cid = await new_chat(c, "dA")
+            assert (await post(c, "/chat/mode", doc="dA", chat=cid, mode="yolo"))[0] == 400
+            assert (await post(c, "/chat/mode", doc="dA", chat=cid, level="turbo"))[0] == 400
+            assert (await post(c, "/chat/mode", doc="dA", chat="cdeadbeef", mode="ask"))[0] == 400
+            assert {r["id"]: r["mode"] for r in await chat_list(c, "dA")}[cid] == "edit"
+    run(go())
+
+
+def test_chat_mode_over_the_socket_pushes_at_once(chat_env):
     async def go():
         async with bridge_client() as c:
             async with Tab(c, "dA") as t:
-                tick = {"n": 0}
-
-                def changing(doc):
-                    tick["n"] += 1
-                    return {"kind": "chats", "current": None, "chats": [], "pen": None, "running": 0, "n": tick["n"]}
-                monkeypatch.setattr(chat, "chats_event", changing)
-                sent = lambda: [f["event"]["n"] for f in t.frames if f["event"]["kind"] == "chats" and "n" in f["event"]]
-                for _ in range(20):
-                    await chat.notify("dA")
-                await until(lambda: len(sent()) == 1, what="the first event")      # at once, before the gap ends
-                assert len(sent()) == 1
-                await until(lambda: len(sent()) == 2, what="the trailing event")
-                await asyncio.sleep(chat.NOTIFY_GAP * 2)
-                assert len(sent()) == 2                      # twenty changes, two events
-                assert sent()[-1] == tick["n"]               # the last one carries the latest state
-                await chat.notify("dA")
-                await until(lambda: len(sent()) == 3, what="a change after the quiet")   # at once, not after a gap
-    run_for(go())
+                cid = await new_chat(c, "dA")
+                await t.ws.send_str(json.dumps({"type": "chat-mode", "chat": cid, "mode": "plan", "level": "deep"}))
+                await until(lambda: any(r["id"] == cid and (r["mode"], r["level"]) == ("plan", "deep")
+                                        for r in (last_chats(t) or {"chats": []})["chats"]), what="the mode push")
+    run(go())
 
 
 def test_seen_clears_done(chat_env):

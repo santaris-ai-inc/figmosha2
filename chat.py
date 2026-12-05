@@ -127,6 +127,34 @@ your place. If it says you now hold the pen, the file changed while you waited: 
 you need before you change it.
 """
 
+MODE_PROMPT = {
+    "edit": "",
+    "plan": "Plan mode: read the file (figmosha.py with --parallel) but do not change it. "
+            "End your reply with a numbered plan in a fenced plan block, one step per line. "
+            "The designer approves it before you change anything.",
+    "ask": "Ask mode: read only. Use figmosha.py with --parallel; never change the file. "
+           "Answer the designer's question.",
+}
+LEVEL_CHOICE = {"claude": {"fast": ("sonnet", "low"), "deep": ("opus", "high")},
+                "codex": {"fast": (None, "low"), "deep": (None, "high")}}      # None = the default model
+
+
+def _system_prompt(doc_name, reply, mode):
+    base = SYSTEM_PROMPT.format(name=doc_name, reply=reply)
+    return base + ("\n\n" + MODE_PROMPT[mode] if MODE_PROMPT[mode] else "")
+
+
+def _apply_level(cfg, level):
+    """The settings with a chat's thinking level on top: fast/deep set the model and effort."""
+    pick = LEVEL_CHOICE.get(cfg["provider"], {}).get(level)
+    if not pick:
+        return cfg
+    model = pick[0] or _default_model(cfg["provider"])
+    if not model or not _model(cfg["provider"], model):
+        model = cfg["model"]
+    return {**cfg, "model": model, "effort": _effort_for(cfg["provider"], model, pick[1])}
+
+
 # The designer's page and selection, sent by the plugin with each message (docs/CHAT.md,
 # Selection context). Whatever arrives is cut down to these caps; a broken one is dropped.
 CTX_SEL, CTX_IN, CTX_NAME, CTX_ID = 20, 5, 80, 40
@@ -983,7 +1011,8 @@ class Session:
         self.thread_id = _sessions("codex").get(_session_key(doc, chat))      # Codex's thread
         self.cproc = None           # the running codex process (one per turn)
         self.running = None         # the provider of the running turn
-        self.want = None            # (model, effort) for Claude, from the settings
+        self.want = None            # (model, effort) for Claude, from the settings and the chat's level
+        self.turn_mode = "edit"     # the chat's mode, fixed when the turn starts (a change waits for the next turn)
         self.proc_key = None        # (lang, model, effort) the claude process was started with
         self.codex_error = None     # the last error event codex printed in this turn
         self.picked = False         # the worker took a message and has not finished it
@@ -1235,7 +1264,7 @@ class Session:
             "-p", "--input-format", "stream-json", "--output-format", "stream-json",
             "--verbose", "--include-partial-messages", "--dangerously-skip-permissions",
             "--model", self._claude_want()[0], "--effort", self._claude_want()[1],
-            "--append-system-prompt", SYSTEM_PROMPT.format(name=name or self.doc, reply=self.t("reply")),
+            "--append-system-prompt", _system_prompt(name or self.doc, self.t("reply"), self.turn_mode),
         ]
         # Project and personal context (project.py): a prompt file, and the skills folder.
         # --add-dir takes several values, so a flag must follow it.
@@ -1270,7 +1299,7 @@ class Session:
 
     def _claude_key(self):
         # The project key: a changed context or skill restarts Claude with --resume, like a model change.
-        return (self.lang,) + tuple(self._claude_want()) + (project.build(self.doc)["key"],)
+        return (self.lang, self.turn_mode) + tuple(self._claude_want()) + (project.build(self.doc)["key"],)
 
     async def _start(self):
         argv, env = self._argv()
@@ -1563,7 +1592,9 @@ class Session:
         """The agent's turn for one message. Returns the error or None."""
         if not providers():
             return self._err("no_provider", self.t("no_provider"))
-        cfg = settings()
+        e = index(self.doc).get(self.chat) or {}
+        self.turn_mode = chats.mode_of(e)
+        cfg = _apply_level(settings(), chats.level_of(e))
         if not self.stopping:
             await self._note_switch(cfg)
         error = None if self.stopping else await self._agent_turn(job, cfg)
@@ -1665,7 +1696,7 @@ class Session:
 
     def _codex_argv(self, job, model, effort):
         name = next((n for _, n in _peers(self.doc) if n), "") or ""
-        prompt = SYSTEM_PROMPT.format(name=name or self.doc, reply=self.t("reply"))
+        prompt = _system_prompt(name or self.doc, self.t("reply"), self.turn_mode)
         built = project.materialize(self.doc)
         if built:
             prompt += "\n" + project.codex_text(built)
@@ -2346,7 +2377,8 @@ def chats_event(doc):
         sub, ask = _row_text(state, code, s, msgs)
         row = {"id": e["id"], "title": e["title"], "updated": e["updated"],
                "state": state, "phase": code,
-               "undo": _undo_of(doc, s, writes), "sub": sub, "ask": ask}
+               "undo": _undo_of(doc, s, writes), "sub": sub, "ask": ask,
+               "mode": chats.mode_of(e), "level": chats.level_of(e)}
         err = _row_err(state, msgs)
         if err:
             row["err"] = err
@@ -2473,6 +2505,35 @@ async def manage(doc, op, body):
         _SENT[doc] = ev
         await _push_doc(doc, ev)
     return 200, {"ok": True, **out, "current": ev["current"], "chats": ev["chats"]}
+
+
+async def set_mode(doc, cid, mode=None, level=...):
+    """Change a chat's mode and/or thinking level. Returns (status, json). A running turn keeps the
+    mode it started with (Session.turn_mode); the next turn uses the new one. Pushes the list at once."""
+    if not valid_doc(doc):
+        return 400, {"ok": False, "error": "'doc' must be the file's doc id"}
+    ix = index(doc)
+    if not ix.get(cid):
+        return 400, {"ok": False, "error": BAD_CHAT}
+    if mode is not None and mode not in chats.MODES:
+        return 400, {"ok": False, "error": "'mode' must be edit, plan or ask"}
+    if level is not ... and level not in chats.LEVELS:
+        return 400, {"ok": False, "error": "'level' must be fast, deep or null"}
+    ix.set_mode(cid, mode, level)
+    ev = chats_event(doc)
+    _SENT[doc] = ev
+    await _push_doc(doc, ev)
+    return 200, {"ok": True, "current": ev["current"], "chats": ev["chats"]}
+
+
+async def mode_handler(request):
+    blocked = _blocked(request)
+    if blocked is not None:
+        return blocked
+    body = await _body(request)
+    status, out = await set_mode(body.get("doc"), body.get("chat"), body.get("mode"),
+                                 body["level"] if "level" in body else ...)
+    return web.json_response(out, status=status)
 
 
 # ─── HTTP ─────────────────────────────────────────────────────────────────
@@ -2634,6 +2695,7 @@ def setup(app, *, guard, peers, tabs=None):
     app.router.add_get("/chat/list", list_handler)
     for op in ("new", "rename", "delete", "seen"):
         app.router.add_post(f"/chat/{op}", _manage_handler(op))
+    app.router.add_post("/chat/mode", mode_handler)
     app.router.add_get("/chat/settings", settings_handler)
     app.router.add_post("/chat/settings", settings_handler)
     app.router.add_post("/chat/recheck", recheck_handler)

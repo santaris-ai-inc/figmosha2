@@ -141,7 +141,7 @@ import pytest
 import chat
 from test_chat import (cur, hfile, skey, fresh, EVIL, FAKE, PLUGIN, PNG, Tab, bridge_client, chat_env,  # noqa: F401
                        errored, errors, history, idle_with, idle_with_system, run, send,
-                       release, starts, system, until)
+                       post, release, starts, system, until)
 
 FAKE_CODEX = Path(__file__).resolve().parent / "fake_codex.py"
 MARKERS = ("CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_CI", "CODEX_HOME", "CLAUDECODE",
@@ -983,6 +983,23 @@ def test_codex_new_thread_argv_env_and_prompt(chat_env, monkeypatch):
         for k in ("CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_CI", "CLAUDECODE"):
             assert x["env"][k] is None, k
         assert starts(chat_env) == []                 # claude never started
+    run(go())
+
+
+def test_codex_fast_uses_the_default_model_low(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            await use_codex(c, model="gpt-luna", effort="medium")
+            cid = chat.current_id("dA")
+            for n, level in enumerate(("fast", "deep"), 1):
+                status, _ = await post(c, "/chat/mode", doc="dA", chat=cid, level=level)
+                assert status == 200
+                await send(c, "dA", f"say {level}")
+                await idle_with(c, "dA", n)
+        fast, deep = codex_starts(chat_env)
+        assert fast["model"] == deep["model"] == chat._default_model("codex")
+        assert (fast["effort"], deep["effort"]) == (chat._effort_for("codex", fast["model"], "low"),
+                                                    chat._effort_for("codex", fast["model"], "high"))
     run(go())
 
 

@@ -18,6 +18,8 @@ CHAT_RE = re.compile(r"^c[0-9a-f]{8}$")
 DOC_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 TITLE_WORDS = 6
 TITLE_MAX = 40
+MODES = ("edit", "plan", "ask")
+LEVELS = (None, "fast", "deep")
 
 
 def _write_json(path, data):
@@ -53,10 +55,21 @@ def title_from(text):
     return title
 
 
-def _entry(cid, title=""):
+def _entry(cid, title="", mode="edit"):
     now = int(time.time())
     return {"id": cid, "title": title, "created": now, "updated": now,
-            "done_at": None, "seen_at": None, "stopped": False, "ok": None}
+            "done_at": None, "seen_at": None, "stopped": False, "ok": None,
+            "mode": mode, "level": None}
+
+
+def mode_of(entry):
+    """An entry's mode; an old one, or a bad value, reads as edit."""
+    return entry.get("mode") if entry.get("mode") in MODES else "edit"
+
+
+def level_of(entry):
+    """An entry's thinking level: fast, deep, or None for the general settings."""
+    return entry.get("level") if entry.get("level") in LEVELS else None
 
 
 def _needs_you(messages):
@@ -207,7 +220,8 @@ class Index:
 
     def create(self, title=""):
         self.ensure()
-        e = _entry(new_id({c["id"] for c in self.chats}), title)
+        last = max(self.chats, key=lambda c: c.get("updated", 0), default=None)   # the new chat follows the last used one
+        e = _entry(new_id({c["id"] for c in self.chats}), title, mode_of(last) if last else "edit")
         self.chats.insert(0, e)
         self.current = e["id"]
         self.save()
@@ -242,6 +256,18 @@ class Index:
         e["updated"] = int(time.time())
         e.update({k: v for k, v in fields.items() if k in e and k != "id"})
         self.save()
+
+    def set_mode(self, cid, mode=None, level=...):
+        """Change a chat's mode and/or level (mode None and level ... leave it; level None = the general settings).
+        Not a use of the chat: `updated` stays."""
+        e = self.get(cid)
+        if not e:
+            return False
+        if mode is not None:
+            e["mode"] = mode
+        if level is not ...:
+            e["level"] = level
+        return self.save()
 
     def mark_seen(self, cid):
         e = self.get(cid)

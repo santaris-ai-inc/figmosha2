@@ -393,7 +393,7 @@ def _gone(request):
 
 CHAT_AGENT = re.compile(r"^chat:c[0-9a-f]{8}$")
 CHAT_TYPES = ("chat-load", "chat-send", "chat-stop", "chat-remember", "chat-list", "chat-new",
-              "chat-rename", "chat-delete", "chat-seen")
+              "chat-rename", "chat-delete", "chat-seen", "chat-mode")
 
 
 def _lock_for(key):
@@ -1392,6 +1392,11 @@ async def _chat_from_plugin(ws, conn_id, m):
                 await chat.stop(doc, cid)
         elif m["type"] == "chat-remember":
             await chat.remembered(doc, m)
+        elif m["type"] == "chat-mode":
+            status, out = await chat.set_mode(doc, m.get("chat"), m.get("mode"),
+                                              m["level"] if "level" in m else ...)
+            if status != 200:
+                await refuse(out.get("error"))
         elif m["type"] in ("chat-list", "chat-new", "chat-rename", "chat-delete", "chat-seen"):
             status, out = await chat.manage(doc, m["type"][5:], m)
             if status != 200:
