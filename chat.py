@@ -2202,6 +2202,57 @@ def chat_state(doc, cid):
     return chats.state_of(index(doc).get(cid), _messages_of(doc, cid), live)
 
 
+SUB_MAX = 60
+OPT_SPLIT_RE = re.compile(r"\s*/\s*|\s+(?:or|hoặc|або|чи)\s+", re.I)
+
+
+def _line(text, limit=SUB_MAX):
+    """The first non-empty line of a text, markdown marks off the front, cut to `limit` with …; None if empty."""
+    for ln in str(text or "").splitlines():
+        ln = ln.strip().lstrip("#>*- ").strip()
+        if ln:
+            return ln if len(ln) <= limit else ln[:limit - 1].rstrip() + "…"
+    return None
+
+
+def _opts_of(q):
+    """Up to two answers a question names itself ("navy or sky?", "(a / b)"); none when it names none.
+    Questions are plain strings, so this is only a reading of the text."""
+    q = str(q).strip().rstrip("?？ ").strip()
+    inner = re.search(r"\(([^()]*)\)$", q)
+    tail = inner.group(1) if inner else re.split(r"[:,]", q)[-1]
+    parts = [p.strip() for p in OPT_SPLIT_RE.split(tail)]
+    if not 2 <= len(parts) <= 4 or any(not p or len(p) > 24 or len(p.split()) > 3 for p in parts):
+        return []
+    return parts[:2]
+
+
+def _last_claude(messages):
+    return next((m for m in reversed(messages) if m.get("from") == "claude"), None)
+
+
+def _row_text(state, s, messages):
+    """(sub, ask) of a row. Both come from the messages the chat already holds (live or cached)."""
+    if state == "needs_you":
+        m = _last_claude(messages)
+        qs = [q for q in (m.get("questions") or []) if isinstance(q, str) and q.strip()] if m else []
+        if qs:
+            i = next(i for i, q in enumerate(m["questions"]) if isinstance(q, str) and q.strip())
+            q = m["questions"][i]
+            return _line(q), {"msg": m["id"], "i": i, "q": q, "opts": _opts_of(q)}
+        done = m.get("remembered") if m and isinstance(m.get("remembered"), dict) else {}
+        fresh = [f for i, f in enumerate(m.get("remember") or []) if str(i) not in done] if m else []
+        return _line(fresh[0] if fresh and isinstance(fresh[0], str) else (m or {}).get("text")), None
+    if state in ("holding", "running", "queued_pen", "queued_slot"):
+        code = phase_of(s) if s else None
+        return (_line(s.stage_text) if code in ("tool", "pen_held") else None), None
+    last = next((m for m in reversed(messages) if m.get("from") != "turn"), None)
+    if state == "error":
+        return _line((last or {}).get("text")), None
+    m = _last_claude(messages)
+    return (_line(m.get("text")) if m else None), None
+
+
 def chats_event(doc):
     ix = index(doc)
     st = pen.get(pen.doc_key(doc)).state()
@@ -2209,9 +2260,11 @@ def chats_event(doc):
     rows = []
     for e in ix.chats:
         s = SESSIONS.get((doc, e["id"]))
+        state = chat_state(doc, e["id"])
+        sub, ask = _row_text(state, s, _messages_of(doc, e["id"]))
         rows.append({"id": e["id"], "title": e["title"], "updated": e["updated"],
-                     "state": chat_state(doc, e["id"]), "phase": phase_of(s) if s else None,
-                     "undo": _undo_of(doc, s, writes)})
+                     "state": state, "phase": phase_of(s) if s else None,
+                     "undo": _undo_of(doc, s, writes), "sub": sub, "ask": ask})
     running = sum(1 for (d, _), s in SESSIONS.items() if d == doc and s.busy and not s.slot_wait)
     return {"kind": "chats", "current": ix.current, "chats": rows, "pen": st, "running": running}
 

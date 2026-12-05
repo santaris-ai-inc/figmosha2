@@ -3081,3 +3081,74 @@ def test_a_terminal_holding_the_pen_reaches_the_chats_list_without_sessions(chat
                                  what="the chats event")
                 assert ev["pen"]["holder"]["id"] == "exec:x"
     run_for(go())
+
+
+# ─── rows carry a sub line and the open question ─────────────────────────
+
+def _row_with(doc, messages, **entry):
+    """The row of a chat that has `messages` on disk and no live session."""
+    ix = chat.index(doc)
+    e = ix.create("t")
+    e.update(entry)
+    ix.save()
+    ix.history_file(e["id"]).parent.mkdir(parents=True, exist_ok=True)
+    ix.history_file(e["id"]).write_text(json.dumps({"messages": messages}))
+    return next(r for r in chat.chats_event(doc)["chats"] if r["id"] == e["id"])
+
+
+def _msg(i, frm, text, **kw):
+    return {"id": i, "from": frm, "text": text, "t": 1, **kw}
+
+
+def test_needs_you_row_has_the_first_question_as_sub_and_ask(chat_env):
+    r = _row_with("dR1", [_msg(1, "me", "go"),
+                          _msg(2, "claude", "Two things", questions=["Which blue: navy or sky?", "How wide?"])])
+    assert r["state"] == "needs_you"
+    assert r["sub"] == "Which blue: navy or sky?"
+    assert r["ask"] == {"msg": 2, "i": 0, "q": "Which blue: navy or sky?", "opts": ["navy", "sky"]}
+
+
+def test_ask_matches_what_chat_send_answer_expects(chat_env):
+    r = _row_with("dR2", [_msg(7, "claude", "?", questions=["Keep the logo?"])])
+    ix = chat.index("dR2")
+    s = chat.session("dR2", r["id"])
+    target = s.find(r["ask"]["msg"])
+    assert target["questions"][r["ask"]["i"]] == r["ask"]["q"]
+
+
+def test_ask_has_no_options_when_the_question_names_none_and_at_most_two(chat_env):
+    r = _row_with("dR3", [_msg(1, "claude", "?", questions=["Do you want it big or small and bold?"])])
+    assert r["ask"]["opts"] == []
+    r = _row_with("dR3", [_msg(1, "claude", "?", questions=["Pick: a / b / c"])])
+    assert r["ask"]["opts"] == ["a", "b"]
+
+
+def test_needs_you_from_a_fact_only_has_a_sub_and_no_ask(chat_env):
+    r = _row_with("dR4", [_msg(1, "claude", "Done.", remember=["Brand blue is #123456"])])
+    assert r["state"] == "needs_you"
+    assert r["sub"] == "Brand blue is #123456" and r["ask"] is None
+
+
+def test_sub_of_error_and_done_rows_is_one_short_line(chat_env):
+    r = _row_with("dR5", [_msg(1, "me", "go"), _msg(2, "system", "Server is down\nretry later", error=True)])
+    assert r["state"] == "error" and r["sub"] == "Server is down" and r["ask"] is None
+    long = "# " + "word " * 40 + "\nsecond line"
+    r = _row_with("dR5", [_msg(1, "me", "go"), _msg(2, "claude", long)], done_at=9, seen_at=0)
+    assert r["state"] == "done_unseen"
+    assert len(r["sub"]) <= 60 and r["sub"].endswith("…") and "second" not in r["sub"]
+    r = _row_with("dR5", [_msg(1, "me", "go"), _msg(2, "claude", "All set\nmore")])
+    assert r["state"] == "idle" and r["sub"] == "All set"
+
+
+def test_sub_is_none_when_there_is_nothing_to_say(chat_env):
+    r = _row_with("dR6", [])
+    assert r["sub"] is None and r["ask"] is None
+
+
+def test_rows_do_not_read_history_files_again_for_the_sub(chat_env, monkeypatch):
+    r = _row_with("dR7", [_msg(1, "claude", "hi there")])
+    reads = []
+    real = chat._read_json
+    monkeypatch.setattr(chat, "_read_json", lambda path, default: (reads.append(path), real(path, default))[1])
+    chat.chats_event("dR7"); chat.chats_event("dR7")
+    assert [p for p in reads if p.stem == r["id"]] == []

@@ -138,7 +138,7 @@ else 400.
 | `GET /chat/settings` | | `{ok, providers, settings, models}` |
 | `POST /chat/settings` | `{provider?, model?, effort?}` | the same shape; 400 with `error` on a bad value. Every tab gets a `settings` event |
 | `POST /chat/recheck` | | look for the agents again; the same shape; every tab gets a `settings` event |
-| `GET /chat/list?doc=` | | `{ok, current, chats}`, `chats` being the rows of the `chats` event (`{id, title, updated, state, phase, undo}`, see Live events), in the file's order |
+| `GET /chat/list?doc=` | | `{ok, current, chats}`, `chats` being the rows of the `chats` event (`{id, title, updated, state, phase, undo, sub, ask}`, see Live events), in the file's order |
 | `POST /chat/new` | `{doc, title?}` | `{ok, chat, current, chats}`; the new chat becomes current |
 | `POST /chat/rename` | `{doc, chat, title}` | `{ok, current, chats}` |
 | `POST /chat/delete` | `{doc, chat}` | stops a busy chat first, removes its history and session; `{ok, current, chats}` |
@@ -302,6 +302,8 @@ Events of one chat (`message`, `busy`, `activity`, `delta`, `commands`, `history
 | `chats` | `current, chats, pen, running` | the list changed (new, rename, delete, seen), a chat changed state or phase, the pen changed hands or line, or an answer to `chat-list`. State, phase and pen changes push only when the content differs from the last event; new, rename, delete, seen and the answer to `chat-list` always push. See below |
 | `phase` | `phase, text, since, pen` | what one chat's turn is doing, see below |
 | `settings` | `providers, settings, models, commands, error?` | the agent settings changed, a recheck, or an answer to `chat-settings`. Sent to every tab, each with its own doc |
+
+A `chats` row's `sub` is a line of at most 60 characters for the list (while busy the tool's activity line, for `needs_you` the first open question or fact, for `error` the first line of the error, otherwise the first line of the last reply) or null. `ask` is null except for `needs_you` with a question: `{msg, i, q, opts}`, `msg` the message id and `i` the question's index, as `chat-send {answer: {msg, i}}` expects, `opts` up to two answers the question names itself (often none).
 
 Socket messages from the plugin for the settings: `{type: "chat-settings"}` (get, answer to the
 asker), `{type: "chat-settings", provider?, model?, effort?}` (set; on a bad value only the asker
