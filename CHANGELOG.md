@@ -10,6 +10,8 @@ code it started with, so new helpers won't exist until you do. If
 
 ## [Unreleased]
 
+## [2.10.0] — 2026-12-05
+
 ### Added
 
 - **A mode and a thinking level per chat.** `chats` rows carry `mode` (`edit`, `plan` or `ask`; a new chat takes the mode of the last used one) and `level` (`null`, `fast` or `deep`). Set them with the `chat-mode` socket message or `POST /chat/mode {doc, chat, mode?, level?}` (a bad value is a 400). `plan` and `ask` add a read-only sentence to the system prompt and restart Claude with `--resume`; `fast` runs Sonnet at low effort, `deep` Opus at high effort (Codex: its default model at low or high). `null` keeps the general settings. A change during a turn waits for the next one.
