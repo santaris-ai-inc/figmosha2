@@ -413,9 +413,8 @@
   .qbar div { flex:1; min-width:0; }
   .qbar b { display:block; color:var(--accent); font-weight:600; }
   .qbar span { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .qbar button, .clip { flex:none; width:32px; height:32px; padding:0; border:0; border-radius:50%; background:transparent; color:var(--muted); display:inline-flex; align-items:center; justify-content:center; cursor:pointer; }
-  .qbar button svg { width:16px; height:16px; } .clip svg { width:18px; height:18px; }
-  .clip:hover { color:var(--accent); }
+  .qbar button { flex:none; width:32px; height:32px; padding:0; border:0; border-radius:50%; background:transparent; color:var(--muted); display:inline-flex; align-items:center; justify-content:center; cursor:pointer; }
+  .qbar button svg { width:16px; height:16px; }
   .att { width:100%; display:flex; gap:8px; overflow-x:auto; padding:2px 0 4px; }
   .att .th { position:relative; flex:none; width:56px; height:56px; border-radius:var(--r-sm); overflow:hidden; border:1px solid var(--line); }
   .att .th img { width:100%; height:100%; object-fit:cover; display:block; }
@@ -1115,10 +1114,10 @@ const I18N = {
     notStopped: "Не вийшло зупинити", gone: "Цього повідомлення вже немає",
     answers: "Відповіді {d} з {n}", yourAnswer: "Твоя відповідь", answerTo: "Відповідь на питання {i}",
     sendAnswer: "Надіслати відповідь",
-    plus: "Додати", pl_sel: "Виділені шари", mode_edit: "Правка", mode_label: "Режим",
-    hint_idle: "Enter надіслати · @ шар", hint_busy: "Enter у чергу · Esc Esc зупинити", hint_ask: "1–4 вибрати · Enter надіслати · Esc пропустити",
+    plus: "Додати", pl_sel: "Виділені шари", mode_edit: "Правка",
+    hint_idle: "Enter надіслати", hint_busy: "Enter у чергу · Esc Esc зупинити", hint_ask: "1–4 вибрати · Enter надіслати · Esc пропустити",
     ph_more: "Напиши ще…", ph_answer: "Або напиши відповідь…", ph_offline: "Пиши, надішлеться після з'єднання…",
-    queued_chip: "↳ У черзі: “{t}”", ask_head: "◷ Claude питає · {i}/{n}", ask_other: "Інша відповідь…", ask_done: "✓ відповідь дано", pick_for_me: "Обери сам",
+    queued_chip: "↳ У черзі: “{t}”", queued_more: " +{n}", ask_head: "◷ Claude питає · {i}/{n}", ask_other: "Інша відповідь…", ask_done: "✓ відповідь дано", pick_for_me: "Обери сам",
     peek_head: "◷ {name} чекає на тебе", peek_open: "Відкрити", peek_done: "✓ {name} · відповідь дано", peek_done_pen: " · чекає на перо, {n}-й", row_menu: "Дії з чатом",
     rerunTitle: "Плагін оновився.", rerunSub: "Перезапусти його. Тоді запрацює нова версія.", rerunGo: "Перезапустити",
     updTitle: "Є нова версія {v}.", updYours: "У тебе версія {c}. ", updSub: "Оновити відкриє опис нової версії.",
@@ -1173,10 +1172,10 @@ const I18N = {
     notStopped: "Could not stop", gone: "This message is gone",
     answers: "Answers {d} of {n}", yourAnswer: "Your answer", answerTo: "Answer to question {i}",
     sendAnswer: "Send the answer",
-    plus: "Add", pl_sel: "Selected layers", mode_edit: "Edit", mode_label: "Mode",
-    hint_idle: "Enter send · @ layer", hint_busy: "Enter queue · Esc Esc stop", hint_ask: "1–4 pick · Enter send · Esc skip",
+    plus: "Add", pl_sel: "Selected layers", mode_edit: "Edit",
+    hint_idle: "Enter send", hint_busy: "Enter queue · Esc Esc stop", hint_ask: "1–4 pick · Enter send · Esc skip",
     ph_more: "Add a message…", ph_answer: "Or type your answer…", ph_offline: "Type now, it sends when the bridge is back…",
-    queued_chip: "↳ Queued: “{t}”", ask_head: "◷ Claude asks · {i}/{n}", ask_other: "Another answer…", ask_done: "✓ answered", pick_for_me: "You choose",
+    queued_chip: "↳ Queued: “{t}”", queued_more: " +{n}", ask_head: "◷ Claude asks · {i}/{n}", ask_other: "Another answer…", ask_done: "✓ answered", pick_for_me: "You choose",
     peek_head: "◷ {name} needs you", peek_open: "Open", peek_done: "✓ {name} · answered", peek_done_pen: " · waiting for the pen, #{n}", row_menu: "Chat actions",
     rerunTitle: "The plugin is updated.", rerunSub: "Restart it. Then the new version works.", rerunGo: "Restart",
     updTitle: "New version {v}.", updYours: "You have version {c}. ", updSub: "Update opens the notes of the new version.",
@@ -1231,10 +1230,10 @@ const I18N = {
     notStopped: "Không dừng được", gone: "Tin nhắn này không còn nữa",
     answers: "Đã trả lời {d} trên {n}", yourAnswer: "Câu trả lời của bạn", answerTo: "Trả lời câu hỏi {i}",
     sendAnswer: "Gửi câu trả lời",
-    plus: "Thêm", pl_sel: "Layer đang chọn", mode_edit: "Sửa", mode_label: "Chế độ",
-    hint_idle: "Enter gửi · @ layer", hint_busy: "Enter xếp tin · Esc Esc dừng", hint_ask: "1–4 chọn · Enter gửi · Esc bỏ qua",
+    plus: "Thêm", pl_sel: "Layer đang chọn", mode_edit: "Sửa",
+    hint_idle: "Enter gửi", hint_busy: "Enter xếp tin · Esc Esc dừng", hint_ask: "1–4 chọn · Enter gửi · Esc bỏ qua",
     ph_more: "Nhắn thêm…", ph_answer: "Hoặc gõ câu trả lời…", ph_offline: "Gõ trước, gửi khi nối lại…",
-    queued_chip: "↳ Đã xếp: “{t}”", ask_head: "◷ Claude hỏi · {i}/{n}", ask_other: "Trả lời khác…", ask_done: "✓ đã trả lời", pick_for_me: "Bạn tự chọn",
+    queued_chip: "↳ Đã xếp: “{t}”", queued_more: " +{n}", ask_head: "◷ Claude hỏi · {i}/{n}", ask_other: "Trả lời khác…", ask_done: "✓ đã trả lời", pick_for_me: "Bạn tự chọn",
     peek_head: "◷ {name} cần bạn", peek_open: "Mở", peek_done: "✓ {name} · đã trả lời", peek_done_pen: " · chờ bút thứ {n}", row_menu: "Tuỳ chọn chat",
     rerunTitle: "Plugin đã được cập nhật.", rerunSub: "Hãy khởi động lại để dùng phiên bản mới.", rerunGo: "Khởi động lại",
     updTitle: "Có phiên bản mới {v}.", updYours: "Bạn đang dùng phiên bản {c}. ", updSub: "Nút Cập nhật sẽ mở ghi chú của phiên bản mới.",
@@ -1710,6 +1709,7 @@ function chatEvent(ev, chatId) {
   if (!ev) return;
   if (ev.kind === "refused") {
     toast(t("notSent"));
+    if (qSent.size) { qSent.clear(); renderChat(); renderComposer(); }   // a refused answer can be tried again
     newSince = 0; clearTimeout(newTimer);
     if (!restoreHeld() && lastSent && !cInput.value) { cInput.value = lastSent.text || ""; grow(cInput); }
     return;
@@ -1738,7 +1738,7 @@ function chatEvent(ev, chatId) {
     if (agentProvider() === "codex") chat = Object.assign({}, chat, { commands: was.commands });  // keep the Claude list
   }
   trackQueue(ev, was);
-  if (ev.kind === "busy" && !ev.busy && afterStop) { const b = afterStop; afterStop = null; if (chatSend(b)) lastSent = b; }
+  if (ev.kind === "busy" && !ev.busy && afterStop) flushAfterStop();
   if (chat.busy && !was.busy) { busySince = ev.kind === "history" && chat.activity.length ? chat.activity[0].t * 1000 : Date.now(); }
   if (!chat.busy || ev.kind === "history") stopping = false;  // fresh history: a stop may not have arrived
   if (ev.kind === "history") { const r = chats.find((c) => c.id === openId); phaseEv = chat.busy ? { phase: (r && r.phase) || "thinking", text: "", since: busySince } : null; }
@@ -2542,7 +2542,7 @@ const CK_ON = (id) => $c(id).classList.contains("on");
 function renderComposer() {
   const thread = view === "thread", run = thread && (chat.busy || !!phaseEv), ask = thread && !run ? openAsk() : null;
   cInput.placeholder = t(!thread ? "placeholderNew" : offline() ? "ph_offline" : run ? "ph_more" : ask ? "ph_answer" : "placeholder");
-  $c("cHint").textContent = t(run ? "hint_busy" : ask ? "hint_ask" : "hint_idle");
+  $c("cHint").textContent = t(run ? "hint_busy" : ask && ask.opts.length ? "hint_ask" : "hint_idle");
   const btn = $c("cSend"), mode = run ? (stopping ? "spin" : "stop") : "send", label = t(run ? (stopping ? "stopping" : "stop") : "send");
   if (btn._mode !== mode) { btn.innerHTML = mode === "stop" ? STOP_SVG : mode === "spin" ? "" : SEND_SVG; btn._mode = mode; }
   btn.className = "send" + (mode === "send" ? "" : " " + mode);
@@ -2550,8 +2550,8 @@ function renderComposer() {
   const cx = $c("cPlusCtx"), has = !!ctxNow;
   cx.disabled = !has; cx.classList.toggle("on", has && !ctxOff); cx.setAttribute("aria-checked", String(has && !ctxOff));
   cx.querySelector("span").textContent = t("pl_sel");
-  const q = thread && run ? queued[queued.length - 1] : null, qe = $c("gQueued");
-  qe.hidden = !q; qe.textContent = q ? t("queued_chip", { t: clip(q.text.replace(/\s+/g, " ").trim(), 60) }) : "";
+  const q = thread && run ? queued[0] : null, qe = $c("gQueued");   // the one that runs next
+  qe.hidden = !q; qe.textContent = q ? t("queued_chip", { t: clip(q.text.replace(/\s+/g, " ").trim(), 60) }) + (queued.length > 1 ? t("queued_more", { n: queued.length - 1 }) : "") : "";
   renderPeek();
 }
 
@@ -2593,7 +2593,7 @@ $c("gPeek").addEventListener("click", (e) => {
 // Esc Esc (two within 600 ms) stops a running turn; Esc alone on an open question lets Claude choose.
 let lastEsc = 0;
 document.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || view !== "thread" || uiMode !== "chat" || welcomeOn || onboardOn) return;
+  if (e.key !== "Escape" || e.repeat || e.defaultPrevented || e.isComposing || view !== "thread" || uiMode !== "chat" || welcomeOn || onboardOn) return;
   if (!$c("gMenu").hidden || titleEdit || plusOpen()) return;
   if (running_()) {
     const now = Date.now();
@@ -2614,7 +2614,7 @@ function answerOpen(a, text) {
   return true;
 }
 function resetThreadState() {
-  qSent.clear(); queued = []; afterStop = null; lastEsc = 0;
+  qSent.clear(); queued = []; restoreAfterStop(); lastEsc = 0;
   clearTimeout(peekTimer); peekTimer = null; peekDone = null;
   disarm(); rowMenu = null; rowEdit = null; plusMenu(false);
 }
@@ -2688,6 +2688,7 @@ $c("cClip").onclick = () => { plusMenu(false); $c("cFile").click(); };
 $c("cFile").addEventListener("change", (e) => { addFiles([...e.target.files]); e.target.value = ""; });
 $c("cAtt").addEventListener("click", (e) => { const b = e.target.closest("[data-rm]"); if (b) { attached.splice(+b.dataset.rm, 1); renderAtt(); } });
 function doStop() {
+  if (stopping) return true;   // already on its way: no second chat-stop
   if (!ws || ws.readyState !== WebSocket.OPEN) { toast(t("noBridge")); return false; }
   stopping = true; renderChat(); renderComposer();
   try { ws.send(JSON.stringify({ type: "chat-stop", chat: openId })); return true; } catch (e) { stopping = false; renderChat(); renderComposer(); toast(t("notStopped")); return false; }
@@ -2719,11 +2720,31 @@ cCompose.addEventListener("submit", (e) => {
   if (welcomeOn && closeWelcome()) cInput.focus();  // the first message from the welcome screen
 });
 // ⌘Enter while Claude works: stop, then send this message as soon as the turn is over.
+// The message waits in afterStop (held, with a timer) until the turn is over. It is never dropped:
+// a failed send, a timeout while still busy, or leaving the chat puts it back in the composer.
 let afterStop = null;
+const AFTER_STOP_MS = 5000;
+function restoreAfterStop() {
+  const h = afterStop; if (!h) return;
+  afterStop = null; clearTimeout(h.timer);
+  const typed = cInput.value.trim() || attached.length;
+  if (!typed) {
+    cInput.value = h.body.text || ""; grow(cInput);
+    if (h.body.images && h.body.images.length) { attached = h.body.images.slice(); renderAtt(); }
+  }
+  toast(t("notSent"));
+}
+function flushAfterStop() {
+  const h = afterStop; if (!h) return;
+  afterStop = null; clearTimeout(h.timer);
+  if (chatSend(h.body)) { lastSent = h.body; return; }
+  afterStop = h; restoreAfterStop();
+}
 function sendAfterStop() {
   const body = takeBody();
   if (!body || !doStop()) return;
-  afterStop = body; clearComposer();
+  afterStop = { body, timer: setTimeout(() => { if (afterStop) { if (running_()) restoreAfterStop(); else flushAfterStop(); } }, AFTER_STOP_MS) };
+  clearComposer();
 }
 cMsgs.addEventListener("click", (e) => {
   const nb = e.target.closest(".notice [data-n]");

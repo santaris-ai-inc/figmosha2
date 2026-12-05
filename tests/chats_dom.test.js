@@ -762,7 +762,8 @@ async function pillComposer() {
   p.click(p.$("#cPlus")); p.key("Escape");
   check("Esc hides it and does not stop or answer anything", [p.$("#cPlusMenu").hidden, p.of("chat-stop").length, p.of("chat-send").length], [true, 0, 0]);
   check("the mode button says the mode and is off until plan 3", [txt(p.$("#gMode")), p.$("#gMode").disabled], [p.tr("mode_edit"), true]);
-  check("the idle hint has no mode key yet", [txt(p.$("#cHint")), txt(p.$("#cHint")).includes("⇧")], [p.tr("hint_idle"), false]);
+  check("the idle hint names neither the mode key nor @, neither is built", [txt(p.$("#cHint")), /⇧|@/.test(txt(p.$("#cHint")))], [p.tr("hint_idle"), false]);
+  for (const l of ["uk", "en", "vi"]) check("no @ or ⇧ in the idle hint, " + l, /⇧|@/.test(p.get(`I18N.${l}.hint_idle`)), false);
   check("the idle placeholder", p.$("#cInput").placeholder, p.tr("placeholder"));
   check("the send button is 'send', not stop", [p.$("#cSend").className, p.$("#cSend").getAttribute("aria-label")], ["send", p.tr("send")]);
 
@@ -1008,6 +1009,69 @@ async function startingTimerNeedsASince() {
   check("and the line still waits for its 300 ms", p.$("#cTyping").classList.contains("quiet"), true);
 }
 
+
+async function fixRound1() {
+  const busyChat = async () => { const p = await thread({ busy: true, messages: [me(1, "go")] }); phase(p, "thinking", "", 1000); return p; };
+  const cmdEnter = (p, text) => { p.type(text); p.key("Enter", { metaKey: true }, p.$("#cInput")); };
+  let p = await busyChat();
+  cmdEnter(p, "do it now");
+  p.ws().readyState = 3;
+  p.push({ kind: "busy", busy: false }, A);
+  check("(a) the bridge is down when the chat goes idle: the text is back, with a toast", [p.$("#cInput").value, p.$("#cToast").classList.contains("on"), p.of("chat-send").length], ["do it now", true, 0]);
+
+  p = await busyChat();
+  cmdEnter(p, "waits long");
+  p.advance(5000); p.fire(5000);
+  check("(b) busy:false never comes and it is still busy: the text is back after the wait", [p.$("#cInput").value, p.of("chat-send").length], ["waits long", 0]);
+  p.push({ kind: "busy", busy: false }, A);
+  check("and nothing is sent later", p.of("chat-send").length, 0);
+
+  p = await busyChat();
+  cmdEnter(p, "idle meanwhile");
+  p.push({ kind: "phase", phase: null }, A); p.get("chat.busy = false; phaseEv = null");
+  p.advance(5000); p.fire(5000);
+  check("(b) idle by the time the wait ends: it is sent", [p.last("chat-send").text, p.$("#cInput").value], ["idle meanwhile", ""]);
+
+  p = await busyChat();
+  cmdEnter(p, "leaving");
+  p.click(p.$("#gBack"));
+  check("(c) going to the list brings the text back, never drops it", [p.$("#cInput").value, p.of("chat-send").length], ["leaving", 0]);
+  p.push({ kind: "busy", busy: false }, A);
+  check("and the old chat's idle does not send it", p.of("chat-send").length, 0);
+
+  p = await busyChat();
+  cmdEnter(p, "old words");
+  p.type("new words");
+  p.click(p.$("#gBack"));
+  check("(c) text typed meanwhile wins, the held one is not lost silently (toast)", [p.$("#cInput").value, p.$("#cToast").classList.contains("on")], ["new words", true]);
+
+  p = await busyChat();
+  p.key("Escape"); p.key("Escape", { repeat: true }); p.key("Escape", { repeat: true });
+  check("holding Esc does not stop", p.of("chat-stop").length, 0);
+  p.key("Escape");
+  check("Esc Esc stops once", p.of("chat-stop").length, 1);
+  p.key("Escape"); p.key("Escape");
+  check("and not again while it is stopping", p.of("chat-stop").length, 1);
+
+  p = await busyChat();
+  p.push({ kind: "message", message: me(2, "first") }, A); p.push({ kind: "message", message: me(3, "second") }, A);
+  check("the chip shows the one that runs next, with how many more", [txt(p.$("#gQueued")).includes("first"), txt(p.$("#gQueued")).includes("second"), txt(p.$("#gQueued")).endsWith(p.tr("queued_more", { n: 1 }))], [true, false, true]);
+
+  p = await asking();
+  p.key("1");
+  check("an option answer is locked while sent", [...p.$$("#cMsgs .qopt")].every((o) => o.disabled || o.classList.contains("chosen")), true);
+  p.push({ kind: "refused" }, A);
+  check("refused: the options can be used again", [...p.$$("#cMsgs .qa")[0].querySelectorAll(".qopt")].every((o) => !o.disabled), true);
+  p.key("2");
+  check("and a key answers again", p.of("chat-send").length, 2);
+
+  p = await thread({ messages: [me(1, "go"), { id: 5, from: "claude", text: "?", t: 1, questions: ["Plain one?"] }] });
+  check("a question with no options does not promise 1-4 keys", txt(p.$("#cHint")), p.tr("hint_idle"));
+  p = await asking();
+  check("with options it does", txt(p.$("#cHint")), p.tr("hint_ask"));
+  check("the unused CSS is gone", [p.get("document.documentElement.outerHTML").includes(".clip:hover"), p.get("I18N.vi.mode_label")], [false, undefined]);
+}
+
 async function outside() {
   const p = await open({ mode: "bar" });
   p.push(p.say("while closed"), B);
@@ -1017,7 +1081,7 @@ async function outside() {
 
 (async () => {
   for (const [name, fn] of [["startup", startup], ["navigation", navigation], ["listEvents", listEvents], ["search", search],
-                            ["explicitChat", explicitChat], ["newChat", newChat], ["sendsFromOutside", sendsFromOutside], ["firstRun", firstRun], ["doubleNew", doubleNew], ["listNormal", listNormal], ["holdingAndQueue", holdingAndQueue], ["terminalHolder", terminalHolder], ["skeleton", skeleton], ["emptyAndChips", emptyAndChips], ["findIt", findIt], ["bands", bands], ["foldEarlier", foldEarlier], ["hostileTitle", hostileTitle], ["composerDispatch", composerDispatch], ["restoreOnlyOnTheList", restoreOnlyOnTheList], ["answerKeyHandler", answerKeyHandler], ["liveLine", liveLine], ["reducedMotion", reducedMotion], ["turnRecords", turnRecords], ["doneFooter", doneFooter], ["headerAndMenu", headerAndMenu], ["deletedElsewhere", deletedElsewhere], ["confirmDelete", confirmDelete], ["hostileThread", hostileThread], ["sharedTick", sharedTick], ["foldedMinors", foldedMinors], ["pillComposer", pillComposer], ["questionCards", questionCards], ["confirmCards", confirmCards], ["peekOfAnotherChat", peekOfAnotherChat], ["escEscAndQueued", escEscAndQueued], ["rowMenu", rowMenu], ["startingTimerNeedsASince", startingTimerNeedsASince], ["outside", outside]]) {
+                            ["explicitChat", explicitChat], ["newChat", newChat], ["sendsFromOutside", sendsFromOutside], ["firstRun", firstRun], ["doubleNew", doubleNew], ["listNormal", listNormal], ["holdingAndQueue", holdingAndQueue], ["terminalHolder", terminalHolder], ["skeleton", skeleton], ["emptyAndChips", emptyAndChips], ["findIt", findIt], ["bands", bands], ["foldEarlier", foldEarlier], ["hostileTitle", hostileTitle], ["composerDispatch", composerDispatch], ["restoreOnlyOnTheList", restoreOnlyOnTheList], ["answerKeyHandler", answerKeyHandler], ["liveLine", liveLine], ["reducedMotion", reducedMotion], ["turnRecords", turnRecords], ["doneFooter", doneFooter], ["headerAndMenu", headerAndMenu], ["deletedElsewhere", deletedElsewhere], ["confirmDelete", confirmDelete], ["hostileThread", hostileThread], ["sharedTick", sharedTick], ["foldedMinors", foldedMinors], ["pillComposer", pillComposer], ["questionCards", questionCards], ["confirmCards", confirmCards], ["peekOfAnotherChat", peekOfAnotherChat], ["escEscAndQueued", escEscAndQueued], ["rowMenu", rowMenu], ["startingTimerNeedsASince", startingTimerNeedsASince], ["fixRound1", fixRound1], ["outside", outside]]) {
     console.log("\n" + name);
     try { await fn(); } catch (e) { failed++; console.log(" FAIL " + name + " threw: " + (e && e.stack || e)); }
   }
