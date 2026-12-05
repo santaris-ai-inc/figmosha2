@@ -3120,7 +3120,39 @@ def test_ask_has_no_options_when_the_question_names_none_and_at_most_two(chat_en
     r = _row_with("dR3", [_msg(1, "claude", "?", questions=["Do you want it big or small and bold?"])])
     assert r["ask"]["opts"] == []
     r = _row_with("dR3", [_msg(1, "claude", "?", questions=["Pick: a / b / c"])])
-    assert r["ask"]["opts"] == ["a", "b"]
+    assert r["ask"]["opts"] == []                  # three options: none, never a cut list
+
+
+@pytest.mark.parametrize("q,opts", [
+    ("Want a header or footer?", []),              # a sentence: the pieces are not answers
+    ("Is it A or B?", []),
+    ("Do you want it big or small?", []),
+    ("A or B?", ["A", "B"]),                       # the whole question is short
+    ("Dark / light?", ["Dark", "light"]),
+    ("Which blue: navy or sky?", ["navy", "sky"]),
+    ("Which layout? (grid / list)", ["grid", "list"]),
+    ("Pick: a / b / c", []),
+    ("Keep the logo?", []),
+    ("Use --dry-run or --force?", []),
+])
+def test_opts_only_when_the_question_names_exactly_two(q, opts):
+    assert chat._opts_of(q) == opts
+
+
+def test_sub_keeps_a_leading_flag_or_glob_and_drops_markdown_marks(chat_env):
+    assert chat._line("--flag is on") == "--flag is on"
+    assert chat._line("*.png files") == "*.png files"
+    assert chat._line("## Title") == "Title" and chat._line("> quoted") == "quoted" and chat._line("- item") == "item"
+    assert chat._line("\n\n  * a point") == "a point"
+
+
+def test_a_row_reads_its_history_and_phase_once(chat_env, monkeypatch):
+    _row_with("dR8", [_msg(1, "claude", "hi")])
+    calls = []
+    real = chat._messages_of
+    monkeypatch.setattr(chat, "_messages_of", lambda d, c: (calls.append(c), real(d, c))[1])
+    chat.chats_event("dR8")
+    assert len(calls) == len(chat.index("dR8").chats)
 
 
 def test_needs_you_from_a_fact_only_has_a_sub_and_no_ask(chat_env):

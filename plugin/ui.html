@@ -217,7 +217,7 @@
   .ggroup .gn, .gmono, .gs, .gw, .gopt kbd, .gact kbd { font-family:var(--font-mono); font-weight:400; }
   .ggroup .gn { color:var(--faint); font-size:11px; }
   .gmono { font-size:11px; color:var(--muted); }
-  .grow { width:100%; display:flex; align-items:flex-start; gap:8px; padding:8px 6px; border:0; border-radius:var(--r-md); background:transparent; color:var(--text); font:inherit; font-size:13px; text-align:left; cursor:pointer; }
+  .grow { width:100%; min-height:52px; box-sizing:border-box; display:flex; align-items:flex-start; gap:8px; padding:8px 6px; border:0; border-radius:var(--r-md); background:transparent; color:var(--text); font:inherit; font-size:13px; text-align:left; cursor:pointer; }
   .grow:hover { background:var(--hover); }
   .grow .gl { flex:none; width:14px; text-align:center; }
   .grow .gb { flex:1; min-width:0; display:flex; flex-direction:column; gap:1px; }
@@ -229,7 +229,7 @@
   .gask .gq { font-size:12px; line-height:1.4; overflow-wrap:anywhere; }
   .gopts { display:flex; flex-wrap:wrap; gap:6px; }
   .gopt, .gchip, .gact, .gmore, .gretry { font:inherit; color:var(--text); cursor:pointer; }
-  .gopt { display:inline-flex; align-items:center; gap:6px; max-width:100%; padding:4px 10px; border:1px solid var(--line2); border-radius:999px; background:var(--surface); font-size:12px; }
+  .gopt { min-height:30px; display:inline-flex; align-items:center; gap:6px; max-width:100%; padding:4px 10px; border:1px solid var(--line2); border-radius:999px; background:var(--surface); font-size:12px; }
   .gopt:hover { background:var(--hover); }
   .gopt:disabled { opacity:.5; cursor:default; }
   .gopt span { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -1526,13 +1526,17 @@ function rawSend(body) {
 // A send from outside a chat waits in `held` (all of them, in order) and goes to the chat that opens.
 // No `opened` within 5 s: the texts go back to the composer, so nothing is lost and a later
 // plain "new chat" does not send them.
-let newSince = 0, newTimer = null, held = [];
+let newSince = 0, newTimer = null, held = [], parked = [];   // parked: expired texts waiting for the list
 function requestChat() {
   if (newSince && Date.now() - newSince < 5000) return true;
   if (!wsSend({ type: "chat-new" })) { toast(t("noBridge")); return false; }
   newSince = Date.now();
   clearTimeout(newTimer);
-  newTimer = setTimeout(() => { newTimer = null; newSince = 0; if (restoreHeld()) toast(t("notSent")); }, 5000);
+  newTimer = setTimeout(() => {
+    newTimer = null; newSince = 0;
+    // Only the list's composer gets the text back; from a thread it waits until the list shows.
+    if (view === "list") { if (restoreHeld()) toast(t("notSent")); } else { parked = parked.concat(held); held = []; }
+  }, 5000);
   return true;
 }
 function startChat(first) {
@@ -1661,6 +1665,7 @@ function showList(ask) {
   if (ask !== false) wsSend({ type: "chat-list" });
   render();
   renderView();
+  if (parked.length) { const h = held; held = parked; parked = []; restoreHeld(); held = h; }
   if (was !== "list" && uiMode === "chat") cInput.focus();
 }
 function openChat(id) {

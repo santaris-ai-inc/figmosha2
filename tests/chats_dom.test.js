@@ -475,6 +475,16 @@ async function composerDispatch() {
   check("the composer still has it", p.$("#cInput").value, "lost words");
 }
 
+async function restoreOnlyOnTheList() {
+  const p = await open({ fake: true });
+  p.type("held words"); p.submit();
+  p.click(p.row(A));
+  p.fire(5000);
+  check("opened another chat meanwhile: the held text is not put in its composer", [p.view(), p.$("#cInput").value, p.of("chat-send").length], ["thread", "", 0]);
+  p.click(p.$("#gBack"));
+  check("it is back when the list shows again", p.$("#cInput").value, "held words");
+}
+
 // The answer keys have one handler, shared with the thread (Task 6).
 async function answerKeyHandler() {
   const p = await open({ chats: [row(A, { state: "needs_you", ask: ask() })] });
@@ -490,7 +500,7 @@ async function outside() {
 
 (async () => {
   for (const [name, fn] of [["startup", startup], ["navigation", navigation], ["listEvents", listEvents], ["search", search],
-                            ["explicitChat", explicitChat], ["newChat", newChat], ["sendsFromOutside", sendsFromOutside], ["firstRun", firstRun], ["doubleNew", doubleNew], ["listNormal", listNormal], ["holdingAndQueue", holdingAndQueue], ["terminalHolder", terminalHolder], ["skeleton", skeleton], ["emptyAndChips", emptyAndChips], ["findIt", findIt], ["bands", bands], ["foldEarlier", foldEarlier], ["hostileTitle", hostileTitle], ["composerDispatch", composerDispatch], ["answerKeyHandler", answerKeyHandler], ["outside", outside]]) {
+                            ["explicitChat", explicitChat], ["newChat", newChat], ["sendsFromOutside", sendsFromOutside], ["firstRun", firstRun], ["doubleNew", doubleNew], ["listNormal", listNormal], ["holdingAndQueue", holdingAndQueue], ["terminalHolder", terminalHolder], ["skeleton", skeleton], ["emptyAndChips", emptyAndChips], ["findIt", findIt], ["bands", bands], ["foldEarlier", foldEarlier], ["hostileTitle", hostileTitle], ["composerDispatch", composerDispatch], ["restoreOnlyOnTheList", restoreOnlyOnTheList], ["answerKeyHandler", answerKeyHandler], ["outside", outside]]) {
     console.log("\n" + name);
     try { await fn(); } catch (e) { failed++; console.log(" FAIL " + name + " threw: " + (e && e.stack || e)); }
   }

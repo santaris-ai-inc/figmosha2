@@ -2195,43 +2195,55 @@ def status_of(doc):
 TITLE_LIMIT = 80
 
 
-def chat_state(doc, cid):
+def chat_state(doc, cid, msgs=None):
     """One chat's state code (chats.state_of) from its entry, history and live session."""
     s = SESSIONS.get((doc, cid))
     live = s.live() if s else {"busy": False, "holding": False, "pen_wait": False, "slot_wait": False}
-    return chats.state_of(index(doc).get(cid), _messages_of(doc, cid), live)
+    return chats.state_of(index(doc).get(cid), _messages_of(doc, cid) if msgs is None else msgs, live)
 
 
 SUB_MAX = 60
 OPT_SPLIT_RE = re.compile(r"\s*/\s*|\s+(?:or|hoặc|або|чи)\s+", re.I)
 
 
+MD_MARK_RE = re.compile(r"^(?:#{1,6}|>|[-*+])\s+")
+
+
 def _line(text, limit=SUB_MAX):
-    """The first non-empty line of a text, markdown marks off the front, cut to `limit` with …; None if empty."""
-    for ln in str(text or "").splitlines():
-        ln = ln.strip().lstrip("#>*- ").strip()
+    """The first non-empty line of a text, a markdown mark (`# `, `> `, `- `) off the front, cut to
+    `limit` with …; None if empty. Only the head of the text is looked at."""
+    for ln in str(text or "")[:400].splitlines():
+        ln = MD_MARK_RE.sub("", ln.strip(), count=1).strip()
         if ln:
             return ln if len(ln) <= limit else ln[:limit - 1].rstrip() + "…"
     return None
 
 
 def _opts_of(q):
-    """Up to two answers a question names itself ("navy or sky?", "(a / b)"); none when it names none.
-    Questions are plain strings, so this is only a reading of the text."""
+    """The two answers a question names itself, else []. Only a clause after ":" or a closing "(a / b)",
+    or a question of at most 3 words ("A or B?"), is read; a sentence is never cut into pieces, and a
+    list of more than two is not offered. Questions are plain strings: no buttons beats a wrong answer."""
     q = str(q).strip().rstrip("?？ ").strip()
     inner = re.search(r"\(([^()]*)\)$", q)
-    tail = inner.group(1) if inner else re.split(r"[:,]", q)[-1]
-    parts = [p.strip() for p in OPT_SPLIT_RE.split(tail)]
-    if not 2 <= len(parts) <= 4 or any(not p or len(p) > 24 or len(p.split()) > 3 for p in parts):
+    if inner:
+        tail = inner.group(1)
+    elif ":" in q:
+        tail = q.rsplit(":", 1)[1]
+    elif len(q.split()) <= 3:
+        tail = q
+    else:
         return []
-    return parts[:2]
+    parts = [p.strip() for p in OPT_SPLIT_RE.split(tail)]
+    if len(parts) != 2 or any(not p or len(p) > 24 or len(p.split()) > 3 for p in parts):
+        return []
+    return parts
 
 
 def _last_claude(messages):
     return next((m for m in reversed(messages) if m.get("from") == "claude"), None)
 
 
-def _row_text(state, s, messages):
+def _row_text(state, code, s, messages):
     """(sub, ask) of a row. Both come from the messages the chat already holds (live or cached)."""
     if state == "needs_you":
         m = _last_claude(messages)
@@ -2244,8 +2256,7 @@ def _row_text(state, s, messages):
         fresh = [f for i, f in enumerate(m.get("remember") or []) if str(i) not in done] if m else []
         return _line(fresh[0] if fresh and isinstance(fresh[0], str) else (m or {}).get("text")), None
     if state in ("holding", "running", "queued_pen", "queued_slot"):
-        code = phase_of(s) if s else None
-        return (_line(s.stage_text) if code in ("tool", "pen_held") else None), None
+        return (_line(s.stage_text) if s and code in ("tool", "pen_held") else None), None
     last = next((m for m in reversed(messages) if m.get("from") != "turn"), None)
     if state == "error":
         return _line((last or {}).get("text")), None
@@ -2260,10 +2271,12 @@ def chats_event(doc):
     rows = []
     for e in ix.chats:
         s = SESSIONS.get((doc, e["id"]))
-        state = chat_state(doc, e["id"])
-        sub, ask = _row_text(state, s, _messages_of(doc, e["id"]))
+        msgs = _messages_of(doc, e["id"])
+        state = chat_state(doc, e["id"], msgs)
+        code = phase_of(s) if s else None
+        sub, ask = _row_text(state, code, s, msgs)
         rows.append({"id": e["id"], "title": e["title"], "updated": e["updated"],
-                     "state": state, "phase": phase_of(s) if s else None,
+                     "state": state, "phase": code,
                      "undo": _undo_of(doc, s, writes), "sub": sub, "ask": ask})
     running = sum(1 for (d, _), s in SESSIONS.items() if d == doc and s.busy and not s.slot_wait)
     return {"kind": "chats", "current": ix.current, "chats": rows, "pen": st, "running": running}
