@@ -2428,6 +2428,20 @@ def doc_of_agent(agent):
     return next((s.doc for s in SESSIONS.values() if s.agent == agent), None)
 
 
+def can_write(doc, agent):
+    """(True, None) when this agent may change a file, else (False, "ask" | "plan").
+    A chat is judged by its OWN session's mode as the running turn started it, wherever it execs.
+    Terminals, named agents and a chat with no session are not limited here."""
+    own = doc_of_agent(agent) if agent else None
+    s = SESSIONS.get((own, agent.split(":", 1)[1])) if own else None
+    if s is None:
+        return True, None
+    mode = s.turn_mode
+    if mode == "ask" or (mode == "plan" and not getattr(s, "plan_ok", False)):
+        return False, mode
+    return True, None
+
+
 def turn_on(doc, cid):
     """True while that chat runs a turn that may exec (not stopping, not deleted)."""
     s = SESSIONS.get((doc, cid))

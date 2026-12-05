@@ -12,6 +12,8 @@ code it started with, so new helpers won't exist until you do. If
 
 ### Added
 
+- **Ask and unapproved Plan chats can only read.** A non-`parallel` exec from a chat whose turn runs in `ask` mode, or in `plan` mode before the plan is approved, is refused with HTTP 403 `{ok: false, read_only: "ask"|"plan", error}` ("...it can only read. Use --parallel to read; ask the designer to switch to Edit to change the file."). Nothing runs and the pen is not touched. The chat's own mode applies on any file it targets, as the turn started it; terminals and `parallel` reads are never limited.
+
 - **A mode and a thinking level per chat.** `chats` rows carry `mode` (`edit`, `plan` or `ask`; a new chat takes the mode of the last used one) and `level` (`null`, `fast` or `deep`). Set them with the `chat-mode` socket message or `POST /chat/mode {doc, chat, mode?, level?}` (a bad value is a 400). `plan` and `ask` add a read-only sentence to the system prompt and restart Claude with `--resume`; `fast` runs Sonnet at low effort, `deep` Opus at high effort (Codex: its default model at low or high). `null` keeps the general settings. A change during a turn waits for the next one.
 
 - **Text typed while the bridge is away is held and sent on reconnect.** The composer's plain text (not an answer, a button or a photo) is kept by the plugin with a toast, and goes to the chat it was typed for once the bridge is back and that chat is loaded (from the list, to a new chat). The `history` event and `GET /chat` carry the current `phase`, so a chat opened while it waits for the pen shows who holds it; a `refused` event names the request it answers (`for`), and the chats list reaches the tabs at most every 250 ms during a burst of tool calls.

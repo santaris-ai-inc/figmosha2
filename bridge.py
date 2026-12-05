@@ -847,6 +847,10 @@ async def exec_handler(request: web.Request) -> web.Response:
     cid = agent.split(":", 1)[1] if keeps else None
     if keeps and not chat.turn_on(own_doc, cid):
         return _turn_over()
+    if is_chat:
+        ok, mode = chat.can_write(own_doc, agent)
+        if not ok:
+            return _read_only(mode)
     # Only a chat that keeps the pen has a place in line between tries; every other exec is one-shot.
     who = agent if keeps else "exec:" + uuid.uuid4().hex
     label = (chat.label_of(own_doc or (info.get("docSig") or ""), agent) if is_chat
@@ -937,6 +941,13 @@ async def exec_handler(request: web.Request) -> web.Response:
 def _turn_over():
     return web.json_response(
         {"ok": False, "error": "This chat's turn is over: nothing ran."}, status=409)
+
+
+def _read_only(mode):
+    """A chat in Ask mode, or in Plan before approval, tried to write: nothing ran, the pen is untouched."""
+    return web.json_response({"ok": False, "read_only": mode, "error": (
+        f"This chat is in {mode.capitalize()} mode: it can only read. Use --parallel to read; "
+        "ask the designer to switch to Edit to change the file.")}, status=403)
 
 
 async def _run_locked(request, key, agent, target_ws, conn_id, code, timeout,

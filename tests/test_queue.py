@@ -621,3 +621,162 @@ def test_terminal_that_wrote_tells_the_tabs_to_commit_undo():
             assert sum(1 for m in p.received if m.get("type") == "commit-undo") == n
         await c.close()
     run(go())
+
+
+# ─── modes: Ask and unapproved Plan only read ────────────────────────
+class _Mode:
+    """Stands in for a chat session: only the fields can_write reads."""
+    def __init__(self, mode, plan_ok=False):
+        self.turn_mode, self.plan_ok = mode, plan_ok
+
+    async def close(self):
+        pass
+
+
+@pytest.fixture
+def modes(monkeypatch):
+    monkeypatch.setattr(chat, "SESSIONS", {})
+    monkeypatch.setattr(chat, "on_pen", lambda key, state: None)    # no real sessions to tell
+
+    def put(agent, mode, doc="doc-a", plan_ok=False):
+        chat.SESSIONS[(doc, agent.split(":", 1)[1])] = _Mode(mode, plan_ok)
+    return put
+
+
+def test_ask_chat_cannot_write(modes):
+    async def go():
+        c = await make_client()
+        async with GatedPlugin(c) as p:
+            await hello(p, "A", "doc-a")
+            modes(CHAT1, "ask")
+            r = await post(c, code="write", agent=CHAT1)
+            body = await r.json()
+            assert r.status == 403 and body["ok"] is False and body["read_only"] == "ask"
+            assert body["error"] == ("This chat is in Ask mode: it can only read. Use --parallel to "
+                                     "read; ask the designer to switch to Edit to change the file.")
+            await settle()
+            assert p.seen_codes == [] and pen_of("doc-a").state()["holder"] is None
+            assert pen_of("doc-a").state()["queue"] == [] and not bridge.ACTIVE
+        await c.close()
+    run(go())
+
+
+def test_ask_chat_can_read_in_parallel(modes):
+    async def go():
+        c = await make_client()
+        async with GatedPlugin(c) as p:
+            await hello(p, "A", "doc-a")
+            modes(CHAT1, "ask")
+            job = asyncio.create_task(post(c, code="read", agent=CHAT1, parallel=True))
+            await until(lambda: len(p.held) == 1, what="read")
+            await p.release()
+            assert (await job).status == 200
+        await c.close()
+    run(go())
+
+
+def test_plan_chat_cannot_write_before_approval(modes):
+    async def go():
+        c = await make_client()
+        async with GatedPlugin(c) as p:
+            await hello(p, "A", "doc-a")
+            modes(CHAT1, "plan")
+            r = await post(c, code="write", agent=CHAT1)
+            body = await r.json()
+            assert r.status == 403 and body["read_only"] == "plan" and "Plan mode" in body["error"]
+            await settle()
+            assert p.seen_codes == [] and pen_of("doc-a").state()["holder"] is None
+            modes(CHAT1, "plan", plan_ok=True)              # approved: writes go through
+            job = asyncio.create_task(post(c, code="write", agent=CHAT1))
+            await until(lambda: len(p.held) == 1, what="approved write")
+            await p.release()
+            assert (await job).status == 200
+        await c.close()
+    run(go())
+
+
+def test_terminal_is_not_affected_by_chat_modes(modes):
+    async def go():
+        c = await make_client()
+        async with GatedPlugin(c) as p:
+            await hello(p, "A", "doc-a")
+            modes(CHAT1, "ask")
+            job = asyncio.create_task(post(c, code="t", agent="designer"))
+            await until(lambda: len(p.held) == 1, what="terminal exec")
+            await p.release()
+            assert (await job).status == 200
+        await c.close()
+    run(go())
+
+
+def test_ask_chat_cannot_write_another_file_either(modes):
+    async def go():
+        c = await make_client()
+        async with GatedPlugin(c) as a, GatedPlugin(c) as b:
+            await hello(a, "A", "doc-a")
+            await hello(b, "B", "doc-b")
+            modes(CHAT1, "ask")
+            r = await post(c, code="other", agent=CHAT1, target="B")
+            assert r.status == 403
+            await settle()
+            assert b.seen_codes == [] and pen_of("doc-b").state()["holder"] is None
+        await c.close()
+    run(go())
+
+
+def test_turn_over_is_answered_before_the_mode(modes):
+    async def go():
+        c = await make_client()
+        async with GatedPlugin(c) as p:
+            await hello(p, "A", "doc-a")
+            modes(CHAT1, "ask")
+            live_chat(CHAT1, on=False)
+            assert (await post(c, code="late", agent=CHAT1)).status == 409
+        await c.close()
+    run(go())
+
+
+def test_edit_to_ask_mid_turn_keeps_writing_and_the_pen_until_the_turn_ends(modes):
+    async def go():
+        c = await make_client()
+        async with GatedPlugin(c) as p:
+            await hello(p, "A", "doc-a")
+            modes(CHAT1, "edit")                            # turn_mode is fixed at the turn's start
+            job = asyncio.create_task(post(c, code="one", agent=CHAT1))
+            await until(lambda: len(p.held) == 1, what="first write")
+            await p.release()
+            assert (await job).status == 200
+            # the designer switches to Ask now: the session keeps the mode this turn started with
+            assert chat.can_write("doc-a", CHAT1) == (True, None)
+            job = asyncio.create_task(post(c, code="two", agent=CHAT1))
+            await until(lambda: len(p.held) == 1, what="second write")
+            await p.release()
+            assert (await job).status == 200
+            assert pen_of("doc-a").state()["holder"]["id"] == CHAT1     # kept until the turn ends
+            bridge.pen.get("doc:doc-a").release(CHAT1)
+            modes(CHAT1, "ask")                             # the next turn starts in Ask
+            r = await post(c, code="three", agent=CHAT1)
+            assert r.status == 403 and (await r.json())["read_only"] == "ask"
+            await settle()
+            assert p.seen_codes == ["one", "two"]
+        await c.close()
+    run(go())
+
+
+def test_ask_to_edit_mid_turn_still_refuses_until_the_next_turn(modes):
+    async def go():
+        c = await make_client()
+        async with GatedPlugin(c) as p:
+            await hello(p, "A", "doc-a")
+            modes(CHAT1, "ask")
+            assert (await post(c, code="one", agent=CHAT1)).status == 403
+            # switched to Edit during the turn: Session.turn_mode is unchanged, so still refused
+            assert (await post(c, code="two", agent=CHAT1)).status == 403
+            modes(CHAT1, "edit")                            # the next turn
+            job = asyncio.create_task(post(c, code="three", agent=CHAT1))
+            await until(lambda: len(p.held) == 1, what="write in the next turn")
+            await p.release()
+            assert (await job).status == 200
+            assert p.seen_codes == ["three"]
+        await c.close()
+    run(go())
