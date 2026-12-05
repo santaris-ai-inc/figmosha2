@@ -482,6 +482,30 @@ def test_parse_reply_takes_out_actions_and_questions():
     assert questions == ["Який шрифт?", "Скільки кольорів?"]
 
 
+def test_parse_reply_reads_options_after_the_question():
+    text = "```questions\nКолір? | Navy — на 9 з 12 кнопок | Sky | Обидва\nШрифт?\n```"
+    _, _, questions = chat.parse_reply(text)
+    assert questions[0] == {"q": "Колір?", "opts": [{"t": "Navy", "why": "на 9 з 12 кнопок"},
+                                                  {"t": "Sky", "why": ""}, {"t": "Обидва", "why": ""}]}
+    assert questions[1] == "Шрифт?"                  # a plain line stays the plain string
+
+
+@pytest.mark.parametrize("line", ["Колір? | Navy", "| a | b", "Колір? |  | ", "Колір?"])
+def test_a_question_without_two_options_stays_plain(line):
+    assert chat.parse_question(line) == line.strip()
+
+
+def test_options_are_capped_at_four():
+    q = chat.parse_question("Q? | a | b | c | d | e | f")
+    assert [o["t"] for o in q["opts"]] == ["a", "b", "c", "d"]
+
+
+def test_system_prompt_teaches_the_option_format():
+    assert "Question? | A | B" in chat.SYSTEM_PROMPT or " | " in chat.SYSTEM_PROMPT
+    _, _, qs = chat.parse_reply(chat.SYSTEM_PROMPT.split("for example:\n", 1)[1])
+    assert isinstance(qs[0], dict) and len(qs[0]["opts"]) >= 2   # the example in the prompt parses
+
+
 def test_parse_reply_without_blocks_keeps_text():
     assert chat.parse_reply("Просто текст\n```js\nreturn 1\n```") == \
         ("Просто текст\n```js\nreturn 1\n```", [], [])
@@ -3114,6 +3138,29 @@ def test_ask_matches_what_chat_send_answer_expects(chat_env):
     s = chat.session("dR2", r["id"])
     target = s.find(r["ask"]["msg"])
     assert target["questions"][r["ask"]["i"]] == r["ask"]["q"]
+
+
+def test_ask_opts_come_from_the_agents_explicit_options(chat_env):
+    q = chat.parse_question("Which blue? | Navy — used a lot | Sky | Both")
+    r = _row_with("dR4", [_msg(3, "claude", "?", questions=[q])])
+    assert r["sub"] == "Which blue?"
+    assert r["ask"] == {"msg": 3, "i": 0, "q": "Which blue?", "opts": ["Navy", "Sky"]}   # two at most, label only
+    r = _row_with("dR4", [_msg(3, "claude", "?", questions=["Which blue: navy or sky?"])])
+    assert r["ask"]["opts"] == ["navy", "sky"]       # an old plain question is still guessed at
+
+
+def test_answering_an_option_question_quotes_its_words(chat_env):
+    q = chat.parse_question("Which blue? | Navy | Sky")
+    r = _row_with("dR5", [_msg(4, "claude", "?", questions=[q])])
+    s = chat.session("dR5", r["id"])
+    body = {"text": "Navy", "chat": r["id"], "answer": {"msg": 4, "i": 0}}
+    async def go():
+        code, _ = await chat._send("dR5", body)
+        assert code == 200
+        mine = [m for m in s.messages if m["from"] == "me"][-1]
+        assert mine["answer"] == {"msg": 4, "i": 0}
+        assert "Which blue?" in mine["quote"]["text"] and "{" not in mine["quote"]["text"]
+    run(go())
 
 
 def test_ask_has_no_options_when_the_question_names_none_and_at_most_two(chat_env):

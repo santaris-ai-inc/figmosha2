@@ -111,7 +111,12 @@ first one recommended, as a fenced block:
 First option
 Second option
 ```
-Open questions you need answered go in a ```questions block, one per line.
+Open questions you need answered go in a ```questions block, one per line. When the answer is
+a choice, put two to four options after the question, separated by " | ", the one you recommend
+first, and a short reason after " — " if it helps, for example:
+```questions
+Which blue for the buttons? | Navy — used on 9 of 12 buttons | Sky | Keep both
+```
 A message may start with [Designer's view: ...]: the page and the selection when they
 sent it. "This", "here" and "it" mean that selection. It is a pointer, not a limit:
 read and change anything else in the file (variables, styles, components, other
@@ -306,16 +311,53 @@ def take_remember(text):
     return clean.strip(), [x[:300] for x in items[:MAX_REMEMBER]]
 
 
+MAX_OPTS, OPT_MAX = 4, 80
+OPT_PIPE_RE = re.compile(r"\s*\|\s*")
+
+
+def parse_question(line):
+    """One line of a ```questions block. `Question? | A | B | C` (two to four options, each
+    `text` or `text — reason`) becomes {"q", "opts": [{"t", "why"}]}; anything else stays the
+    plain string it was, so old histories and plain questions are unchanged."""
+    parts = [p.strip() for p in OPT_PIPE_RE.split(line.strip())]
+    q, raw = parts[0], [p for p in parts[1:] if p]
+    if not q or len(raw) < 2:
+        return line.strip()
+    opts = []
+    for o in raw[:MAX_OPTS]:
+        text, _, why = o.partition(" — ")
+        text = text.strip()[:OPT_MAX]
+        if text:
+            opts.append({"t": text, "why": why.strip()[:OPT_MAX * 2]})
+    return {"q": q, "opts": opts} if len(opts) >= 2 else line.strip()
+
+
+def question_text(q):
+    """The words of a stored question, whichever shape it has."""
+    return q.get("q", "") if isinstance(q, dict) else q if isinstance(q, str) else ""
+
+
+def question_opts(q):
+    """The explicit options of a stored question: [{"t", "why"}], or [] for a plain one."""
+    if not isinstance(q, dict) or not isinstance(q.get("opts"), list):
+        return []
+    return [o for o in q["opts"] if isinstance(o, dict) and isinstance(o.get("t"), str) and o["t"]]
+
+
 def parse_reply(text):
     """Take ```actions / ```questions blocks out of a reply.
 
-    Returns (clean_text, actions, questions). One item per line, at most 4 actions.
+    Returns (clean_text, actions, questions). One item per line, at most 4 actions. A question
+    line may name its options (parse_question).
     """
     actions, questions = [], []
 
     def take(m):
         items = [x.strip() for x in m.group(2).splitlines() if x.strip()]
-        (actions if m.group(1) == "actions" else questions).extend(items)
+        if m.group(1) == "actions":
+            actions.extend(items)
+        else:
+            questions.extend(parse_question(x) for x in items)
         return ""
 
     clean = BLOCK_RE.sub(take, text or "")
@@ -2064,7 +2106,7 @@ async def _send(doc, body):
         if 0 <= ans["i"] < len(qs):
             answer = {"msg": ans["msg"], "i": ans["i"]}
             quote = {"id": target["id"], "from": target["from"], **({"agent": target["agent"]} if target.get("agent") else {}),
-                     "text": s.t("question", n=ans["i"] + 1, q=qs[ans["i"]])}
+                     "text": s.t("question", n=ans["i"] + 1, q=question_text(qs[ans["i"]]))}
     if quote is None and isinstance(q_id, int) and not isinstance(q_id, bool):
         target = s.find(q_id)
         if target:
@@ -2247,11 +2289,14 @@ def _row_text(state, code, s, messages):
     """(sub, ask) of a row. Both come from the messages the chat already holds (live or cached)."""
     if state == "needs_you":
         m = _last_claude(messages)
-        qs = [q for q in (m.get("questions") or []) if isinstance(q, str) and q.strip()] if m else []
+        qs = [q for q in (m.get("questions") or []) if question_text(q).strip()] if m else []
         if qs:
-            i = next(i for i, q in enumerate(m["questions"]) if isinstance(q, str) and q.strip())
-            q = m["questions"][i]
-            return _line(q), {"msg": m["id"], "i": i, "q": q, "opts": _opts_of(q)}
+            i = next(i for i, q in enumerate(m["questions"]) if question_text(q).strip())
+            raw = m["questions"][i]
+            q = question_text(raw)
+            # The agent's own options first (2 shown); only an old plain question is guessed at.
+            opts = [o["t"] for o in question_opts(raw)[:2]] or _opts_of(q)
+            return _line(q), {"msg": m["id"], "i": i, "q": q, "opts": opts}
         done = m.get("remembered") if m and isinstance(m.get("remembered"), dict) else {}
         fresh = [f for i, f in enumerate(m.get("remember") or []) if str(i) not in done] if m else []
         return _line(fresh[0] if fresh and isinstance(fresh[0], str) else (m or {}).get("text")), None
