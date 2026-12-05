@@ -230,9 +230,24 @@ other pages).
 ## Error states
 
 Every state has a test. The chat never stays busy, and every message to the
-user is Ukrainian. Python tests are in `tests/test_chat_errors.py` unless a file
+user is in the chat's language (`uk`, `en` or `vi`; the Ukrainian texts are quoted below).
+Python tests are in `tests/test_chat_errors.py` unless a file
 is named; UI tests are checks in `tests/chat_dom.test.js` (function
-`errorStates` unless named) and `tests/chat_ui.test.js`.
+`errorStates` unless named), `tests/chats_dom.test.js` (the v4 screens) and `tests/chat_ui.test.js`.
+
+In v4 an error message is drawn by its `kind` (set by the bridge, with `until` for a limit and the
+exit code and log for a crash). A turn that ends in error also shows a step row `[error]`; the
+chat row in the list is `error` and the `chats` row carries `err: {kind, until}`.
+
+| Kind | In the thread | On the list and the mini bar |
+|---|---|---|
+| usage limit | red band with the reset time and a Continue chip | red band: chats waiting in the queue will not run |
+| crash | note with the exit code, a folded log and Run again; what was already written stays | the chat is in the error group |
+| not logged in | note with `$ claude /login` and Send again | the chat is in the error group |
+| lost session | gray note, a new session was opened | nothing |
+| bridge lost mid-turn | the live line becomes `connection lost · localhost:8787 [retry in 2s]` and a band; the turn goes on at the bridge and the missing steps come back on reconnect | red band, rows dimmed, mini bar `bridge not answering` |
+
+The rows below are the cases and their tests.
 
 | State | What the user sees | Test |
 |---|---|---|
@@ -278,7 +293,7 @@ is named; UI tests are checks in `tests/chat_dom.test.js` (function
 | Two plugin windows on one file | both see the same chat | `test_chat.py::test_same_file_in_two_tabs_both_see_the_chat` |
 | Events of another file | ignored | `loadAndModes` |
 | clientStorage off in Figma | the plugin opens as the bar; the chat icon still works | `chat_ui.test.js` modeTests (storage off) |
-| Error note in the chat | red system row, no quote button | `errorStates` |
+| Error note in the chat | system row drawn by its kind (see above), no quote button | `errorStates`, `errorNotes` (`chats_dom.test.js`) |
 
 Not covered on purpose: a turn has no timeout (the user stops it); a refused
 send puts the text back but not the photos; one stdout line over 64 MB is
@@ -374,6 +389,91 @@ Activity is kept only while busy (last 30) and cleared when the turn ends.
 
 ## Plugin window
 
+The chat window has two screens, the list and the thread, and a mini bar when the plugin is
+collapsed. The design is v4 (spec: docs/superpowers/specs/2026-12-03-chat-management-design.md;
+its screen codes L, T and N are used below).
+
+**The list** (`#gList`) is the board of the file's chats. It opens first, and a plugin closed on
+a thread reopens that thread when it was left less than 10 minutes ago. Chats are grouped by what
+the designer must do: needs you, error, working, waiting for a slot, done, earlier. A row has a
+state glyph, the title, a mono sub line and the time. The first chat that needs the designer
+shows its question under the row with two numbered answers (click, or key 1/2). A pen holder
+that is not a chat of the file (a terminal agent) is a `terminal` line at the top of Working.
+The composer at the bottom starts a new chat with what is typed. The `⋯` menu of a row has
+Rename (in place) and Delete.
+
+The L states in plain words:
+
+| Code | When | What shows |
+|---|---|---|
+| L1 | normal | the groups above |
+| L2 | the list is loading (over 200 ms) | six skeleton rows; the composer works at once |
+| L3 | the file has no chats | "What to do with this file?", one chip per project workflow |
+| L4 | the search finds nothing | the none text and two actions: search inside the chats opened this session, new chat with the typed text |
+| L5 | the bridge is lost | red band, running rows dimmed, the composer keeps the text and sends after reconnect |
+| L6 | 3 chats already run | gray band; the next chat waits for a slot |
+| L7 | a terminal holds the pen | the terminal line |
+| L8 | 6 chats or more | search (`⌘K`), the error group above done, older chats folded into "... N more" |
+| L9 | old plugin build | purple band, nothing blocked |
+
+**The thread** shows one chat. The header has the back button (with a dot when another chat needs
+the designer), the title (click to rename in place), a mono status line (`working · holds the
+pen`, `waits for the pen`, `needs you`...) and a small menu (Rename, Delete chat). Each turn is a
+group: the message of the designer, the step rows (a turn older than the newest folds into "N
+steps" from 4 steps), the reply as plain text, and a footer with the turn's own time. The live
+line under the thread follows the phase: starting, thinking (shimmer), tool (spinner and the
+activity text), writing (the reply streams in with a cursor), waiting for the pen (with a See link
+to the chat that holds it), stopping, and a warning once the phase is much longer than usual.
+
+The T states follow `phase` and the end of the turn:
+
+| Code | State | What shows |
+|---|---|---|
+| T1-T4 | starting, thinking, tool, writing | the live line |
+| T5, T6 | waiting for the pen, holding it | the pen line, then step rows for the writes |
+| T7 | a message sent while a turn runs | a queued chip above the composer until the agent takes it; `⌘Enter` stops and sends it |
+| T8, T9 | stopping, a long run | a spinner until the process ends; an orange clock and a key hint |
+| T10 | done | the step rows, the reply, the turn footer, Continue and the note `⌘Z undoes this whole turn` |
+| T11 | done, another chat edited later | the note names that chat: `⌘Z` undoes its edits first |
+| T12 | stopped | `Stopped after N steps`, Continue |
+
+There is no Undo button: the plugin API has no undo command, only `figma.commitUndo()`, which
+closes one undo step. So the plugin says what `⌘Z` will undo, and the designer presses it in Figma.
+After a turn that held the pen the bridge sends `commit-undo`, so one `⌘Z` takes back the whole turn.
+
+**Questions (N1, N2).** The agent writes a question with its options in the `questions` block, one
+line each: `Question? | A | B — reason | C` (two to four options, the recommended one first, an
+optional reason after ` — `). `chat.py` stores a question as a plain string unless options were
+given, then as `{q, opts: [{t, why}]}`. The card says who asks (`Claude asks · 1/3`), numbers the
+options (keys 1-4; `Esc` lets Claude choose) and stays as a record once answered. Other cards:
+remember this rule (N3) and trust the file's instructions (N4), each with two buttons.
+
+**The peek (N5, N6).** While a thread is open, another chat that needs the designer floats above
+the composer: its title, the question, the numbered options and Open. Keys 1 and 2 answer it
+without leaving the thread; the answered peek folds into one line for four seconds.
+
+**Delete needs two clicks.** Delete (in the row menu or the thread menu) turns into `Really
+delete?` in place; a second click deletes, anything else puts it back. There is no modal. A chat
+deleted in another window sends an open thread back to the list.
+
+**The composer** is a pill: `+` (selection, photo, workflows, project context), the box, a mode
+button (disabled for now) and a round send button that turns into Stop while the agent works. A
+key hint line under it follows the phase: idle `Enter send`, busy `Enter queue · Esc Esc stop`,
+asking `1-4 pick · Enter send · Esc skip`. `Esc Esc` stops a turn, `⌘Enter` stops and sends. The
+idle hint has no `⇧Tab` and no `@ layer` yet, since neither exists.
+
+**The mini bar** is the collapsed plugin, 220x28: `Figmosha`, one glyph and one line, by priority:
+a chat needs you, an error, chats working, chats done, then `ready`, `connecting`, `re-run the
+plugin` or `bridge not answering`. A click opens the chat that needs the designer; the list when
+several do; otherwise the chat opened last.
+
+**`figma.notify`.** When a chat becomes done, needs you or fails while the plugin is the mini
+bar, the UI sends `{type: "notify", chat, text}` and code.js raises one `figma.notify` (4 s, an
+Open button, text cut to 120 characters). Open switches to the chat window and sends the UI
+`{type: "open-chat", chat}`. The UI decides when, once per state change of a chat.
+
+Fonts: Geist and Geist Mono are served by the bridge at `GET /fonts/{name}`.
+
 Settings page layout: a plain list of rows on the page, no cards. Each row (`.srow`) has the
 label (`h3`) on the left and a native `<select>` on the right (at most 60% of the row). Visible rows
 are split by a 1px `--line` divider; a hidden row adds none. Every setting is a dropdown.
@@ -388,8 +488,8 @@ Codex the slash popup shows only `/clear`.
 
 Two states, switched by the chat icon:
 
-- bar: 220x28, the plugin strip: neutral, the state is only in the colored status icon `#icon` (class `st-ok|st-busy|st-err|st-update|st-conn`, title and aria-label in words); buttons on the right live in `#barActions`
-- chat: 380x560 by default, resizable by its edges (see Window size), the board chat design
+- bar: 220x28, the mini bar described above; the state is also in the colored status icon `#icon` (class `st-ok|st-busy|st-err|st-update|st-conn`, title and aria-label in words); buttons on the right live in `#barActions`
+- chat: 380x560 by default, resizable by its edges (see Window size); the list and the thread
 
 `code.js` remembers the state in `figma.clientStorage` key `figmosha-ui-mode`
 and restores it on start. The UI asks with `{type: "ui-mode", mode}`; code.js
@@ -523,12 +623,16 @@ when it closes, so the draft and the photos stay. The field has the focus. All i
 
 ### Empty chat
 
-A chat with no messages and no stream shows the same card as the welcome
+Two places can be empty. A file with no chats shows on the list "What to do with this file?"
+(L3), the composer right under it and one chip per project workflow; a chip asks for a new chat
+and sends its slash command to it when it opens. With chats there are no chips.
+
+A thread with no messages and no stream shows the same card as the welcome
 screen in `#cMsgs .hint.wempty`: the illustration, the title, the intro line
 and the feature rows (`welcomeBody()` in `ui.html`). It has no composer and no
 `welcomeH` id; the composer stays in its normal place. The art pattern id is
 `wDotsE`, so it never doubles the id of the open welcome screen. The card shows
-for a new file after the welcome screen closes and for any file whose history
+for a new chat after the welcome screen closes and for any chat whose history
 is empty (a cleared chat too). The first message or stream replaces it.
 
 ### Onboarding

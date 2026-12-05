@@ -134,9 +134,9 @@ Kết thúc lượt:
 
 | Kết thúc | Hiện | Màn |
 |---|---|---|
-| Xong | Dòng ✓ Sửa … +48, một câu kết, danh sách đánh số, thẻ thay đổi (6.4). Chân lượt `[lượt: 1m12 · 48 thay đổi]`. Chip "Xem thay đổi 48" và "Hoàn tác ⌘Z" | T10 |
+| Xong | Dòng ✓ Sửa … +48, một câu kết, danh sách đánh số, thẻ thay đổi (6.4). Chân lượt `[lượt: 1m12 · 48 thay đổi]`. Chip "Xem thay đổi 48" và ghi chú "⌘Z hoàn tác cả lượt này" (không có nút Hoàn tác, xem ghi chú dưới bảng) | T10 |
 | Xong, chat khác sửa sau | Thêm ghi chú cam: "Audit autolayout đã sửa sau lượt này · ⌘Z sẽ hoàn tác của chat đó trước" | T11 |
-| Đã dừng | ■ Đã dừng sau 3 bước · 12 layer đã đổi `[dừng]`. Chip "Làm tiếp" và "Hoàn tác 12" | T12 |
+| Đã dừng | ■ Đã dừng sau 3 bước · 12 layer đã đổi `[dừng]`. Chip "Làm tiếp" và ghi chú "⌘Z hoàn tác cả lượt này" | T12 |
 | Lỗi | ✕ Dừng … `[lỗi]` và một ghi chú (6.3) | N8–N12 |
 
 ### 4.3 Cây bút (theo file)
@@ -267,6 +267,7 @@ Từ trên xuống:
 
 Một dòng agent gồm ký hiệu mono, tên (một dòng, cắt …), dòng phụ mono và thời gian bên phải
 (`now`, `3m`, `10:24`, `Hôm qua`). Di chuột hiện ⋯: Đổi tên, Đổi chế độ, Xoá.
+Quyết định khi làm: Xoá phải bấm hai lần (nút đổi thành "Xoá thật?" ngay tại chỗ, không có hộp thoại); Đổi chế độ chưa có vì chế độ chưa làm.
 
 Chat cần bạn đứng đầu tiên và mở sẵn câu hỏi, kèm hai phương án đánh số. Bấm 1/2 để trả lời ngay,
 Enter để mở chat.
@@ -299,14 +300,16 @@ Enter để mở chat.
   - Gồm tên chat, câu hỏi, phương án đánh số và nút "Mở".
   - Trả lời bằng 1/2 tại chỗ, chat đang xem không bị ngắt.
   - Trả lời xong thu thành một dòng "✓ Kiểm tra màu token · đã trả lời · chờ bút thứ 1" trong 4 giây rồi tắt (N6).
-- **Chip trên ô nhập**: hành động nhanh sau lượt (Xem thay đổi, Hoàn tác, Làm tiếp, Chạy lại lượt, Gửi lại)
+- **Chip trên ô nhập**: hành động nhanh sau lượt (Xem thay đổi, Làm tiếp, Chạy lại lượt, Gửi lại)
   và chip vùng chọn "3 layer đã chọn".
+  Không có chip Hoàn tác: sau lượt có ghi chú "⌘Z hoàn tác cả lượt này" (4.2). Lý do: plugin API không có lệnh
+  hoàn tác, chỉ có `figma.commitUndo()` để chốt một bước undo, nên plugin chỉ nói ⌘Z sẽ làm gì, người dùng tự bấm trong Figma.
 - **Ô nhập**:
   - Placeholder theo pha: "Giao việc cho Claude…", "Nhắn thêm…", "Hoặc gõ câu trả lời…",
     "Góp ý cho kế hoạch…", "Gõ trước, gửi khi nối lại…", "Hạn mức mở lại lúc 14:00…".
   - Nút gửi thành ■ Dừng khi đang chạy, thành vòng quay khi đang dừng.
 - **Dòng gợi ý phím** (mono) dưới ô nhập, đổi theo pha:
-  - rảnh: "Enter gửi · ⇧Tab đổi chế độ · @ layer";
+  - rảnh: "Enter gửi" (khi nào có ⇧Tab đổi chế độ và @ layer thì mới thêm vào dòng này; hiện chưa có hai thứ đó);
   - đang chạy: "Enter xếp tin · Esc Esc dừng";
   - đang hỏi: "1–4 chọn · Enter gửi · Esc bỏ qua".
 - **Nhắn thêm khi đang chạy**: Enter xếp tin, không ngắt lượt. Tin xếp hiện trên ô nhập với ↳ (bấm để
@@ -333,7 +336,7 @@ Enter để mở chat.
 - **Chat Hỏi lỡ sửa file**:
   - Nhận biết: plugin bắt `documentchange` trong lúc exec của chat đó chạy.
   - Xử lý: dừng lượt và hiện dòng ✕ "chế độ Hỏi không được sửa file".
-  - Ghi chú đỏ nói đúng thay đổi đó, kèm hai nút: [Cho phép sửa] (đổi sang Sửa, xin bút) và [Hoàn tác] (N7).
+  - Ghi chú đỏ nói đúng thay đổi đó, kèm nút [Cho phép sửa] (đổi sang Sửa, xin bút) và một dòng hướng dẫn ⌘Z (N7): "⌘Z hoàn tác thay đổi đó". Không có nút [Hoàn tác] vì plugin API không có lệnh hoàn tác.
 - **Nút "+"** (M6) mở menu đính kèm: layer đang chọn (có số đếm), ảnh vùng chọn, workflow (`/`), project
   context (số quy tắc). Gõ `@` để chọn layer theo tên.
 
@@ -346,6 +349,8 @@ Viền cam khi chưa trả lời. Trả lời xong giữ lại làm bản ghi v�
 - **Câu hỏi** (`g / Question`, từ `qs` hiện có) (N1, N2):
   - Dòng đầu "◷ Claude hỏi · 1/3".
   - Phương án đánh số; phương án đầu có lý do, ví dụ "đang dùng ở 9/12 nút". Phương án cuối là "Trả lời khác…".
+  Quyết định khi làm: agent đặt tên phương án ngay trong khối `questions`, mỗi dòng `Câu hỏi? | A | B — lý do | C`
+  (2 đến 4 phương án, phương án nên chọn đứng đầu, lý do sau " — " là tuỳ chọn). Câu hỏi không có phương án vẫn là chuỗi thường.
   - Phím: 1–4 chọn, Enter gửi, Esc để Claude tự chọn.
 - **Nhớ cho project?** (`g / Confirm remember`, từ Remember hiện có): hiện câu quy tắc sẽ lưu vào project
   context (docs/PROJECT.md). Hai nút: [Nhớ] [Chỉ lần này] (N3).

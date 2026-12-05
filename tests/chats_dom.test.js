@@ -570,6 +570,24 @@ async function reducedMotion() {
   check("reduced motion: the spinner is a static dot too", [txt(p.$("#cLead")), p.$$("#cLead .spin").length], ["·", 0]);
 }
 
+async function darkMode() {
+  const p = await open();
+  const css = p.$$("style").map((e) => e.textContent).join("\n");
+  const block = (sel) => { const at = css.indexOf(sel + " {"); return at < 0 ? "" : css.slice(at, css.indexOf("}", at)); };
+  const primary = (b) => (b.match(/--primary:\s*([^;\s]+)/) || [])[1];
+  const light = primary(block(":root")), dark = primary(block(":root.dark"));
+  truthy("both themes define --primary", light && dark);
+  truthy("the dark theme gives --primary another value", light !== dark);
+  const lum = (hex) => { const n = parseInt(hex.replace("#", ""), 16); return ((n >> 16) & 255) * 0.3 + ((n >> 8) & 255) * 0.59 + (n & 255) * 0.11; };
+  truthy("a dark primary is lighter than the light theme's", lum(dark) > lum(light));
+  p.pm({ type: "settings", scale: 1, theme: "dark", lang: "en" });
+  await wait();
+  check("theme dark sets the dark class on the page", p.d.documentElement.classList.contains("dark"), true);
+  p.pm({ type: "settings", scale: 1, theme: "light", lang: "en" });
+  await wait();
+  check("theme light takes it off", p.d.documentElement.classList.contains("dark"), false);
+}
+
 async function turnRecords() {
   const steps = [{ k: "thought", text: "Reading the frames", ms: 2000 }, { k: "done", text: "Moved 3 frames", ms: 5000 }];
   let p = await thread({ messages: [me(1, "go"), cl(2, "All moved"), turnRec(3, steps, 72000)] });
@@ -1307,7 +1325,7 @@ async function outside() {
 
 (async () => {
   for (const [name, fn] of [["startup", startup], ["navigation", navigation], ["listEvents", listEvents], ["search", search],
-                            ["explicitChat", explicitChat], ["newChat", newChat], ["sendsFromOutside", sendsFromOutside], ["firstRun", firstRun], ["doubleNew", doubleNew], ["listNormal", listNormal], ["holdingAndQueue", holdingAndQueue], ["terminalHolder", terminalHolder], ["skeleton", skeleton], ["emptyAndChips", emptyAndChips], ["findIt", findIt], ["bands", bands], ["foldEarlier", foldEarlier], ["hostileTitle", hostileTitle], ["composerDispatch", composerDispatch], ["restoreOnlyOnTheList", restoreOnlyOnTheList], ["answerKeyHandler", answerKeyHandler], ["liveLine", liveLine], ["reducedMotion", reducedMotion], ["turnRecords", turnRecords], ["doneFooter", doneFooter], ["headerAndMenu", headerAndMenu], ["deletedElsewhere", deletedElsewhere], ["confirmDelete", confirmDelete], ["hostileThread", hostileThread], ["sharedTick", sharedTick], ["foldedMinors", foldedMinors], ["pillComposer", pillComposer], ["questionCards", questionCards], ["confirmCards", confirmCards], ["peekOfAnotherChat", peekOfAnotherChat], ["escEscAndQueued", escEscAndQueued], ["rowMenu", rowMenu], ["startingTimerNeedsASince", startingTimerNeedsASince], ["fixRound1", fixRound1], ["errorNotes", errorNotes], ["lostBridgeMidTurn", lostBridgeMidTurn], ["miniBar", miniBar], ["navBeforeBoot", navBeforeBoot], ["notifyEvents", notifyEvents], ["taskSixMinors", taskSixMinors], ["outside", outside]]) {
+                            ["explicitChat", explicitChat], ["newChat", newChat], ["sendsFromOutside", sendsFromOutside], ["firstRun", firstRun], ["doubleNew", doubleNew], ["listNormal", listNormal], ["holdingAndQueue", holdingAndQueue], ["terminalHolder", terminalHolder], ["skeleton", skeleton], ["emptyAndChips", emptyAndChips], ["findIt", findIt], ["bands", bands], ["foldEarlier", foldEarlier], ["hostileTitle", hostileTitle], ["composerDispatch", composerDispatch], ["restoreOnlyOnTheList", restoreOnlyOnTheList], ["answerKeyHandler", answerKeyHandler], ["liveLine", liveLine], ["reducedMotion", reducedMotion], ["darkMode", darkMode], ["turnRecords", turnRecords], ["doneFooter", doneFooter], ["headerAndMenu", headerAndMenu], ["deletedElsewhere", deletedElsewhere], ["confirmDelete", confirmDelete], ["hostileThread", hostileThread], ["sharedTick", sharedTick], ["foldedMinors", foldedMinors], ["pillComposer", pillComposer], ["questionCards", questionCards], ["confirmCards", confirmCards], ["peekOfAnotherChat", peekOfAnotherChat], ["escEscAndQueued", escEscAndQueued], ["rowMenu", rowMenu], ["startingTimerNeedsASince", startingTimerNeedsASince], ["fixRound1", fixRound1], ["errorNotes", errorNotes], ["lostBridgeMidTurn", lostBridgeMidTurn], ["miniBar", miniBar], ["navBeforeBoot", navBeforeBoot], ["notifyEvents", notifyEvents], ["taskSixMinors", taskSixMinors], ["outside", outside]]) {
     console.log("\n" + name);
     try { await fn(); } catch (e) { failed++; console.log(" FAIL " + name + " threw: " + (e && e.stack || e)); }
   }

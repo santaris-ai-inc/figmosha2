@@ -45,6 +45,9 @@ code it started with, so new helpers won't exist until you do. If
 
 ### Changed
 
+- **Chat UI v4.** The plugin chat has the v4 look: two screens (the list and the thread), a pill
+  composer, step rows, the new mini bar, Geist and Geist Mono, light and dark. There is no Undo button
+  (the plugin API has no undo command): the thread says what `⌘Z` will undo.
 - **The history moves to `history/<doc>/`**, one folder per file with an index and one file per
   chat. The old single history is migrated once and is never dropped.
 
