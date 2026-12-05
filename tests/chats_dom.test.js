@@ -1608,6 +1608,10 @@ async function askModeAndRoWrote() {
   check("it asks for the edit mode", p.last("chat-mode"), { type: "chat-mode", chat: A, mode: "edit" });
   p.lastRow({ mode: "edit", state: "idle" });
   check("once the chat is back in edit mode the button is gone", p.$("[data-act=allow-edit]"), null);
+  const ro = (id, n) => ({ id, from: "system", text: "raw", t: 1, kind: "read_only_wrote", n, mode: "ask" });
+  p = await thread({ messages: [me(1, "look"), ro(2, 4), me(3, "again"), ro(4, 2)] });
+  p.lastRow({ mode: "ask", state: "error" });
+  check("Allow editing shows only on the newest read_only_wrote note", [p.$$("[data-act=allow-edit]").length, p.$$("#cMsgs .gnote.err").length, !!p.$$(".mrow[data-mid='4'] [data-act=allow-edit]").length], [1, 2, true]);
   check("no script errors", p.errors, []);
 }
 
@@ -1619,6 +1623,11 @@ async function changesCard() {
   p.lastRow({ mode: "edit", state: "idle" });
   check("six pairs, the rest are counted", [p.$$(".chg-pair").length, p.$$(".chg-pair, .chg-line").length], [6, 6]);
   check("a rename pair shows the old line then the new one", [txt(p.$(".chg-pair .chg-old")), txt(p.$(".chg-pair .chg-new"))], ["Old/1", "New/1"]);
+  p = await thread({ messages: [me(1, "go"), cl(2, "done"), withCh({ n: 2, items: [{ id: "9:1", kind: "rename", from: null, to: "Fresh/Name" }, { id: "9:2", kind: "rename", from: "A/old", to: "A/new" }], page_only: true })] });
+  p.lastRow({ mode: "edit", state: "idle" });
+  check("a rename whose old name is unknown draws the new name alone, no empty old line", [p.$$(".chg-pair").length, p.$$(".chg-old").map(txt), p.$$(".chg-new").map(txt), p.$$(".chg-line").map(txt).some((x) => x.includes("Fresh/Name"))], [1, ["A/old"], ["A/new"], true]);
+  p = await thread({ messages: [me(1, "go"), cl(2, "done"), withCh({ n: 9, items, page_only: true })] });
+  p.lastRow({ mode: "edit", state: "idle" });
   check("… M more is n minus what is shown", txt(p.$(".chg-more")).includes(p.tr("chg_more", { n: 3 })), true);
   check("the title has the true count and +a -b over the stored items", txt(p.$(".chg-head")).includes(p.tr("chg_layers", { n: 9 })) && txt(p.$(".chg-head")).includes("+1") && txt(p.$(".chg-head")).includes("−1"), true);
   check("the edit step says Edit, its summary and +N", [txt(p.$$("#cMsgs .gstep .gst")[1]), txt(p.$$("#cMsgs .gstep .gw")[1])], [p.tr("step_edit") + " Header/*", "+9"]);

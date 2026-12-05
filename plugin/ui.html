@@ -2696,6 +2696,7 @@ function remHtml(m) {
 // A system message by its error kind (spec 7.2). The turn record above it already drew the ✕ step.
 // Gray is not an error; red is. Only the kinds with their own note come here; any other is the red bubble.
 const openLogs = new Set();   // ids of died notes whose log is open
+const newestRoWrote = () => { const x = [...(chat.messages || [])].reverse().find((y) => y.kind === "read_only_wrote"); return x ? x.id : null; };
 function sysNote(m) {
   const gray = (x) => `<div class="gnote">${x}</div>`;
   if (m.kind === "rate_limit") return gray(C.esc(t("note_kept")));
@@ -2704,7 +2705,7 @@ function sysNote(m) {
     const mode = t(m.mode === "plan" ? "mode_plan" : "mode_ask"), r = view === "thread" ? openRow() : null;
     return stepHtml(ChatsCore.stepLine({ k: "error", text: t("ro_step", { mode }), ms: 0 }, t, 0))
       + `<div class="gnote err">${C.esc(t("ro_note", { mode, n: m.n | 0 }))}</div>`
-      + (r && modeOf(r) !== "edit" ? `<button type="button" class="nbtn" data-act="allow-edit">${C.esc(t("ro_allow"))}</button>` : "");
+      + (r && modeOf(r) !== "edit" && newestRoWrote() === m.id ? `<button type="button" class="nbtn" data-act="allow-edit">${C.esc(t("ro_allow"))}</button>` : "");
   }
   if (m.kind === "authentication_failed") return gray(C.esc(t("note_auth")) + `<pre class="gcmd">$ claude /login</pre>`);
   if (m.kind !== "died") return "";
@@ -2826,7 +2827,7 @@ function changesHtml(m) {
   const count = (k) => items.filter((x) => x.kind === k).length;
   const page = ctxNow && ctxNow.page && ctxNow.page.name;
   const name = (x) => C.esc(String((x.kind === "delete" ? x.from : x.to) || x.from || x.to || x.id || ""));
-  const rows = shown.map((x) => x.kind === "rename"
+  const rows = shown.map((x) => x.kind === "rename" && x.from != null   // an unknown old name (the cache was cleared): one line
     ? `<div class="chg-pair"><div class="chg-old">${C.esc(String(x.from == null ? "" : x.from))}</div><div class="chg-new">${C.esc(String(x.to == null ? "" : x.to))}</div></div>`
     : `<div class="chg-line"><span class="chg-k" aria-hidden="true">${x.kind === "create" ? "+" : x.kind === "delete" ? "−" : "~"}</span>${name(x)}</div>`).join("");
   const more = ch.n - shown.length;
