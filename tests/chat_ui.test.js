@@ -797,11 +797,25 @@ function chatsCoreTests() {
         ["warn", "err", "text", "ok", "muted"]);
   check("headStatus: text from I18N keys", K.headStatus(c("x", "holding"), tr).text, tr("hs_holding"));
 
+  // the time column: one function, `now` comes in
+  const now = new Date(2026, 11, 5, 12, 0, 0).getTime(), fmt = { hhmm: () => "HH:MM", date: () => "DATE" };
+  const ago = (secs) => K.ago(Math.floor(now / 1000) - secs, now, tr, fmt);
+  check("ago: under a minute is now, a clock ahead of ours too", [ago(30), ago(-500)], [tr("t_now"), tr("t_now")]);
+  check("ago: minutes, then hours of today", [ago(180), ago(7200), ago(5 * 3600)], ["3m", "2h", "5h"]);
+  check("ago: earlier today is the clock time", ago(6 * 3600), "HH:MM");
+  check("ago: yesterday, then a date", [ago(13 * 3600), ago(40 * 3600)], [tr("t_yesterday"), "DATE"]);
+  check("ago: no time at all is empty", K.ago(0, now, tr, fmt), "");
+
+  // the holding bar: 10 cells by the step, only when the step is known
+  check("bar: filled cells follow the step", [K.bar({ i: 3, n: 10 }), K.bar({ i: 1, n: 4 }), K.bar({ i: 4, n: 4 })], ["▰▰▰▱▱▱▱▱▱▱", "▰▰▱▱▱▱▱▱▱▱", "▰▰▰▰▰▰▰▰▰▰"]);
+  check("bar: no step, bad step: nothing", [K.bar(null), K.bar({}), K.bar({ i: 1, n: 0 })], ["", "", ""]);
+
   // every new text exists in all three languages
   const I = loadI18N();
   truthy("I18N is readable from ui.html", I);
   if (I) {
     const keys = ["sum_chats", "sum_working", "sum_needs", "mini_needs", "mini_err", "mini_work", "mini_done", "mini_ready", "mini_connecting", "mini_outdated", "mini_offline", "step_done", "step_error", "step_stopped", "long_suffix",
+                  "t_now", "t_yesterday", "sub_holding", "sub_queue", "sub_offline", "sub_terminal", "gl_more", "gl_actions", "gl_search_text", "gl_assign", "band_off", "band_retry", "band_full", "band_outdated", "ph_starting", "ph_tool", "ph_pen_wait", "ph_pen_held",
                   "hs_needs_you", "hs_error", "hs_holding", "hs_running", "hs_queued_pen", "hs_queued_slot", "hs_done_unseen", "hs_stopped", "hs_idle"];
     for (const lang of ["uk", "en", "vi"]) check(`I18N ${lang} has the ChatsCore texts`, keys.filter((k) => typeof I[lang][k] !== "string"), []);
   }

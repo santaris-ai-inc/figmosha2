@@ -33,8 +33,10 @@ const truthy = (label, v) => check(label, !!v, true);
 const wait = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 
 // The harness is the one of chat_dom.test.js, cut down (no cross imports, one file per area).
-async function open({ chats = [row(A), row(B)], last, mode = "chat", lastFirst = false } = {}) {
-  const sent = [], posted = [], sockets = [], errors = [];
+// fake: timers of 150 ms or more are held (p.fire(ms) runs them) and Date.now is a clock the test moves (p.advance).
+const NOW = new Date(2026, 11, 5, 12, 0, 0).getTime();
+async function open({ chats = [row(A), row(B)], last, mode = "chat", lastFirst = false, fake = false } = {}) {
+  const sent = [], posted = [], sockets = [], errors = [], held = [], clock = { t: NOW };
   const vc = new VirtualConsole();
   vc.on("jsdomError", (e) => errors.push(e.message));
   const dom = new JSDOM(HTML, {
@@ -49,6 +51,12 @@ async function open({ chats = [row(A), row(B)], last, mode = "chat", lastFirst =
       w.parent.postMessage = (m) => posted.push(m.pluginMessage);
       w.ResizeObserver = class { observe() {} };
       w.Element.prototype.scrollIntoView = function () {};
+      if (fake) {
+        const real = w.setTimeout.bind(w), realClear = w.clearTimeout.bind(w);
+        w.setTimeout = (fn, ms, ...a) => { if (ms >= 150) { held.push({ fn, ms, a }); return -held.length; } return real(fn, ms, ...a); };
+        w.clearTimeout = (id) => { if (id < 0) held[-id - 1] = null; else realClear(id); };
+        w.Date.now = () => clock.t;
+      }
     },
   });
   const w = dom.window, d = w.document;
@@ -57,7 +65,10 @@ async function open({ chats = [row(A), row(B)], last, mode = "chat", lastFirst =
   const ws = () => sockets[sockets.length - 1];
   const push = (event, chat) => ws().onmessage({ data: JSON.stringify({ type: "chat", doc: DOC, chat, event }) });
   const p = {
-    w, d, sent, posted, errors, push, pm, ws,
+    w, d, sent, posted, errors, push, pm, ws, sockets,
+    now: () => clock.t, advance: (ms) => { clock.t += ms; },
+    fire(ms) { held.filter((h) => h && h.ms === ms).forEach((h) => { held[held.indexOf(h)] = null; h.fn(...h.a); }); },
+    key(k, o = {}, target = d.body) { target.dispatchEvent(new w.KeyboardEvent("keydown", Object.assign({ key: k, bubbles: true, cancelable: true }, o))); },
     $: (s) => d.querySelector(s), $$: (s) => [...d.querySelectorAll(s)],
     tr: (key, vars) => w.eval("t")(key, vars),
     of: (t) => sent.filter((m) => m.type === t),
@@ -79,8 +90,7 @@ async function open({ chats = [row(A), row(B)], last, mode = "chat", lastFirst =
   await wait();
   const sendLast = () => pm({ type: "chat-last", chat: last === undefined ? null : last });
   if (lastFirst) { sendLast(); await wait(); }
-  p.list(chats);
-  await wait();
+  if (chats) { p.list(chats); await wait(); }
   if (!lastFirst) { sendLast(); await wait(); }
   return p;
 }
@@ -158,7 +168,7 @@ async function listEvents() {
 }
 
 async function search() {
-  const p = await open({ chats: [row(A, { title: "Banner colors" }), row(B, { title: "Icons" })] });
+  const p = await open({ chats: [row(A, { title: "Banner colors" }), row(B, { title: "Icons" }), ...["c4dddddd", "c5eeeeee", "c6ffffff", "c7gggggg"].map((id) => row(id, { title: "Other " + id }))] });
   check("search starts closed", p.$("#gSearch").hidden, true);
   p.click(p.$("#gSearchBtn"));
   check("the button opens it", p.$("#gSearch").hidden, false);
@@ -167,7 +177,7 @@ async function search() {
   s.value = "nothing"; s.dispatchEvent(new p.w.Event("input", { bubbles: true }));
   check("no match says so", p.$$(".grow").length === 0 && p.$("#gGroups").textContent.includes(p.tr("listNone")), true);
   p.click(p.$("#gSearchBtn"));
-  check("closing it shows everything again", p.$$(".grow").length, 2);
+  check("closing it shows the whole list again (the earlier group folds at 5)", [p.$$(".grow").length, p.$$(".gmore").length], [5, 1]);
 }
 
 async function explicitChat() {
@@ -277,6 +287,200 @@ async function doubleNew() {
   check("and it is sent once the chat opened", p.last("chat-send").chat, B);
 }
 
+// ── the list screen, state by state (L1-L9) ──
+const ago = (p, sec) => Math.floor(p.now() / 1000) - sec;
+const ask = (msg = 4, i = 0) => ({ msg, i, q: "Which blue?", opts: ["navy", "sky"] });
+const txt = (el) => (el ? el.textContent : "");
+
+async function listNormal() {
+  const p = await open({ fake: true, chats: [] });
+  const cs = [row(A, { title: "Needs one", state: "needs_you", sub: "Which blue?", ask: ask(), updated: ago(p, 180) }),
+              row(B, { title: "Second ask", state: "needs_you", sub: "Which blue?", ask: ask(9), updated: ago(p, 7200) }),
+              row(Z, { title: "Working", state: "running", sub: "Moving frames", updated: ago(p, 20) }),
+              row("c4dddddd", { title: "Old", state: "idle", sub: "All set", updated: ago(p, 40 * 3600) })];
+  p.list(cs);
+  const groups = p.$$(".ggroup");
+  check("a group has its label and a count", [txt(groups[0]).includes(p.tr("grp_needs_you")), txt(groups[0].querySelector(".gn"))], [true, "2"]);
+  const r = p.row(A);
+  check("a row has glyph, one-line title, sub line and time", [!!r.querySelector(".gl"), txt(r.querySelector(".gt")), txt(r.querySelector(".gs")), txt(r.querySelector(".gw"))],
+        [true, "Needs one", "Which blue?", "3m"]);
+  check("the time column follows the clock", [txt(p.row(B).querySelector(".gw")), txt(p.row(Z).querySelector(".gw"))], ["2h", p.tr("t_now")]);
+  check("only the first needs_you row shows its question and 2 numbered options", [p.$$(".gask").length, p.$$(".gopt").length, p.row(A).parentElement.querySelector(".gask") !== null], [1, 2, true]);
+  check("the question is in the open row", txt(p.$(".gask")).includes("Which blue?"), true);
+
+  p.click(p.$$(".gopt")[1]);
+  check("an option answers that chat's question", p.last("chat-send"), { type: "chat-send", chat: A, text: "sky", answer: { msg: 4, i: 0 } });
+  check("the answer goes once", (p.click(p.$$(".gopt")[1]), p.of("chat-send").length), 1);
+
+  p.list(cs.map((c) => (c.id === A ? Object.assign({}, c, { ask: ask(5, 1) }) : c)));
+  p.key("1");
+  check("key 1 takes the first option, with the question index of the row", p.last("chat-send"), { type: "chat-send", chat: A, text: "navy", answer: { msg: 5, i: 1 } });
+  const n = p.of("chat-send").length;
+  p.list(cs.map((c) => (c.id === A ? Object.assign({}, c, { ask: ask(6, 0) }) : c)));
+  p.key("2", {}, p.$("#cInput")); p.key("2", { metaKey: true }); p.key("3");
+  const ce = p.d.createElement("div"); ce.setAttribute("contenteditable", "true"); p.d.body.appendChild(ce);
+  p.key("2", {}, ce);
+  check("keys typed in a field, with a modifier, or not an option do nothing", p.of("chat-send").length, n);
+}
+
+async function holdingAndQueue() {
+  const p = await open({ fake: true, chats: [] });
+  p.push({ kind: "chats", current: A, pen: { holder: { id: "chat:" + A, label: "A" }, queue: [{ id: "chat:" + Z, label: "Z" }, { id: "chat:" + B, label: "B" }] }, running: 2,
+           chats: [row(A, { state: "holding", phase: { step: { i: 3, n: 10 } } }), row(B, { state: "queued_pen" }), row(Z, { state: "queued_pen" })] });
+  const sub = (id) => txt(p.row(id).querySelector(".gs"));
+  check("holding with a step: 10 cells and the pen word", sub(A), "▰▰▰▱▱▱▱▱▱▱ " + p.tr("sub_holding"));
+  check("queued for the pen: the place in the line", [sub(Z), sub(B)], [p.tr("sub_queue", { n: 1 }), p.tr("sub_queue", { n: 2 })]);
+  p.push({ kind: "chats", current: A, pen: { holder: { id: "chat:" + A }, queue: [] }, running: 1, chats: [row(A, { state: "holding" })] });
+  check("holding with no step shows only the word", sub(A), p.tr("sub_holding"));
+  p.push({ kind: "chats", current: A, pen: { holder: { id: "chat:" + A }, queue: [] }, running: 1, chats: [row(A, { state: "running", phase: "tool", sub: null })] });
+  check("busy with no text says the phase", sub(A), p.tr("ph_tool"));
+}
+
+async function terminalHolder() {
+  const p = await open({ fake: true, chats: [] });
+  p.push({ kind: "chats", current: A, pen: { holder: { id: "agent:designer", label: "designer" }, queue: [] }, running: 1, chats: [row(A, { state: "running", sub: "x" })] });
+  const g = p.$$(".ggroup"), first = p.$(".gterm");
+  check("another holder is a terminal line at the head of Working", [txt(first), first.previousElementSibling === g[0], txt(g[0]).includes(p.tr("grp_working"))],
+        ["❯ designer · " + p.tr("sub_terminal"), true, true]);
+  check("it is not an openable row", p.$$(".grow").length, 1);
+  p.push({ kind: "chats", current: A, pen: { holder: { id: "chat:" + A, label: "A" }, queue: [] }, running: 1, chats: [row(A, { state: "running" })] });
+  check("a chat of the file holding the pen is no terminal line", p.$$(".gterm").length, 0);
+}
+
+async function skeleton() {
+  const p = await open({ fake: true, chats: null });
+  check("no skeleton at first", p.$$(".gskel").length, 0);
+  p.fire(200);
+  const ops = p.$$(".gskel").map((e) => parseFloat(e.style.opacity));
+  check("after 200 ms without chats: six rows, fading", [ops.length, ops.every((v, i) => i === 0 || v < ops[i - 1])], [6, true]);
+  p.list([row(A)]);
+  check("the list replaces it", [p.$$(".gskel").length, p.$$(".grow").length], [0, 1]);
+  const q = await open({ fake: true });
+  q.fire(200);
+  check("chats came first: the timer shows nothing", q.$$(".gskel").length, 0);
+}
+
+async function emptyAndChips() {
+  const p = await open({ fake: true, chats: [] });
+  check("empty: the question and a mono line", [txt(p.$("#gGroups")).includes(p.tr("listEmptyH")), !!p.$("#gGroups .gmono")], [true, true]);
+  check("no chips without workflows", p.$$(".gchip").length, 0);
+  p.pm({ type: "project", project: { context: "x", skills: { "status-bar": "…", "icons": "…" }, meta: {} } });
+  check("each project workflow is a chip", p.$$(".gchip").map((c) => c.textContent), ["/status-bar", "/icons"]);
+  p.click(p.$$(".gchip")[0]);
+  check("a chip asks for a new chat, sends nothing yet", [p.of("chat-new").length, p.of("chat-send").length], [1, 0]);
+  p.push({ kind: "opened", chat: Z }, Z);
+  check("then the slash command goes to that chat", [p.view(), p.last("chat-send")], ["thread", { type: "chat-send", chat: Z, text: "/status-bar" }]);
+  p.click(p.$("#gBack"));
+  p.list([row(A)]);
+  check("with chats there are no chips", p.$$(".gchip").length, 0);
+}
+
+async function findIt() {
+  const many = ["a", "b", "c", "d", "e", "f"].map((c, i) => row("c" + i + "aaaaaaa", { title: "Chat " + c.toUpperCase() + (i === 5 ? " banner" : "") }));
+  let p = await open({ chats: many.slice(0, 5) });
+  check("under 6 chats there is no search", p.$("#gSearchBtn").hidden, true);
+  p.key("k", { metaKey: true });
+  check("and the shortcut does nothing", p.$("#gSearch").hidden, true);
+  p = await open({ chats: many });
+  check("from 6 chats there is", p.$("#gSearchBtn").hidden, false);
+  p.key("k", { metaKey: true });
+  check("Cmd+K opens it", p.$("#gSearch").hidden, false);
+  const s = p.$("#gSearch");
+  s.value = "BANNER"; s.dispatchEvent(new p.w.Event("input", { bubbles: true }));
+  check("match by title, any case", p.$$(".grow").length, 1);
+  s.value = "zzz"; s.dispatchEvent(new p.w.Event("input", { bubbles: true }));
+  check("no match: a mono sentence and the Actions group", [p.$$(".grow").length, !!p.$(".gmono"), txt(p.$$(".ggroup").pop()).includes(p.tr("gl_actions")), p.$$(".gact").length], [0, true, true, 2]);
+  check("the assign action quotes the text", txt(p.$('.gact[data-act="assign"]')).includes(p.tr("gl_assign", { q: "zzz" })), true);
+  p.click(p.$('.gact[data-act="assign"]'));
+  p.push({ kind: "opened", chat: Z }, Z);
+  check("it starts a new chat with that text", p.last("chat-send"), { type: "chat-send", chat: Z, text: "zzz" });
+
+  p = await open({ chats: many });
+  p.click(p.$("#gSearchBtn"));
+  p.$("#gSearch").value = "zzz"; p.$("#gSearch").dispatchEvent(new p.w.Event("input", { bubbles: true }));
+  p.key("Enter", { metaKey: true }, p.$("#gSearch"));
+  check("Cmd+Enter in the box does the same", [p.of("chat-new").length, p.view()], [1, "list"]);
+
+  p = await open({ chats: many });
+  p.click(p.row(many[2].id));
+  p.push({ kind: "history", busy: false, activity: [], messages: [{ id: 1, from: "me", text: "make the hero purple", t: 1 }] }, many[2].id);
+  p.click(p.$("#gBack"));
+  p.click(p.$("#gSearchBtn"));
+  p.$("#gSearch").value = "purple"; p.$("#gSearch").dispatchEvent(new p.w.Event("input", { bubbles: true }));
+  check("a text only in a message finds nothing by title", p.$$(".grow").length, 0);
+  p.click(p.$('.gact[data-act="content"]'));
+  check("searching the loaded chats finds that chat", p.$$(".grow").map((r) => r.dataset.id), [many[2].id]);
+}
+
+async function bands() {
+  let p = await open({ chats: [row(A, { state: "running", sub: "x" })] });
+  check("normal: no band", p.$("#gBand").hidden, true);
+  p.ws().close();
+  check("lost bridge: the red band with Retry", [p.$("#gBand").hidden, txt(p.$("#gBand")).includes(p.tr("band_off")), !!p.$("#gBand [data-act=retry]")], [false, true, true]);
+  check("its glyphs dim and the sub line says so", [p.$(".gl").className.includes("tone-faint"), txt(p.$(".gs"))], [true, p.tr("sub_offline")]);
+  const n = p.sockets.length;
+  p.click(p.$("#gBand [data-act=retry]"));
+  check("Retry connects again", p.sockets.length, n + 1);
+
+  p = await open({ fake: true, chats: [row(A, { state: "running" })] });
+  p.ws().close();
+  p.fire(2000); await wait();
+  p.list([row(A, { state: "idle" })]);
+  check("reconnected and nothing runs: no spinner glyph, no band", [p.$$(".gl").filter((g) => txt(g) === "⠇").length, p.$("#gBand").hidden], [0, true]);
+
+  p = await open({ chats: [row(A, { state: "running" })] });
+  p.push({ kind: "chats", current: A, chats: [row(A), row(B, { state: "running" }), row(Z, { state: "running" })], pen: null, running: 3 });
+  check("three running: the gray band", [p.$("#gBand").hidden, txt(p.$("#gBand")).includes(p.tr("band_full", { n: 3 }))], [false, true]);
+  p.push({ kind: "chats", current: A, chats: [row(A)], pen: null, running: 2 });
+  check("two running: none", p.$("#gBand").hidden, true);
+  p.ws().onmessage({ data: JSON.stringify({ type: "outdated", running: "a", expected: "b" }) });
+  check("an old plugin build: the violet band", [p.$("#gBand").hidden, txt(p.$("#gBand")).includes(p.tr("band_outdated")), p.$("#gBand").className.includes("violet")], [false, true, true]);
+}
+
+async function foldEarlier() {
+  const cs = Array.from({ length: 8 }, (_, i) => row("c" + i + "eeeeeee", { title: "Old " + i, updated: 1700000000 - i }));
+  const p = await open({ chats: cs });
+  check("more than 5 earlier: 5 rows and the more line", [p.$$(".grow").length, txt(p.$(".gmore")).includes(p.tr("gl_more", { n: 3 }))], [5, true]);
+  p.click(p.$(".gmore"));
+  check("the line shows them all", [p.$$(".grow").length, p.$$(".gmore").length], [8, 0]);
+  const q = await open({ chats: cs.slice(0, 5) });
+  check("5 or fewer are not folded", [q.$$(".grow").length, q.$$(".gmore").length], [5, 0]);
+}
+
+async function hostileTitle() {
+  const evil = '<img src=x onerror=alert(1)>' + "x".repeat(200);
+  const p = await open({ chats: [row(A, { title: evil, sub: "<b>sub</b>" })] });
+  const t = p.row(A).querySelector(".gt");
+  check("a hostile title is text, one line, cut with an ellipsis", [p.$$("#gGroups img").length, p.$$("#gGroups b").length, t.textContent.startsWith("<img"), t.textContent.endsWith("…"), t.textContent.length < 100], [0, 0, true, true, true]);
+  check("no script errors", p.errors, []);
+}
+
+// D: the list composer
+async function composerDispatch() {
+  let p = await open({ fake: true });
+  p.type("first"); p.submit();
+  p.type("second"); p.submit();
+  check("two sends while the chat is on its way ask for one chat", p.of("chat-new").length, 1);
+  p.push({ kind: "opened", chat: Z }, Z);
+  check("both go to it, in order", p.of("chat-send").map((m) => [m.chat, m.text]), [[Z, "first"], [Z, "second"]]);
+
+  p = await open({ fake: true });
+  p.type("lost words"); p.submit();
+  check("sent, held", [p.of("chat-new").length, p.$("#cInput").value], [1, ""]);
+  p.fire(5000);
+  check("no opened in 5 s: the text is back in the composer and nothing was sent", [p.$("#cInput").value, p.of("chat-send").length], ["lost words", 0]);
+  p.click(p.$("#gNew"));
+  p.push({ kind: "opened", chat: Z }, Z);
+  check("a later plain new chat does not send the old text", [p.view(), p.of("chat-send").length], ["thread", 0]);
+  check("the composer still has it", p.$("#cInput").value, "lost words");
+}
+
+// The answer keys have one handler, shared with the thread (Task 6).
+async function answerKeyHandler() {
+  const p = await open({ chats: [row(A, { state: "needs_you", ask: ask() })] });
+  check("the handler is one named function", p.get("typeof onAnswerKey"), "function");
+}
+
 async function outside() {
   const p = await open({ mode: "bar" });
   p.push(p.say("while closed"), B);
@@ -286,7 +490,7 @@ async function outside() {
 
 (async () => {
   for (const [name, fn] of [["startup", startup], ["navigation", navigation], ["listEvents", listEvents], ["search", search],
-                            ["explicitChat", explicitChat], ["newChat", newChat], ["sendsFromOutside", sendsFromOutside], ["firstRun", firstRun], ["doubleNew", doubleNew], ["outside", outside]]) {
+                            ["explicitChat", explicitChat], ["newChat", newChat], ["sendsFromOutside", sendsFromOutside], ["firstRun", firstRun], ["doubleNew", doubleNew], ["listNormal", listNormal], ["holdingAndQueue", holdingAndQueue], ["terminalHolder", terminalHolder], ["skeleton", skeleton], ["emptyAndChips", emptyAndChips], ["findIt", findIt], ["bands", bands], ["foldEarlier", foldEarlier], ["hostileTitle", hostileTitle], ["composerDispatch", composerDispatch], ["answerKeyHandler", answerKeyHandler], ["outside", outside]]) {
     console.log("\n" + name);
     try { await fn(); } catch (e) { failed++; console.log(" FAIL " + name + " threw: " + (e && e.stack || e)); }
   }
