@@ -245,7 +245,7 @@ chat row in the list is `error` and the `chats` row carries `err: {kind, until}`
 | crash | note with the exit code, a folded log and Run again; what was already written stays | the chat is in the error group |
 | not logged in | note with `$ claude /login` and Send again | the chat is in the error group |
 | lost session | gray note, a new session was opened | nothing |
-| bridge lost mid-turn | the live line becomes `connection lost · localhost:8787 [retry in 2s]` and a band; the turn goes on at the bridge and the missing steps come back on reconnect | red band, rows dimmed, mini bar `bridge not answering` |
+| bridge lost mid-turn | the live line becomes `connection lost · localhost:8787 [retry in 2s]` and a band; the turn goes on at the bridge and the missing steps come back on reconnect | red band, rows dimmed, mini bar `bridge disconnected` |
 
 The rows below are the cases and their tests.
 
@@ -462,15 +462,15 @@ key hint line under it follows the phase: idle `Enter send`, busy `Enter queue �
 asking `1-4 pick · Enter send · Esc skip`. `Esc Esc` stops a turn, `⌘Enter` stops and sends. The
 idle hint has no `⇧Tab` and no `@ layer` yet, since neither exists.
 
-**The mini bar** is the collapsed plugin, 220x28: `Figmosha`, one glyph and one line, by priority:
-a chat needs you, an error, chats working, chats done, then `ready`, `connecting`, `re-run the
-plugin` or `bridge not answering`. A click opens the chat that needs the designer; the list when
-several do; otherwise the chat opened last.
+**The mini bar** is the collapsed plugin, 220x28: `Figmosha`, one glyph and one line, by priority
+(`ChatsCore.mini`): a chat needs you; connecting; old plugin build (`re-run plugin`); bridge lost
+(`bridge disconnected`); an error; chats working; chats done; then `ready`. A click opens the chat
+that needs the designer; the list when several do; otherwise the chat opened last.
 
 **`figma.notify`.** When a chat becomes done, needs you or fails while the plugin is the mini
 bar, the UI sends `{type: "notify", chat, text}` and code.js raises one `figma.notify` (4 s, an
 Open button, text cut to 120 characters). Open switches to the chat window and sends the UI
-`{type: "open-chat", chat}`. The UI decides when, once per state change of a chat.
+`{type: "open-chat", chat}`. The UI decides when, once per state change of a chat; the first list after the plugin opens never notifies.
 
 Fonts: Geist and Geist Mono are served by the bridge at `GET /fonts/{name}`.
 
@@ -497,7 +497,7 @@ resizes, stores, and answers `{type: "ui-mode", mode}`. Unknown modes are ignore
 
 The settings icon next to the chat icon (chat mode only) opens the settings
 page: interface scale (90, 100, 110, 125 percent), theme (System, Light,
-Dark) and language (Українська, English), each a dropdown (`#sScale`, `#sTheme`, `#sLang`).
+Dark) and language (Українська, English, Tiếng Việt), each a dropdown (`#sScale`, `#sTheme`, `#sLang`).
 A change sends one message and keeps the focus on the dropdown. The UI sends `{type: "settings", scale, theme, lang}`; code.js stores it in
 `figma.clientStorage` key `figmosha-settings` and resizes the window (bar and
 chat) by the scale. On start code.js keeps the window hidden (`visible: false`),
@@ -566,7 +566,7 @@ window would drift by the panel size on every run. A bad value is ignored. Older
 `getPosition`, `reposition`, `viewport` or `figma.on`, a throwing
 `getPosition` and storage errors are all ignored: nothing throws.
 
-Language. All UI texts live in `I18N = {uk, en}` in `ui.html` and go through
+Language. All UI texts live in `I18N = {uk, en, vi}` in `ui.html` and go through
 `t(key, vars)`. A switch re-renders at once, sets `<html lang>`, and sends
 `{type: "chat-load", lang}` again. The bar status line (Connecting, New version)
 stays English in both. code.js keeps lang too: the re-run hint follows it.
@@ -605,7 +605,7 @@ colors only from the CSS tokens), a title, one intro line, five feature rows
 `.wrow` with Solar icons, the chat composer at the bottom and a link to the
 settings. The composer is the real `#cCompose` (field, paperclip, send): it
 moves into `#welcome .wcomp` while the screen is open and back into `#chat`
-when it closes, so the draft and the photos stay. The field has the focus. All its strings are in `WELCOME_TEXT = {uk, en}` in `ui.html`. A language switch re-renders it.
+when it closes, so the draft and the photos stay. The field has the focus. All its strings are in `WELCOME_TEXT = {uk, en, vi}` in `ui.html`. A language switch re-renders it.
 
 - The flag is per file: `figma.root` pluginData key `figmosha-welcome`. Any
   non-empty value means seen. It is not in `clientStorage`, so another file
@@ -652,7 +652,7 @@ resizes (scale) on the same step. Progress dots `.odot` mark the step
 (`aria-current="step"`). Each radio group has one Tab stop, the checked card;
 arrow keys move and pick. `#onBack` (hidden on step 1), `#onNext` (Далі, Почати on
 step 4) and `#onSkip` (Пропустити) sit in sticky bars, so the screen fits
-380x560 at scale 1 and 1.25. All strings are in `ONBOARD_TEXT = {uk, en}`.
+380x560 at scale 1 and 1.25. All strings are in `ONBOARD_TEXT = {uk, en, vi}`.
 
 - The flag is per user: `figma.clientStorage` key `figmosha-onboarded`.
 - On start code.js sends `{type: "onboarding", show}` once, after `settings` and

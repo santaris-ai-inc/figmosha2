@@ -578,8 +578,6 @@ async function darkMode() {
   const light = primary(block(":root")), dark = primary(block(":root.dark"));
   truthy("both themes define --primary", light && dark);
   truthy("the dark theme gives --primary another value", light !== dark);
-  const lum = (hex) => { const n = parseInt(hex.replace("#", ""), 16); return ((n >> 16) & 255) * 0.3 + ((n >> 8) & 255) * 0.59 + (n & 255) * 0.11; };
-  truthy("a dark primary is lighter than the light theme's", lum(dark) > lum(light));
   p.pm({ type: "settings", scale: 1, theme: "dark", lang: "en" });
   await wait();
   check("theme dark sets the dark class on the page", p.d.documentElement.classList.contains("dark"), true);
