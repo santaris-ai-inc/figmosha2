@@ -38,7 +38,7 @@ const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 // A fake figma. opt: store (clientStorage), pluginData, storageOff (true, "get", "set"),
 // pluginDataOff, pages, fileKey ("throw" for a getter that throws), selection, nodes, noShow.
 function loadPlugin(opt = {}) {
-  const calls = { showUI: [], resize: [], posted: [], set: [], show: 0, opened: [], closed: [], pluginData: [], on: {} };
+  const calls = { showUI: [], resize: [], posted: [], set: [], show: 0, opened: [], closed: [], pluginData: [], on: {}, notified: [] };
   // A user who finished the first-run onboarding (tests/onboard_code.test.js).
   const store = Object.assign({ "figmosha-onboarded": 1 }, opt.store || {});
   const pluginData = Object.assign({ "figmosha-welcome": "1" }, opt.pluginData || {});
@@ -59,6 +59,7 @@ function loadPlugin(opt = {}) {
     currentPage: opt.page || { id: "0:1", name: "Page 1", type: "PAGE", selection: opt.selection || [] },
     on(ev, fn) { (calls.on[ev] = calls.on[ev] || []).push(fn); },
     openExternal(u) { calls.opened.push(u); },
+    notify(text, o) { calls.notified.push({ text, o }); if (opt.notifyOff) throw new Error("no notify"); return { cancel() {} }; },
     closePlugin(m) { calls.closed.push(m); },
     root: {
       name: opt.name || "Banner",
@@ -153,6 +154,46 @@ async function modeTests() {
   const off = p.calls.resize[p.calls.resize.length - 1] || [0, 0];
   check("storage off: opens as the bar", p.calls.showUI[0].height, BAR[1]);
   check("storage off: the chat still opens", off, CHAT);
+}
+
+// A chat that finishes while the plugin is a bar: figma.notify, once, 4 s, with an Open button that goes to that chat.
+async function notifyTests() {
+  let p = loadPlugin();
+  await tick();
+  await send(p, { type: "notify", text: "x", chat: "c1aaaaaaa" });
+  const n = p.calls.notified[0];
+  check("the bar notifies with the text, 4 seconds and one button", [n && n.text, n && n.o.timeout, n && typeof n.o.button.text, n && typeof n.o.button.action], ["x", 4000, "string", "function"]);
+  p.calls.posted.length = 0;
+  await n.o.button.action();
+  await tick();
+  check("the button opens the chat window", p.calls.resize[p.calls.resize.length - 1], CHAT);
+  const posted = p.calls.posted.filter((m) => m.type === "ui-mode" || m.type === "open-chat");
+  check("it says chat mode first, then which chat", posted.map((m) => m.type + ":" + (m.mode || m.chat)), ["ui-mode:chat", "open-chat:c1aaaaaaa"]);
+  check("the mode is not stored by the button", p.store["figmosha-ui-mode"], undefined);
+
+  p = loadPlugin({ store: { "figmosha-ui-mode": "chat" } });
+  await tick();
+  await send(p, { type: "notify", text: "x", chat: "c1aaaaaaa" });
+  check("a plugin that is open as chat never notifies", p.calls.notified.length, 0);
+
+  p = loadPlugin();
+  await tick();
+  await send(p, { type: "notify", text: "y".repeat(500) + "\n\n  z", chat: "c1aaaaaaa" });
+  check("the text is one line and clamped", [p.calls.notified[0].text.length <= 120, p.calls.notified[0].text.includes("\n")], [true, false]);
+  await send(p, { type: "notify", text: "", chat: "c1aaaaaaa" });
+  await send(p, { type: "notify", text: "x", chat: "../evil" });
+  await send(p, { type: "notify", text: 5, chat: null });
+  check("no text or a bad chat id: nothing", p.calls.notified.length, 1);
+  p = loadPlugin({ notifyOff: true });
+  await tick();
+  await send(p, { type: "notify", text: "x", chat: "c1aaaaaaa" });
+  check("a figma.notify that throws does not break the plugin", p.calls.notified.length, 1);
+  for (const l of ["uk", "en", "vi"]) {
+    p = loadPlugin({ store: { "figmosha-settings": { scale: 1, theme: "system", lang: l } } });
+    await tick();
+    await send(p, { type: "notify", text: "x", chat: "c1aaaaaaa" });
+    check("the button label exists in " + l, p.calls.notified[0].o.button.text.length > 0, true);
+  }
 }
 
 // Settings page: scale and theme, stored per user, sent to the UI on start.
@@ -816,7 +857,9 @@ function chatsCoreTests() {
   if (I) {
     const keys = ["sum_chats", "sum_working", "sum_needs", "mini_needs", "mini_err", "mini_work", "mini_done", "mini_ready", "mini_connecting", "mini_outdated", "mini_offline", "step_done", "step_error", "step_stopped", "long_suffix",
                   "t_now", "t_yesterday", "sub_holding", "sub_queue", "sub_offline", "sub_terminal", "gl_more", "gl_actions", "gl_search_text", "gl_assign", "band_off", "band_retry", "band_full", "band_outdated", "ph_starting", "ph_tool", "ph_pen_wait", "ph_pen_held",
-                  "hs_needs_you", "hs_error", "hs_holding", "hs_running", "hs_queued_pen", "hs_queued_slot", "hs_done_unseen", "hs_stopped", "hs_idle"];
+                  "hs_needs_you", "hs_error", "hs_holding", "hs_running", "hs_queued_pen", "hs_queued_slot", "hs_done_unseen", "hs_stopped", "hs_idle",
+                  "band_limit", "band_limit_until", "band_limit_wait", "note_kept", "note_died", "note_died_nocode", "note_log", "note_auth", "note_lost", "chip_rerun", "chip_resend",
+                  "lost_line", "lost_retry", "lost_note", "ntf_done", "ntf_needs", "ntf_error", "mini_open"];
     for (const lang of ["uk", "en", "vi"]) check(`I18N ${lang} has the ChatsCore texts`, keys.filter((k) => typeof I[lang][k] !== "string"), []);
   }
 }
@@ -824,7 +867,7 @@ function chatsCoreTests() {
 (async () => {
   for (const [name, fn] of [["window mode", modeTests], ["settings", settingsTests], ["notice", noticeTests], ["last chat", lastChatTests],
                             ["identity", identityTests], ["context", contextTests], ["window", windowTests], ["settings edges", settingsEdgeTests],
-                            ["notice edges", noticeEdgeTests], ["messages", miscMessageTests], ["exec", execTests],
+                            ["notice edges", noticeEdgeTests], ["notify", notifyTests], ["messages", miscMessageTests], ["exec", execTests],
                             ["ChatCore", coreTests], ["ChatsCore", chatsCoreTests], ["slash commands", slashTests]]) {
     try { await fn(); } catch (e) { failed++; console.log(` FAIL  ${name} threw: ${e.stack}`); }
   }

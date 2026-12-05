@@ -18,7 +18,7 @@ import time
 import pytest
 
 import chat
-from test_chat import (cur, hfile, skey, fresh, PLUGIN, PNG, Tab, bridge_client, chat_env, errored, errors,  # noqa: F401
+from test_chat import (chat_list, cur, hfile, skey, fresh, PLUGIN, PNG, Tab, bridge_client, chat_env, errored, errors,  # noqa: F401
                        history, idle_with, release, run, send, starts, system, until)
 
 DASHES_QUOTES = re.compile(r"[—–\"«»„“”‘’]")
@@ -73,6 +73,9 @@ def test_used_up_subscription_limit_is_explained():
             e = errors(h)[0]["text"]
             assert clear_uk(e) and "Ліміт" in e and "resets 5pm" in e
             assert not [m for m in h["messages"] if m["from"] == "claude"]
+            # The list says why the chat is in error, so it can show the limit band.
+            row = next(r for r in await chat_list(c, "dA") if r["state"] == "error")
+            assert row["err"] == {"kind": "rate_limit", "until": "17:00"}
     run(go())
 
 

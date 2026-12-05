@@ -7,7 +7,7 @@ figma.showUI(__html__, { width: 220, height: 28, title: "Figmosha", themeColors:
 // disk and asks for a re-Run when they differ, because a running plugin keeps
 // the code it started with. Bump it on every change to plugin/ —
 // python3 tools/bump_plugin.py does it (or the tools/pre-commit hook).
-const PLUGIN_VERSION = "2026-12-05.8";
+const PLUGIN_VERSION = "2026-12-05.9";
 
 // Tell the UI which file we're in, so it can register this connection with the
 // bridge by name (figma.root.name). The bridge routes --target by that name.
@@ -272,6 +272,28 @@ async function setUiMode(mode, store) {
     try { await figma.clientStorage.setAsync(UI_MODE_KEY, mode); } catch (e) { /* storage off */ }
   }
   figma.ui.postMessage({ type: "ui-mode", mode });
+}
+// A chat that finishes while the plugin is the thin bar: one toast, 4 s, with a button that opens
+// the chat window and tells the UI which chat. The UI decides when (once per chat state change).
+const OPEN_LABEL = { uk: "Відкрити", en: "Open", vi: "Mở" };
+const NOTIFY_MAX = 120;
+function notifyChat(msg) {
+  if (uiMode !== "bar" || typeof figma.notify !== "function") return;
+  const chat = typeof msg.chat === "string" && CHAT_ID.test(msg.chat) ? msg.chat : null;
+  const text = typeof msg.text === "string" ? msg.text.replace(/\s+/g, " ").trim().slice(0, NOTIFY_MAX) : "";
+  if (!chat || !text) return;
+  try {
+    figma.notify(text, {
+      timeout: 4000,
+      button: {
+        text: OPEN_LABEL[uiLang] || OPEN_LABEL.uk,
+        action: async () => {
+          await setUiMode("chat");
+          figma.ui.postMessage({ type: "open-chat", chat });
+        },
+      },
+    });
+  } catch (e) { /* notify off: the bar still shows it */ }
 }
 // Welcome screen: shown once per Figma FILE, so the flag lives in the file
 // (figma.root pluginData, like figmosha-doc), not in clientStorage. Any
@@ -904,6 +926,7 @@ figma.ui.onmessage = async (msg) => {
   }
   if (msg.type === "ui-mode") { await setUiMode(msg.mode, true); return; }
   if (msg.type === "settings") { await setSettings(msg); return; }
+  if (msg.type === "notify") { notifyChat(msg); return; }
   if (msg.type === "chat-view") { await setLastChat(msg.chat); return; }
   if (msg.type === "chat-last-get") { await postLastChat(); return; }
   if (msg.type === "welcome-done") { welcomeDone(); return; }

@@ -2309,6 +2309,14 @@ def _row_text(state, code, s, messages):
     return (_line(m.get("text")) if m else None), None
 
 
+def _row_err(state, messages):
+    """{kind, until} of the error that ended an error row (its last message), so the list can say why."""
+    last = next((m for m in reversed(messages) if m.get("from") != "turn"), None)
+    if state != "error" or not last or last.get("from") != "system" or not last.get("kind"):
+        return None
+    return {"kind": last["kind"], "until": last.get("until")}
+
+
 def chats_event(doc):
     ix = index(doc)
     st = pen.get(pen.doc_key(doc)).state()
@@ -2320,9 +2328,13 @@ def chats_event(doc):
         state = chat_state(doc, e["id"], msgs)
         code = phase_of(s) if s else None
         sub, ask = _row_text(state, code, s, msgs)
-        rows.append({"id": e["id"], "title": e["title"], "updated": e["updated"],
-                     "state": state, "phase": code,
-                     "undo": _undo_of(doc, s, writes), "sub": sub, "ask": ask})
+        row = {"id": e["id"], "title": e["title"], "updated": e["updated"],
+               "state": state, "phase": code,
+               "undo": _undo_of(doc, s, writes), "sub": sub, "ask": ask}
+        err = _row_err(state, msgs)
+        if err:
+            row["err"] = err
+        rows.append(row)
     running = sum(1 for (d, _), s in SESSIONS.items() if d == doc and s.busy and not s.slot_wait)
     return {"kind": "chats", "current": ix.current, "chats": rows, "pen": st, "running": running}
 

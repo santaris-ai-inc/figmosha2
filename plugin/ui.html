@@ -62,6 +62,14 @@
   #icon.st-busy, #icon.st-conn { animation: spin 1.1s linear infinite; }
   /* Buttons on the right edge of the header, in one row. */
   #barActions { display: flex; align-items: center; gap: 2px; flex: none; }
+  /* The collapsed plugin (220x28): Figmosha, one mono glyph and one line. The chat window shows the file name instead. */
+  #mini { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  #mini b { flex: none; font-weight: 700; }
+  #mini .mch { flex: none; width: 10px; text-align: center; font-family: var(--font-mono); }
+  #mini .mtx { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; color: var(--muted); }
+  #mini:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  body.chatmode #mini { display: none; }
+  body:not(.chatmode) #status { display: none; }
   @keyframes spin { to { transform: rotate(360deg); } }
   /* ── chat: the board chat design, inside the plugin window ── */
   :root { --r-window:12px; --r-lg:10px; --r-md:8px; --r-sm:6px;
@@ -228,9 +236,14 @@
   .gstep .gst b { font-weight:600; color:var(--text); }
   .gstep .gw { flex:none; font:11px var(--font-mono); color:var(--faint); font-variant-numeric:tabular-nums; white-space:nowrap; }
   .mrow.steps { align-self:stretch; max-width:100%; margin-top:8px; gap:0; }
-  .gfold { height:24px; display:flex; align-items:center; gap:8px; padding:0; border:0; background:transparent; color:var(--muted); font:inherit; font-size:12px; cursor:pointer; text-align:left; }
-  .gfold:hover { color:var(--text); }
-  .gfold .gl { width:14px; text-align:center; font-family:var(--font-mono); }
+  .gfold, .glogbtn { height:24px; display:flex; align-items:center; gap:8px; padding:0; border:0; background:transparent; color:var(--muted); font:inherit; font-size:12px; cursor:pointer; text-align:left; }
+  .gfold:hover, .glogbtn:hover { color:var(--text); }
+  .gfold .gl, .glogbtn .gl { width:14px; text-align:center; font-family:var(--font-mono); }
+  /* A note in the thread: one mono line saying what happened and what is kept. Gray is not an error, red is. */
+  .gnote { font:11px/16px var(--font-mono); color:var(--muted); overflow-wrap:anywhere; }
+  .gnote.err { color:var(--err-text); }
+  .gcmd, .glog { margin:4px 0 0; padding:6px 8px; border-radius:var(--r-sm); background:var(--well); color:var(--text); font:11px/16px var(--font-mono); white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; }
+  .glog { color:var(--muted); }
   .gfoot { align-self:stretch; display:flex; align-items:center; gap:8px; margin:10px 0 6px; font:11px/16px var(--font-mono); color:var(--faint); }
   .gfoot::after { content:""; flex:1; height:1px; background:var(--g-line); }
   .gstep.live { padding:0 12px 0 12px; margin:0; background:var(--surface); }
@@ -394,7 +407,7 @@
   .cchip, .cnote { order:-1; }
   .cchip { height:30px; padding:0 12px; border:0; border-radius:var(--r-lg); background:var(--pill); color:var(--text); font:inherit; font-size:13px; cursor:pointer; }
   .cchip:hover { background:var(--hover); }
-  .cchip:focus-visible, .gsee:focus-visible, .gfold:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .cchip:focus-visible, .gsee:focus-visible, .gfold:focus-visible, .glogbtn:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
   .cnote { width:100%; font:11px/16px var(--font-mono); color:var(--muted); }
   .cnote.warn { color:var(--warn); }
   .cchip[hidden], .cnote[hidden], .gmenu[hidden], .gstep[hidden] { display:none; }
@@ -629,6 +642,7 @@
 <body>
   <div id="bar">
   <svg id="fileicon" viewBox="0 0 16 24" aria-hidden="true"><path fill="currentColor" d="M4 .3h3.7v7.4H4A3.7 3.7 0 0 1 4 .3zM8.3.3H12a3.7 3.7 0 0 1 0 7.4H8.3zM4 8.3h3.7v7.4H4a3.7 3.7 0 0 1 0-7.4zM12 8.3a3.7 3.7 0 1 1 0 7.4 3.7 3.7 0 0 1 0-7.4zM4 16.3h3.7V20A3.7 3.7 0 1 1 4 16.3z"/></svg>
+  <button id="mini" type="button"><b>Figmosha</b><span class="mch" aria-hidden="true"></span><span class="mtx"></span></button>
   <span id="status">Connecting…</span>
   <span id="badge"><span id="peers"></span><span id="icon" role="img"></span></span>
   <button id="update" type="button">Update</button>
@@ -1098,6 +1112,8 @@ const I18N = {
     turn: "хід", steps_n: "{n} кроків", pen_wait_line: "Чекаю на перо · {who} править · {n}-й", see: "Дивитись", resume: "Продовжити", undo_mine: "⌘Z скасує весь цей хід", undo_after: "{who} змінював після цього ходу · ⌘Z спершу скасує його правки", chat_gone: "Цей чат видалено деінде", menu_rename: "Перейменувати", menu_delete: "Видалити чат", menu_delete_sure: "Точно видалити?",  title_label: "Назва чату",
     sum_chats: "{n} чатів", sum_working: "{n} працюють", sum_needs: "{n} чекають на тебе",
     mini_needs: "{n} чекають на тебе", mini_err: "{title}: помилка", mini_work: "{title} · {n} працюють", mini_done: "{n} готово", mini_ready: "готово до роботи", mini_connecting: "підключаюсь…", mini_outdated: "перезапусти плагін", mini_offline: "міст не відповідає",
+    band_limit: "ліміт вичерпано", band_limit_until: "ліміт вичерпано до {until}", band_limit_wait: "чати в черзі не запустяться", note_kept: "усе, що вже змінено, лишається", note_died: "Зупинено · claude вийшов з кодом {n}", note_died_nocode: "Зупинено · claude вийшов", note_log: "Дивитись лог", note_auth: "Claude Code не увійшов в акаунт · відкрий термінал на комп'ютері з мостом і введи", note_lost: "стару сесію не знайдено · відкрито нову", chip_rerun: "Запустити хід знову", chip_resend: "Надіслати знову",
+    lost_line: "Немає зв'язку · {host}", lost_retry: "[ще раз за {n} с]", lost_note: "хід іде далі на мості · після з'єднання з'являться кроки, що пропущені", ntf_done: "✓ {title}: готово", ntf_needs: "◷ {title}: чекає на тебе", ntf_error: "✕ {title}: помилка", mini_open: "Відкрити Figmosha",
     hs_needs_you: "чекає на тебе", hs_error: "помилка", hs_holding: "працює · тримає перо", hs_running: "працює", hs_queued_pen: "чекає на перо", hs_queued_slot: "чекає на чергу", hs_done_unseen: "готово", hs_stopped: "зупинено", hs_idle: "вільний",
     connecting: "Connecting…", connected: "connected", error: "Error", reconnecting: "Reconnecting…",
     rerunBar: "New version: re-run plugin", updateBar: "New version {v}", updateBtn: "Update",
@@ -1156,6 +1172,8 @@ const I18N = {
     turn: "turn", steps_n: "{n} steps", pen_wait_line: "Waiting for the pen · {who} is editing · #{n}", see: "See", resume: "Continue", undo_mine: "⌘Z undoes this whole turn", undo_after: "{who} edited after this turn · ⌘Z undoes that chat's first", chat_gone: "This chat was deleted elsewhere", menu_rename: "Rename", menu_delete: "Delete chat", menu_delete_sure: "Really delete?",  title_label: "Chat title",
     sum_chats: "{n} chats", sum_working: "{n} working", sum_needs: "{n} need you",
     mini_needs: "{n} need you", mini_err: "{title} failed", mini_work: "{title} · {n} working", mini_done: "{n} done", mini_ready: "ready", mini_connecting: "connecting…", mini_outdated: "re-run plugin", mini_offline: "bridge disconnected",
+    band_limit: "limit used up", band_limit_until: "limit used up until {until}", band_limit_wait: "waiting chats will not run", note_kept: "everything already changed stays", note_died: "Stopped · claude exited with code {n}", note_died_nocode: "Stopped · claude exited", note_log: "See log", note_auth: "Claude Code is not logged in · open a terminal on the bridge computer and type", note_lost: "the old session was not found · a new one is open", chip_rerun: "Run the turn again", chip_resend: "Send again",
+    lost_line: "Connection lost · {host}", lost_retry: "[retry in {n}s]", lost_note: "the turn still runs at the bridge · the missing steps appear once it reconnects", ntf_done: "✓ {title} done", ntf_needs: "◷ {title} needs you", ntf_error: "✕ {title} failed", mini_open: "Open Figmosha",
     hs_needs_you: "needs you", hs_error: "error", hs_holding: "working · holds the pen", hs_running: "working", hs_queued_pen: "waiting for the pen", hs_queued_slot: "waiting for a slot", hs_done_unseen: "done", hs_stopped: "stopped", hs_idle: "idle",
     connecting: "Connecting…", connected: "connected", error: "Error", reconnecting: "Reconnecting…",
     rerunBar: "New version: re-run plugin", updateBar: "New version {v}", updateBtn: "Update",
@@ -1214,6 +1232,8 @@ const I18N = {
     turn: "lượt", steps_n: "{n} bước", pen_wait_line: "Chờ bút · {who} đang sửa · thứ {n}", see: "Xem", resume: "Làm tiếp", undo_mine: "⌘Z hoàn tác cả lượt này", undo_after: "{who} đã sửa sau lượt này · ⌘Z sẽ hoàn tác của chat đó trước", chat_gone: "Chat này đã bị xoá ở nơi khác", menu_rename: "Đổi tên", menu_delete: "Xoá chat", menu_delete_sure: "Xoá thật?",  title_label: "Tên chat",
     sum_chats: "{n} chat", sum_working: "{n} đang làm", sum_needs: "{n} cần bạn",
     mini_needs: "{n} chat cần bạn", mini_err: "{title} lỗi", mini_work: "{title} · {n} đang làm", mini_done: "{n} chat xong", mini_ready: "sẵn sàng", mini_connecting: "đang kết nối…", mini_outdated: "chạy lại plugin", mini_offline: "mất kết nối bridge",
+    band_limit: "hết hạn mức", band_limit_until: "hết hạn mức đến {until}", band_limit_wait: "chat chờ sẽ không chạy", note_kept: "các thay đổi đã ghi vẫn giữ", note_died: "Dừng · claude thoát với mã {n}", note_died_nocode: "Dừng · claude đã thoát", note_log: "Xem log", note_auth: "Claude Code chưa đăng nhập · mở terminal trên máy chạy bridge và gõ", note_lost: "phiên cũ không tìm thấy · đã mở phiên mới", chip_rerun: "Chạy lại lượt", chip_resend: "Gửi lại",
+    lost_line: "Mất kết nối · {host}", lost_retry: "[thử lại {n}s]", lost_note: "lượt vẫn chạy ở bridge · nối lại sẽ hiện các bước còn thiếu", ntf_done: "✓ {title} xong", ntf_needs: "◷ {title} cần bạn", ntf_error: "✕ {title} lỗi", mini_open: "Mở Figmosha",
     hs_needs_you: "cần bạn", hs_error: "lỗi", hs_holding: "đang làm · giữ bút", hs_running: "đang làm", hs_queued_pen: "chờ bút", hs_queued_slot: "chờ lượt", hs_done_unseen: "xong", hs_stopped: "đã dừng", hs_idle: "rảnh",
     connecting: "Connecting…", connected: "connected", error: "Error", reconnecting: "Reconnecting…",
     rerunBar: "New version: re-run plugin", updateBar: "New version {v}", updateBtn: "Update",
@@ -1311,7 +1331,7 @@ const iconEl = document.getElementById("icon");
 const peersEl = document.getElementById("peers");
 const updateEl = document.getElementById("update");
 let ws = null;
-let reconnectTimer = null;
+let reconnectTimer = null, reconnectAt = 0;   // reconnectAt: when the pending reconnect timer fires (0: none)
 const recentLog = [];
 let identity = { fileKey: null, name: null, docSig: null, pluginVersion: null };
 
@@ -1379,6 +1399,7 @@ function render() {
   document.body.className = (failed ? "err" : stale ? "ok outdated" : offer ? "ok update" : state)
     + (multi ? " multi" : "") + (busy ? " busy" : "")
     + (uiMode === "chat" ? " chatmode" : "") + (unread ? " unread" : "") + (anyBusy() ? " cbusy" : "");
+  renderMini();
 }
 
 // A failed exec turns the status icon red for 2s, then it goes back to normal.
@@ -1420,12 +1441,15 @@ function shortId(id) {
 
 function connect() {
   clearTimeout(reconnectTimer);
+  reconnectAt = 0;
   setStatus(t("connecting"), "pending");
+  if (lost) renderView();   // the lost line drops its countdown: no timer is pending now
   let sock;
   try {
     sock = ws = new WebSocket(SERVER);
   } catch (e) {
     log("[ws] new WebSocket failed: " + e.message);
+    reconnectAt = Date.now() + 2000;
     reconnectTimer = setTimeout(connect, 2000);
     return;
   }
@@ -1520,8 +1544,9 @@ function connect() {
     log("[ws] disconnected");
     lost = true;
     agentOffline();
-    renderView();
+    reconnectAt = Date.now() + 2000;
     reconnectTimer = setTimeout(connect, 2000);
+    renderView();
   };
 }
 
@@ -1543,6 +1568,7 @@ window.onmessage = (e) => {
     return;
   }
   if (m.type === "ui-mode") { setMode(m.mode); return; }  // code.js resized the window
+  if (m.type === "open-chat") { openFromOutside(typeof m.chat === "string" ? m.chat : null); return; }   // the notify button
   if (m.type === "context") { setCtx(m.context); return; }  // the selection or the page changed
   if (m.type === "project") {  // the file's project context
     const had = project !== null, was = had && project.meta ? project.meta.id : undefined;
@@ -1709,7 +1735,8 @@ function chatEvent(ev, chatId) {
   if (!ev) return;
   if (ev.kind === "refused") {
     toast(t("notSent"));
-    if (qSent.size) { qSent.clear(); renderChat(); renderComposer(); }   // a refused answer can be tried again
+    // A refused answer can be tried again: only the last one sent, and only when it was this chat's.
+    if ((!chatId || chatId === openId) && qLast) { qSent.delete(qLast); qLast = null; renderChat(); renderComposer(); }
     newSince = 0; clearTimeout(newTimer);
     if (!restoreHeld() && lastSent && !cInput.value) { cInput.value = lastSent.text || ""; grow(cInput); }
     return;
@@ -1730,7 +1757,7 @@ function chatEvent(ev, chatId) {
   }
   if (ev.kind === "message" && ev.message.from !== "me" && ev.message.from !== "turn" && uiMode !== "chat") unread = true;
   if (!openId || chatId !== openId) return;
-  if (ev.kind === "phase") { phaseEv = ev.phase ? ev : null; renderLive(); renderThreadFoot(); return; }
+  if (ev.kind === "phase") { phaseEv = ev.phase ? ev : null; if (!ev.phase) stopping = false; renderLive(); renderThreadFoot(); return; }
   const was = chat;
   chat = C.reduce(chat, ev);
   if (ev.kind === "history") {
@@ -1767,8 +1794,28 @@ const anyBusy = () => chat.busy || chats.some((c) => WORKING.indexOf(c.state) >=
 const openRow = () => chats.find((c) => c.id === openId) || null;
 const connState = () => (outdated ? "outdated" : state === "err" || lost ? "offline" : state === "ok" ? "" : "connecting");
 
+// figma.notify for the collapsed plugin: a chat that just became done, needs you or failed. Once per
+// (chat, state, updated), never for the first list after open, and only while the plugin is the bar.
+const NOTIFY_STATES = { done_unseen: "ntf_done", needs_you: "ntf_needs", error: "ntf_error" };
+const prevState = {}, told = new Set();
+let sawChats = false;
+function notifyChanges(list) {
+  for (const c of list) {
+    const was = prevState[c.id], key = NOTIFY_STATES[c.state];
+    prevState[c.id] = c.state;
+    if (!sawChats || !key || was === c.state || uiMode !== "bar") continue;
+    const id = `${c.id}:${c.state}:${c.updated}`;
+    if (told.has(id)) continue;
+    if (told.size > 200) told.clear();
+    told.add(id);
+    toCode({ type: "notify", text: t(key, { title: clip(c.title || t("untitled"), 60) }), chat: c.id });
+  }
+  for (const id of Object.keys(prevState)) if (!list.some((c) => c.id === id)) delete prevState[id];
+  sawChats = true;
+}
 function chatsEvent(ev) {
   chats = Array.isArray(ev.chats) ? ev.chats.filter((c) => c && c.id) : [];
+  notifyChanges(chats);
   pen = ev.pen || null;
   runningN = ev.running | 0;
   for (const id of Object.keys(loaded)) if (!chats.some((c) => c.id === id)) delete loaded[id];
@@ -1974,19 +2021,31 @@ function renderList() {
   $c("gSum").textContent = chats.length ? ChatsCore.summary(chats, t) : "";
 }
 // The band of the list: the bridge is gone, the plugin build is old, or every slot is busy.
+const limitText = (until, wait) => "✕ " + (until ? t("band_limit_until", { until }) : t("band_limit")) + (wait ? " · " + t("band_limit_wait") : "");
 function listBand() {
   if (offline()) return { cls: "off", text: t("band_off"), retry: true };
   if (outdated) return { cls: "violet", text: t("band_outdated") };
+  const lim = chats.find((c) => c.state === "error" && c.err && c.err.kind === "rate_limit");
+  if (lim) return { cls: "off", text: limitText(lim.err.until, true) };
   if (runningN >= 3) return { cls: "full", text: t("band_full", { n: runningN }) };
   return null;
 }
+// The band of the thread: the bridge is gone, or this chat stopped on the usage limit; else the mini line.
+function threadBand() {
+  if (offline()) return { cls: "off", text: t("band_off"), retry: true };
+  const r = openRow();
+  if (r && r.state === "error" && r.err && r.err.kind === "rate_limit") return { cls: "off", text: limitText(r.err.until, false) };
+  return null;
+}
+const bandHtml = (b) => `<span>${C.esc(b.text)}</span>` + (b.retry ? `<button type="button" class="gretry" data-act="retry">${C.esc(t("band_retry"))}</button>` : "");
 function renderBands() {
   const m = ChatsCore.mini(chats, connState(), t), lb = listBand(), bl = $c("gBand");
   bl.hidden = !lb; bl.className = "gband" + (lb ? " " + lb.cls : "");
-  bl.innerHTML = lb ? `<span>${C.esc(lb.text)}</span>` + (lb.retry ? `<button type="button" class="gretry" data-act="retry">${C.esc(t("band_retry"))}</button>` : "") : "";
-  const el = $c("gBandT");
-  el.hidden = m.tone === "faint";
-  el.innerHTML = `<span class="tone-${m.tone}" aria-hidden="true">${C.esc(m.ch)}</span><span>${C.esc(m.text)}</span>`;
+  bl.innerHTML = lb ? bandHtml(lb) : "";
+  const el = $c("gBandT"), tb = view === "thread" ? threadBand() : null;
+  el.hidden = !tb && m.tone === "faint";
+  el.className = "gband" + (tb ? " " + tb.cls : "");
+  el.innerHTML = tb ? bandHtml(tb) : `<span class="tone-${m.tone}" aria-hidden="true">${C.esc(m.ch)}</span><span>${C.esc(m.text)}</span>`;
 }
 const REDUCED = "(prefers-reduced-motion: reduce)";
 const reduced = () => !!(window.matchMedia && matchMedia(REDUCED).matches);
@@ -2053,17 +2112,34 @@ function menuAct(what, btn) {
     });
   }
 }
-// After a finished turn: the Continue chip, and what Cmd+Z will undo (T10 own write, T11 a later writer).
+// The chip after a finished turn: Continue; after an error, by its kind: the limit continues, a crash
+// or a missing login sends my last message again (no message of mine: no chip).
+const CHIP_TEXT = { resume: "resume", rerun: "chip_rerun", resend: "chip_resend" };
+let chipAct = null;
+const lastMeText = (ms) => { const m = [...ms].reverse().find((x) => x.from === "me"); return m && String(m.text || "").trim() ? String(m.text) : ""; };
+function footChip(ms) {
+  const last = ms[ms.length - 1];
+  if (!last) return null;
+  if (last.from === "turn" && (last.end === "done" || last.end === "stopped")) return "resume";
+  const lm = [...ms].reverse().find((x) => x.from !== "turn");
+  if (!lm || lm.from !== "system") return null;
+  if (lm.kind === "rate_limit") return "resume";
+  if (lm.kind === "died") return lastMeText(ms) ? "rerun" : null;
+  if (lm.kind === "authentication_failed") return lastMeText(ms) ? "resend" : null;
+  return null;
+}
+// After a finished turn: the chip, and what Cmd+Z will undo (T10 own write, T11 a later writer).
 function renderThreadFoot() {
   const chip = $c("cChip"), note = $c("cNote");
   const ms = view === "thread" ? chat.messages : [], lastMsg = ms[ms.length - 1];
   const idle = !chat.busy && !phaseEv;
-  const show = idle && !!lastMsg && lastMsg.from === "turn" && (lastMsg.end === "done" || lastMsg.end === "stopped");
-  chip.hidden = !show;
-  if (show) chip.textContent = t("resume");
+  chipAct = idle ? footChip(ms) : null;
+  chip.hidden = !chipAct;
+  if (chipAct) chip.textContent = t(CHIP_TEXT[chipAct]);
   // The undo notes follow the row once the chat is idle, whatever the last turn ended with (an error turn may have written).
   const r = openRow(), u = r && r.undo;
-  const text = !(idle && ms.some((m) => m.from === "turn")) ? "" : u === "mine" ? t("undo_mine") : u && u.after ? t("undo_after", { who: u.after === "terminal" ? t("sub_terminal") : u.after }) : "";
+  const lostRun = view === "thread" && offline() && !idle;   // N10: the turn goes on at the bridge
+  const text = lostRun ? t("lost_note") : !(idle && ms.some((m) => m.from === "turn")) ? "" : u === "mine" ? t("undo_mine") : u && u.after ? t("undo_after", { who: u.after === "terminal" ? t("sub_terminal") : u.after }) : "";
   note.hidden = !text; note.textContent = text;
   note.classList.toggle("warn", !!(u && u.after));
 }
@@ -2075,6 +2151,10 @@ function liveInfo() {
   const cur = chat.activity[chat.activity.length - 1], now = Date.now();
   const ev = phaseEv ? Object.assign({}, phaseEv) : { phase: "thinking", text: "", since: busySince };
   if (typeof ev.since !== "number") ev.since = busySince;
+  if (offline()) {   // N10: the turn goes on at the bridge; this line says the window lost it
+    const n = reconnectAt > 0 ? Math.max(1, Math.ceil((reconnectAt - now) / 1000)) : 0;
+    return { ph: "lost", since: ev.since, lead: "✕", leadTone: "err", text: t("lost_line", { host: SERVER.replace(/^wss?:\/\//, "").replace(/\/.*$/, "") }), quiet: false, shimmer: false, hold: null, right: n ? t("lost_retry", { n }) : "", rightTone: "err" };
+  }
   if (stopping) ev.phase = "stopping";
   else if (ev.phase === "thinking" || ev.phase === "tool") {
     if (chat.stream) ev.phase = "writing";
@@ -2099,7 +2179,7 @@ function renderLive() {
   if (L && L.quiet && L.ph === "starting" && !startTimer) {   // the starting line shows at 300 ms, not at the next tick
     startTimer = setTimeout(() => { startTimer = null; renderLive(); }, Math.max(1, 300 - (Date.now() - L.since)));
   }
-  $c("cGlow").classList.toggle("on", !!L && L.ph !== "pen_wait");
+  $c("cGlow").classList.toggle("on", !!L && L.ph !== "pen_wait" && L.ph !== "lost");
   if (!L) return;
   row.classList.toggle("quiet", L.quiet);
   const lead = $c("cLead"), step = $c("cStep"), time = $c("cTime");
@@ -2168,15 +2248,23 @@ function wireScreens() {
   document.addEventListener("click", (e) => { if (rowMenu && !e.target.closest(".grmenu, .grmore")) closeRowMenu(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && rowMenu && !e.defaultPrevented) { e.preventDefault(); const id = rowMenu; closeRowMenu(); const b = $c("gGroups").querySelector(`.grmore[data-more="${id}"]`); if (b) b.focus(); } });
   $c("gBand").addEventListener("click", (e) => { if (e.target.closest("[data-act=retry]")) retryBridge(); });
+  $c("gBandT").addEventListener("click", (e) => { if (e.target.closest("[data-act=retry]")) retryBridge(); });
   $c("gBack").onclick = () => showList();
   $c("gTitle").onclick = editTitle;
   $c("gMore").onclick = toggleMenu;
   $c("gMenu").addEventListener("click", (e) => { const b = e.target.closest("[data-m]"); if (b) menuAct(b.dataset.m, b); });
   document.addEventListener("click", (e) => { if (!$c("gMenu").hidden && !e.target.closest("#gMenu, #gMore")) closeMenu(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$c("gMenu").hidden && !e.defaultPrevented) { e.preventDefault(); closeMenu(); $c("gMore").focus(); } });
-  $c("cChip").onclick = () => { if (openId && !wsSend({ type: "chat-send", chat: openId, text: t("resume") })) toast(t("noBridge")); };
+  $c("cChip").onclick = () => {
+    if (!openId || !chipAct) return;
+    if (chipAct === "resume") { if (!wsSend({ type: "chat-send", chat: openId, text: t("resume") })) toast(t("noBridge")); return; }
+    const text = lastMeText(chat.messages);   // rerun and resend: my last message again, to this chat
+    if (text) chatSend({ text });
+  };
   $c("cTyping").addEventListener("click", (e) => { const b = e.target.closest(".gsee"); if (b) openChat(b.dataset.chat); });
   cMsgs.addEventListener("click", (e) => {
+    const lg = e.target.closest(".glogbtn");
+    if (lg) { const id = +lg.dataset.log; if (openLogs.has(id)) openLogs.delete(id); else openLogs.add(id); renderChat(); return; }
     const f = e.target.closest(".gfold"); if (!f) return;
     const id = +f.dataset.turn; if (openTurns.has(id)) openTurns.delete(id); else openTurns.add(id);
     renderChat();
@@ -2336,6 +2424,8 @@ function qParse(raw) {
   return { q: String(raw == null ? "" : raw), opts: [] };
 }
 const qSent = new Set();   // "msg-i" of answers sent from the card, until the answer message arrives
+let qLast = null;          // the last of them: the one a `refused` event gives back
+const qMark = (k) => { qSent.add(k); qLast = k; };
 // The question the keys answer: the first unanswered one of the last agent message, unless the designer moved on.
 function openAsk() {
   if (view !== "thread") return null;
@@ -2405,6 +2495,21 @@ function remHtml(m) {
       + "</div></div>";
   }).join("");
 }
+// A system message by its error kind (spec 7.2). The turn record above it already drew the ✕ step.
+// Gray is not an error; red is. Only the kinds with their own note come here; any other is the red bubble.
+const EXIT_RE = /\((?:код|code|mã)\s+(-?\d+)\)/i;
+const openLogs = new Set();   // ids of died notes whose log is open
+function sysNote(m) {
+  const gray = (x) => `<div class="gnote">${x}</div>`;
+  if (m.kind === "rate_limit") return gray(C.esc(t("note_kept")));
+  if (m.kind === "lost") return gray(C.esc(t("note_lost")));
+  if (m.kind === "authentication_failed") return gray(C.esc(t("note_auth")) + `<pre class="gcmd">$ claude /login</pre>`);
+  if (m.kind !== "died") return "";
+  const text = String(m.text || ""), mm = EXIT_RE.exec(text);
+  const log = (mm ? text.slice(mm.index + mm[0].length) : "").replace(/^[.\s]+/, "").trim(), open = openLogs.has(m.id);
+  return `<div class="gnote err">${C.esc(mm ? t("note_died", { n: mm[1] }) : t("note_died_nocode"))}</div>` + gray(C.esc(t("note_kept")))
+    + (log ? `<button type="button" class="glogbtn" data-log="${m.id}" aria-expanded="${open}"><span class="gl" aria-hidden="true">${open ? "▾" : "▸"}</span><span>${C.esc(t("note_log"))}</span></button>` + (open ? `<pre class="glog">${C.esc(log)}</pre>` : "") : "");
+}
 function rowHtml(m, last, ans) {
   if (m.from === "turn") return "";   // a turn record is no message; it is drawn as its own block later
   const quote = m.quote ? `<button type="button" class="mq" data-goto="${m.quote.id}"><b>${whoName(m.quote)}</b><span>${C.esc(m.quote.text)}</span></button>` : "";
@@ -2413,7 +2518,8 @@ function rowHtml(m, last, ans) {
     ? `<div class="acts">${m.actions.map((x, i) => `<button type="button" class="act" data-act="${C.esc(x)}"><span class="ak" aria-hidden="true">${C.actionLetter(i)}</span><span>${C.esc(x)}</span></button>`).join("")}</div>` : "";
   const text = (m.text || "").trim();
   const rem = m.from === "claude" && Array.isArray(m.remember) ? remHtml(m) : "";
-  const bubble = text || m.questions || acts || rem ? `<div class="msg ${m.from}${m.from === "system" && !m.error ? " info" : ""}">${quote}${C.renderText(text)}${m.questions ? qsHtml(m, ans) : ""}${rem}${acts}</div>` : quote;
+  const note = m.from === "system" ? sysNote(m) : "";
+  const bubble = note ? note : text || m.questions || acts || rem ? `<div class="msg ${m.from}${m.from === "system" && !m.error ? " info" : ""}">${quote}${C.renderText(text)}${m.questions ? qsHtml(m, ans) : ""}${rem}${acts}</div>` : quote;
   const ctx = m.from === "me" && validCtx(m.context) ? `<div class="mctx">${C.esc(ctxLabel(m.context))}</div>` : "";
   return `<div class="mrow ${m.from}" data-mid="${m.id}">${imgs}${bubble}${ctx}<div class="mfoot"><small class="meta">${hhmm(m.t)}</small>${m.from === "system" ? "" : `<button type="button" class="qbtn" data-q="${m.id}" aria-label="${t("quote")}" title="${t("quote")}">${QUOTE_SVG}</button>`}</div></div>`;
 }
@@ -2511,7 +2617,31 @@ function setMode(mode) {
   if (uiMode === "chat") unread = false;
   render();
   if (uiMode === "chat") { cMsgs._seen = false; cMsgs._html = ""; renderView(); renderChat(); (onboardOn ? $c("onNext") : cInput).focus(); }
+  if (uiMode === "chat" && pendingNav) { const n = pendingNav; pendingNav = null; goTo(n); }
 }
+
+// ── the mini bar (the collapsed plugin): Figmosha + ChatsCore.mini ──
+function renderMini() {
+  const el = $c("mini"), m = ChatsCore.mini(chats, connState(), t), ch = el.querySelector(".mch"), tx = el.querySelector(".mtx");
+  ch.textContent = m.ch; ch.className = "mch tone-" + m.tone; tx.textContent = m.text;
+  el.title = m.text; el.setAttribute("aria-label", t("mini_open") + ": " + m.text);
+}
+LANG_HOOKS.push(renderMini);
+// A click opens the plugin on the chat that needs me; on the list when several do; with none, on the chat
+// opened last (this window's thread; the list when it was closed). code.js resizes, then setMode lands there.
+let pendingNav = null;   // {chat} or {list: true}
+function goTo(nav) {
+  if (nav && nav.chat && chats.some((c) => c.id === nav.chat)) { if (!(view === "thread" && openId === nav.chat)) openChat(nav.chat); }
+  else showList(true);
+}
+// code.js's notify button: the window is chat-sized already; that chat, or the list when it is gone.
+function openFromOutside(id) { pendingNav = null; goTo({ chat: id }); }
+function miniClick() {
+  const needs = chats.filter((c) => c.state === "needs_you"), r = view === "thread" ? openRow() : null;
+  pendingNav = needs.length === 1 ? { chat: needs[0].id } : needs.length > 1 ? { list: true } : r ? { chat: r.id } : { list: true };
+  toCode({ type: "ui-mode", mode: "chat" });
+}
+$c("mini").onclick = miniClick;
 
 // ── the pill composer: + menu, mode, send/stop, key hints, queued chip, peek ──
 const STOP_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3" fill="currentColor"/></svg>';
@@ -2609,12 +2739,12 @@ document.addEventListener("keydown", (e) => {
 // An answer from the thread's own card (an option, a key, or Esc).
 function answerOpen(a, text) {
   if (!chatSend({ text, answer: { msg: a.msg, i: a.i } })) return false;
-  qSent.add(a.msg + "-" + a.i);
+  qMark(a.msg + "-" + a.i);
   renderChat(); renderComposer();
   return true;
 }
 function resetThreadState() {
-  qSent.clear(); queued = []; restoreAfterStop(); lastEsc = 0;
+  qSent.clear(); qLast = null; queued = []; restoreAfterStop(); lastEsc = 0;
   clearTimeout(peekTimer); peekTimer = null; peekDone = null;
   disarm(); rowMenu = null; rowEdit = null; plusMenu(false);
 }
@@ -2687,10 +2817,15 @@ LANG_HOOKS.push(renderCtx);
 $c("cClip").onclick = () => { plusMenu(false); $c("cFile").click(); };
 $c("cFile").addEventListener("change", (e) => { addFiles([...e.target.files]); e.target.value = ""; });
 $c("cAtt").addEventListener("click", (e) => { const b = e.target.closest("[data-rm]"); if (b) { attached.splice(+b.dataset.rm, 1); renderAtt(); } });
+// A stop the bridge never answers (lost, or the turn was already over) must not lock Stop for good:
+// after STOP_MS stopping lets go, and Esc Esc or the button can try again.
+const STOP_MS = 5000;
+let stopAt = 0;
 function doStop() {
   if (stopping) return true;   // already on its way: no second chat-stop
   if (!ws || ws.readyState !== WebSocket.OPEN) { toast(t("noBridge")); return false; }
-  stopping = true; renderChat(); renderComposer();
+  stopping = true; stopAt = Date.now(); renderChat(); renderComposer();
+  setTimeout(() => { if (stopping && Date.now() - stopAt >= STOP_MS - 100) { stopping = false; renderChat(); renderComposer(); } }, STOP_MS);
   try { ws.send(JSON.stringify({ type: "chat-stop", chat: openId })); return true; } catch (e) { stopping = false; renderChat(); renderComposer(); toast(t("notStopped")); return false; }
 }
 $c("cStop").onclick = doStop;
@@ -2764,7 +2899,7 @@ cMsgs.addEventListener("click", (e) => {
   const qo = e.target.closest(".qopt");
   if (qo && !qo.disabled) {
     const [msg, i] = qo.dataset.k.split("-").map(Number), m = chat.messages.find((x) => x.id === msg), o = m && Array.isArray(m.questions) ? qParse(m.questions[i]).opts[+qo.dataset.n] : null;
-    if (o && chatSend({ text: o.t, answer: { msg, i } })) { qSent.add(qo.dataset.k); renderChat(); renderComposer(); }
+    if (o && chatSend({ text: o.t, answer: { msg, i } })) { qMark(qo.dataset.k); renderChat(); renderComposer(); }
     return;
   }
   const qb = e.target.closest(".qbtn"); if (qb) { setQuote(+qb.dataset.q); return; }
@@ -2790,7 +2925,7 @@ cMsgs.addEventListener("submit", (e) => {
   const t = f.querySelector("textarea"), text = t.value.trim(); if (!text) { t.focus(); return; }
   const [msg, i] = f.dataset.k.split("-").map(Number);
   if (!chatSend({ text, answer: { msg, i } })) return;
-  qSent.add(f.dataset.k);
+  qMark(f.dataset.k);
   f.classList.add("sending"); t.disabled = true;
   delete qDraft[f.dataset.k];
   const next = [...f.closest(".qs").querySelectorAll(".qf")].find((x) => x !== f);

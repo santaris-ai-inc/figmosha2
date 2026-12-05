@@ -1072,6 +1072,202 @@ async function fixRound1() {
   check("the unused CSS is gone", [p.get("document.documentElement.outerHTML").includes(".clip:hover"), p.get("I18N.vi.mode_label")], [false, undefined]);
 }
 
+// ── Task 7: notes by error kind, the lost-bridge line, the mini bar, notify, two Task 6 minors ──
+const sysMsg = (id, kind, text, extra = {}) => Object.assign({ id, from: "system", text, t: 1700000000, error: kind !== "lost", kind }, extra);
+const errTurn = (id) => turnRec(id, [{ k: "error", text: "Failed", ms: 0 }], 1000, "error");
+
+async function errorNotes() {
+  let p = await thread({ messages: [me(1, "go"), sysMsg(2, "rate_limit", "Limit used\nresets 5pm", { until: "17:00" }), errTurn(3)] });
+  p.lastRow({ state: "error", err: { kind: "rate_limit", until: "17:00" } });
+  const tb = p.$("#gBandT");
+  check("rate limit: the red band names the time", [tb.hidden, tb.className.includes("off"), txt(tb).includes(p.tr("band_limit_until", { until: "17:00" }))], [false, true, true]);
+  check("the gray note says what is kept", [p.thread().includes(p.tr("note_kept")), !!p.$("#cMsgs .gnote:not(.err)"), p.$$("#cMsgs .msg.system").length], [true, true, 0]);
+  check("and the chip continues", [p.$("#cChip").hidden, txt(p.$("#cChip"))], [false, p.tr("resume")]);
+  p.click(p.$("#cChip"));
+  check("the chip sends the continue text to this chat", p.last("chat-send"), { type: "chat-send", chat: A, text: p.tr("resume") });
+  p.lastRow({ state: "error", err: { kind: "rate_limit" } });
+  check("no time: the band drops the 'until'", [txt(p.$("#gBandT")).includes(p.tr("band_limit")), txt(p.$("#gBandT")).includes("17:00")], [true, false]);
+  p.lastRow({ state: "error", err: { kind: "rate_limit", until: "<img src=x onerror=1>" } });
+  check("a hostile time is text", p.$$("#gBandT img").length, 0);
+  p.lastRow({ state: "error", err: { kind: "rate_limit", until: "17:00" } });
+  p.click(p.$("#gBack"));
+  p.list([row(A, { state: "error", err: { kind: "rate_limit", until: "17:00" } }), row(B)]);
+  check("the list band adds that waiting chats will not run", [p.$("#gBand").hidden, txt(p.$("#gBand")).includes(p.tr("band_limit_wait")), txt(p.$("#gBand")).includes(p.tr("band_limit_until", { until: "17:00" }))], [false, true, true]);
+  p.list([row(A, { state: "idle" }), row(B)]);
+  check("a chat that is not in error leaves no limit band", p.$("#gBand").hidden, true);
+
+  p = await thread({ messages: [me(1, "make it blue"), sysMsg(2, "died", "Claude Code stopped (code 137). boom\nline two"), errTurn(3)] });
+  check("died: the red note has the exit code", [p.thread().includes(p.tr("note_died", { n: 137 })), !!p.$("#cMsgs .gnote.err")], [true, true]);
+  check("the log is folded, with a visible mark", [p.thread().includes("boom"), txt(p.$(".glogbtn")).includes(p.tr("note_log")), p.$(".glogbtn").getAttribute("aria-expanded")], [false, true, "false"]);
+  p.click(p.$(".glogbtn"));
+  check("a click opens the log", [p.thread().includes("boom"), p.thread().includes("line two"), p.$(".glogbtn").getAttribute("aria-expanded")], [true, true, "true"]);
+  check("the chip re-runs the turn", txt(p.$("#cChip")), p.tr("chip_rerun"));
+  p.click(p.$("#cChip"));
+  check("it sends the last message of mine, with the chat id", p.last("chat-send"), { type: "chat-send", chat: A, text: "make it blue" });
+  p = await thread({ messages: [me(1, "first"), cl(2, "ok"), me(3, "second"), sysMsg(4, "died", "Claude Code stopped (code 1)."), errTurn(5)] });
+  p.click(p.$("#cChip"));
+  check("the LAST message of mine", p.last("chat-send").text, "second");
+  check("no tail: no fold button", p.$$(".glogbtn").length, 0);
+  p = await thread({ messages: [sysMsg(2, "died", "Claude Code stopped (code 1). x"), errTurn(3)] });
+  check("no message of mine: the chip is hidden", p.$("#cChip").hidden, true);
+  p = await thread({ messages: [me(1, "go"), sysMsg(2, "died", "Claude Code stopped (code 1). <img src=x onerror=1>"), errTurn(3)] });
+  p.click(p.$(".glogbtn"));
+  check("a hostile log is text", p.$$("#cMsgs img").length, 0);
+  p = await thread({ messages: [me(1, "go"), sysMsg(2, "died", "Claude Code stopped (code 1). x"), errTurn(3), me(4, "again")] });
+  check("a new message of mine takes the chip away", p.$("#cChip").hidden, true);
+
+  p = await thread({ messages: [me(1, "go"), sysMsg(2, "authentication_failed", "Claude Code is not logged in."), errTurn(3)] });
+  check("not logged in: a mono command block", txt(p.$("#cMsgs .gcmd")), "$ claude /login");
+  check("gray note, and the chip is Send again", [!!p.$("#cMsgs .gnote:not(.err)"), txt(p.$("#cChip"))], [true, p.tr("chip_resend")]);
+  p.click(p.$("#cChip"));
+  check("it resends my last message", p.last("chat-send"), { type: "chat-send", chat: A, text: "go" });
+
+  p = await thread({ messages: [me(1, "go"), sysMsg(2, "lost", "Old conversation not found"), cl(3, "Hi")] });
+  check("lost: a gray note, not an error", [p.thread().includes(p.tr("note_lost")), !!p.$("#cMsgs .gnote:not(.err)"), p.$$("#cMsgs .msg.system").length, p.$("#cChip").hidden], [true, true, 0, true]);
+
+  p = await thread({ messages: [me(1, "go"), sysMsg(2, "server_error", "The Claude server does not answer now.\nAPI Error: 529"), errTurn(3)] });
+  check("any other kind: the red note, the error sentence first", [p.$$("#cMsgs .msg.system").length, p.$("#cMsgs .msg.system").textContent.startsWith("The Claude server")], [1, true]);
+  check("no script errors", p.errors, []);
+}
+
+async function lostBridgeMidTurn() {
+  const p = await thread({ busy: true, messages: [me(1, "go")] });
+  phase(p, "tool", "Edit header", 1000);
+  p.ws().close();
+  const tb = p.$("#gBandT");
+  check("N10: a red band on the chat screen, with Retry", [tb.hidden, tb.className.includes("off"), txt(tb).includes(p.tr("band_off")), !!p.$("#gBandT [data-act=retry]")], [false, true, true, true]);
+  check("the running line becomes the lost line with a countdown", [txt(p.$("#cLead")), txt(p.$("#cStep")).includes(p.tr("lost_line", { host: "localhost:8787" })), txt(p.$("#cTime"))], ["✕", true, p.tr("lost_retry", { n: 2 })]);
+  check("a gray note: the turn still runs at the bridge", txt(p.$("#cNote")), p.tr("lost_note"));
+  p.advance(1000); p.fire(1000);
+  check("the countdown follows the reconnect timer", txt(p.$("#cTime")), p.tr("lost_retry", { n: 1 }));
+  const n = p.sockets.length;
+  p.click(p.$("#gBandT [data-act=retry]"));
+  check("Retry connects again", p.sockets.length, n + 1);
+  check("while connecting there is no timer: no countdown part", txt(p.$("#cTime")), "");
+  await wait(20);
+  check("reconnected: the band and the ✕ step are gone", [p.$("#gBandT").className.includes("off"), txt(p.$("#cLead")) === "✕", txt(p.$("#cStep")).includes(p.tr("lost_line", { host: "localhost:8787" })), txt(p.$("#cNote"))], [false, false, false, ""]);
+
+  const q = await thread({ busy: true, messages: [me(1, "go")] });
+  phase(q, "tool", "Edit", 1000);
+  q.ws().close();
+  q.fire(2000);
+  check("the timer fired: no countdown until the next close", txt(q.$("#cTime")), "");
+  await wait(20);
+  check("it connected by itself and cleared the line", [txt(q.$("#cStep")).includes(q.tr("lost_line", { host: "localhost:8787" })), q.$("#gBandT").className.includes("off")], [false, false]);
+}
+
+async function miniBar() {
+  let p = await open({ mode: "bar", fake: true, chats: [row(A, { state: "needs_you", title: "Audit" }), row(B)] });
+  const mini = () => p.get("ChatsCore.mini(chats, connState(), t)");
+  const m = mini();
+  check("the bar shows Figmosha, the mini glyph and the mini text", [txt(p.$("#bar #mini b")), txt(p.$("#bar #mini .mch")), txt(p.$("#bar #mini .mtx"))], ["Figmosha", m.ch, m.text]);
+  check("it is a button the keyboard reaches", [p.$("#mini").tagName, p.$("#mini").tabIndex, !!p.$("#mini").getAttribute("aria-label")], ["BUTTON", 0, true]);
+  p.list([row(A, { state: "error", title: "Export SVG" }), row(B)]);
+  check("an error shows ✕ and the title", [txt(p.$("#mini .mch")), txt(p.$("#mini .mtx"))], ["✕", p.tr("mini_err", { title: "Export SVG" })]);
+  p.list([row(A, { state: "needs_you", title: "<img src=x onerror=1>" }), row(B)]);
+  check("a hostile title is text", p.$$("#bar img").length, 0);
+
+  const go = (id) => { p.pm({ type: "ui-mode", mode: "chat" }); };
+  p = await open({ mode: "bar", fake: true, chats: [row(A, { state: "needs_you" }), row(B)] });
+  p.click(p.$("#mini"));
+  check("a click asks code.js for the chat window", p.code("ui-mode").pop(), { type: "ui-mode", mode: "chat" });
+  go();
+  check("one chat needs me: its thread opens", [p.view(), p.last("chat-load").chat], ["thread", A]);
+
+  p = await open({ mode: "bar", fake: true, chats: [row(A, { state: "needs_you" }), row(B, { state: "needs_you" })] });
+  p.click(p.$("#mini")); go();
+  check("more than one: the list", [p.view(), p.of("chat-load").length], ["list", 0]);
+
+  p = await open({ mode: "bar", fake: true, chats: [row(A), row(B)] });
+  p.click(p.$("#mini")); go();
+  check("none and no chat opened before: the list", p.view(), "list");
+  p.click(p.row(B));
+  p.pm({ type: "ui-mode", mode: "bar" });
+  p.click(p.$("#mini")); go();
+  check("none: the chat opened last", [p.view(), p.last("chat-load").chat], ["thread", B]);
+  p.click(p.$("#gBack"));
+  p.pm({ type: "ui-mode", mode: "bar" });
+  p.click(p.$("#mini")); go();
+  check("none, and the thread was closed: the list", p.view(), "list");
+
+  p = await open({ mode: "bar", fake: true, chats: [row(A, { state: "needs_you" }), row(B)] });
+  p.click(p.$("#mini"));
+  p.list([row(B)]);
+  go();
+  check("the chat was deleted meanwhile: the list", p.view(), "list");
+  p.pm({ type: "ui-mode", mode: "bar" }); p.pm({ type: "ui-mode", mode: "chat" });
+  check("later switches do not repeat the old click", p.view(), "list");
+
+  p = await open({ mode: "bar", fake: true, chats: [row(A), row(B)] });
+  p.pm({ type: "ui-mode", mode: "chat" });
+  p.pm({ type: "open-chat", chat: B });
+  check("open-chat opens that chat", [p.view(), p.last("chat-load").chat], ["thread", B]);
+  p.pm({ type: "open-chat", chat: Z });
+  check("a chat that is gone: the list", p.view(), "list");
+  p.pm({ type: "open-chat", chat: { bad: 1 } });
+  check("garbage is ignored", [p.view(), p.errors], ["list", []]);
+}
+
+async function notifyEvents() {
+  let p = await open({ mode: "bar", fake: true, chats: [row(A, { state: "needs_you" }), row(B, { state: "running" })] });
+  check("the first chats event after open never notifies", p.code("notify").length, 0);
+  p.list([row(A, { state: "needs_you" }), row(B, { state: "done_unseen", updated: 1700000100, title: "Rename <layers>" })]);
+  check("a chat that turns done_unseen: one notify, plain text with its title",
+        p.code("notify"), [{ type: "notify", text: p.tr("ntf_done", { title: "Rename <layers>" }), chat: B }]);
+  p.list([row(A, { state: "needs_you" }), row(B, { state: "done_unseen", updated: 1700000100, title: "Rename <layers>" })]);
+  check("the same event again: no second one", p.code("notify").length, 1);
+  p.list([row(A, { state: "idle" }), row(B, { state: "running", updated: 1700000200 })]);
+  p.list([row(A, { state: "needs_you", updated: 1700000300, title: "Audit" }), row(B, { state: "error", updated: 1700000300, title: "Export" })]);
+  check("needs_you and error each notify", p.code("notify").slice(1).map((m) => [m.text, m.chat]), [[p.tr("ntf_needs", { title: "Audit" }), A], [p.tr("ntf_error", { title: "Export" }), B]]);
+  p.list([row(A, { state: "idle" }), row(B, { state: "idle" })]);
+  p.list([row(A, { state: "needs_you", updated: 1700000300, title: "Audit" }), row(B)]);
+  check("the same (chat, state, updated) is told once", p.code("notify").length, 3);
+  p.list([row(A, { state: "idle" }), row(B)]);
+  p.list([row(A, { state: "needs_you", updated: 1700000400, title: "Audit" }), row(B)]);
+  check("a new update of it is told again", p.code("notify").length, 4);
+  p.list([row(A, { state: "running" }), row(B)]);
+  p.list([row(A, { state: "stopped", updated: 1700000500 }), row(B)]);
+  check("other states never notify", p.code("notify").length, 4);
+
+  p.pm({ type: "ui-mode", mode: "chat" });
+  p.list([row(A, { state: "running" }), row(B)]);
+  p.list([row(A, { state: "done_unseen", updated: 1700000600 }), row(B)]);
+  check("open as chat: no notify", p.code("notify").length, 4);
+  check("no script errors", p.errors, []);
+}
+
+async function taskSixMinors() {
+  let p = await asking();
+  p.key("1");
+  p.get("answerOpen({ msg: 5, i: 1 }, 'wide')");
+  check("two answers sent", p.get("[...qSent].sort().join()"), "5-0,5-1");
+  p.push({ kind: "refused" }, B);
+  check("a refusal of another chat touches nothing", p.get("[...qSent].sort().join()"), "5-0,5-1");
+  p.push({ kind: "refused" }, A);
+  check("a refusal clears only the answer that was refused", p.get("[...qSent].sort().join()"), "5-0");
+  p.push({ kind: "refused" }, A);
+  check("a second refusal has nothing more to clear", p.get("[...qSent].sort().join()"), "5-0");
+
+  const run = async () => { const q = await thread({ messages: [me(1, "go")] }); phase(q, "thinking", "", 1000); return q; };
+  p = await run();
+  check("running from the phase only", p.get("[chat.busy, running_()]"), [false, true]);
+  p.key("Escape"); p.key("Escape");
+  check("Esc Esc stops once", p.of("chat-stop").length, 1);
+  p.key("Escape"); p.key("Escape");
+  check("it is stopping: no second stop", p.of("chat-stop").length, 1);
+  p.advance(5000); p.fire(5000);
+  check("the stop was lost: after 5 s stopping lets go", [p.get("stopping"), p.$("#cStop").disabled], [false, false]);
+  p.key("Escape"); p.key("Escape");
+  check("so Esc Esc can try again", p.of("chat-stop").length, 2);
+  p.advance(2000); p.fire(5000);
+  check("the old timer does not cut a fresh stop short", p.get("stopping"), true);
+
+  p = await run();
+  p.click(p.$("#cStop"));
+  p.push({ kind: "phase", phase: null }, A);
+  check("a phase event that says idle ends stopping", [p.get("stopping"), p.of("chat-stop").length], [false, 1]);
+}
+
 async function outside() {
   const p = await open({ mode: "bar" });
   p.push(p.say("while closed"), B);
@@ -1081,7 +1277,7 @@ async function outside() {
 
 (async () => {
   for (const [name, fn] of [["startup", startup], ["navigation", navigation], ["listEvents", listEvents], ["search", search],
-                            ["explicitChat", explicitChat], ["newChat", newChat], ["sendsFromOutside", sendsFromOutside], ["firstRun", firstRun], ["doubleNew", doubleNew], ["listNormal", listNormal], ["holdingAndQueue", holdingAndQueue], ["terminalHolder", terminalHolder], ["skeleton", skeleton], ["emptyAndChips", emptyAndChips], ["findIt", findIt], ["bands", bands], ["foldEarlier", foldEarlier], ["hostileTitle", hostileTitle], ["composerDispatch", composerDispatch], ["restoreOnlyOnTheList", restoreOnlyOnTheList], ["answerKeyHandler", answerKeyHandler], ["liveLine", liveLine], ["reducedMotion", reducedMotion], ["turnRecords", turnRecords], ["doneFooter", doneFooter], ["headerAndMenu", headerAndMenu], ["deletedElsewhere", deletedElsewhere], ["confirmDelete", confirmDelete], ["hostileThread", hostileThread], ["sharedTick", sharedTick], ["foldedMinors", foldedMinors], ["pillComposer", pillComposer], ["questionCards", questionCards], ["confirmCards", confirmCards], ["peekOfAnotherChat", peekOfAnotherChat], ["escEscAndQueued", escEscAndQueued], ["rowMenu", rowMenu], ["startingTimerNeedsASince", startingTimerNeedsASince], ["fixRound1", fixRound1], ["outside", outside]]) {
+                            ["explicitChat", explicitChat], ["newChat", newChat], ["sendsFromOutside", sendsFromOutside], ["firstRun", firstRun], ["doubleNew", doubleNew], ["listNormal", listNormal], ["holdingAndQueue", holdingAndQueue], ["terminalHolder", terminalHolder], ["skeleton", skeleton], ["emptyAndChips", emptyAndChips], ["findIt", findIt], ["bands", bands], ["foldEarlier", foldEarlier], ["hostileTitle", hostileTitle], ["composerDispatch", composerDispatch], ["restoreOnlyOnTheList", restoreOnlyOnTheList], ["answerKeyHandler", answerKeyHandler], ["liveLine", liveLine], ["reducedMotion", reducedMotion], ["turnRecords", turnRecords], ["doneFooter", doneFooter], ["headerAndMenu", headerAndMenu], ["deletedElsewhere", deletedElsewhere], ["confirmDelete", confirmDelete], ["hostileThread", hostileThread], ["sharedTick", sharedTick], ["foldedMinors", foldedMinors], ["pillComposer", pillComposer], ["questionCards", questionCards], ["confirmCards", confirmCards], ["peekOfAnotherChat", peekOfAnotherChat], ["escEscAndQueued", escEscAndQueued], ["rowMenu", rowMenu], ["startingTimerNeedsASince", startingTimerNeedsASince], ["fixRound1", fixRound1], ["errorNotes", errorNotes], ["lostBridgeMidTurn", lostBridgeMidTurn], ["miniBar", miniBar], ["notifyEvents", notifyEvents], ["taskSixMinors", taskSixMinors], ["outside", outside]]) {
     console.log("\n" + name);
     try { await fn(); } catch (e) { failed++; console.log(" FAIL " + name + " threw: " + (e && e.stack || e)); }
   }
