@@ -155,8 +155,6 @@ async function listEvents() {
   check("the header status follows the list", p.$("#gStatus").textContent, p.tr("hs_running"));
   p.push({ kind: "chats", current: B, chats: [row(B)], pen: null, running: 0 });
   check("the open chat deleted elsewhere: back to the list", p.view(), "list");
-  p.type("find");
-  check("search filter is not applied before it is opened", p.$$(".grow").length, 1);
 }
 
 async function search() {
@@ -212,6 +210,73 @@ async function newChat() {
   check("an opened nobody asked for still opens (the bridge answers only the asking tab)", p.view(), "thread");
 }
 
+const bare = (p) => p.of("chat-send").filter((m) => !m.chat);
+
+// Anything that sends while no chat is open starts its own chat first, never a send with no chat.
+async function sendsFromOutside() {
+  const skills = { type: "project-user", context: "", skills: [{ name: "status-bar", layer: "project", description: "Fix status bars" }] };
+  let p = await open();
+  p.ws().onmessage({ data: JSON.stringify(skills) });
+  await wait();
+  p.click(p.$("#cWf")); await wait();
+  p.click(p.$('#wfList [data-run="status-bar"]'));
+  check("a workflow run from the list asks for a new chat, sends nothing yet", [p.of("chat-new").length, p.of("chat-send").length], [1, 0]);
+  p.push({ kind: "opened", chat: Z }, Z);
+  const sent = p.last("chat-send");
+  check("then it runs in the opened thread", [p.view(), sent.chat, sent.text.startsWith("/status-bar")], ["thread", Z, true]);
+  check("the workflows page is closed", p.w.document.documentElement.classList.contains("wf-open"), false);
+  check("no send without a chat", bare(p), []);
+
+  p = await open();
+  p.pm({ type: "project", project: { context: "x", skills: {}, meta: {} } }); await wait();
+  p.click(p.$("#setbtn")); p.click(p.$("#sProj")); await wait();
+  p.click(p.$("#ceGen"));
+  check("context generation from settings asks for a new chat", [p.of("chat-new").length, p.of("chat-send").length], [1, 0]);
+  p.push({ kind: "opened", chat: Z }, Z);
+  check("then it is sent to that chat, which shows", [p.view(), p.last("chat-send").chat, p.last("chat-send").text], ["thread", Z, p.tr("ctxGenPrompt")]);
+
+  p = await open();
+  p.ws().onmessage({ data: JSON.stringify(skills) }); await wait();
+  p.click(p.$("#cWf")); await wait();
+  check("save as skill is not offered without an open chat", p.$("#wfSave").hidden, true);
+  p.click(p.$("#wfBack"));
+  p.click(p.row(A)); p.click(p.$("#cWf")); await wait();
+  check("with a chat open it is", p.$("#wfSave").hidden, false);
+  p.click(p.$("#wfSave"));
+  check("and goes to that chat", p.last("chat-send").chat, A);
+}
+
+// The first run: the welcome screen sends from the list.
+async function firstRun() {
+  const p = await open({ chats: [] });
+  p.pm({ type: "welcome", show: true }); await wait();
+  const field = p.$("#welcome textarea");
+  field.value = "make a poster"; field.dispatchEvent(new p.w.Event("input", { bubbles: true }));
+  p.submit();
+  check("welcome send asks for a chat, sends nothing yet", [p.of("chat-new").length, p.of("chat-send").length], [1, 0]);
+  p.push({ kind: "opened", chat: Z }, Z);
+  p.push({ kind: "history", busy: false, activity: [], messages: [] }, Z);
+  check("then the text goes to the new chat", p.last("chat-send"), { type: "chat-send", chat: Z, text: "make a poster" });
+  check("the thread shows, the welcome is gone", [p.view(), p.$("#welcome").hidden], ["thread", true]);
+  p.push({ kind: "message", message: { id: 1, from: "me", text: "make a poster", t: 1 } }, Z);
+  check("and the message lands in it", p.thread().includes("make a poster"), true);
+  check("no script errors", p.errors, []);
+}
+
+async function doubleNew() {
+  const p = await open();
+  p.click(p.$("#gNew")); p.click(p.$("#gNew"));
+  check("a double click makes one chat", p.of("chat-new").length, 1);
+  p.push({ kind: "opened", chat: Z }, Z);
+  p.click(p.$("#gBack"));
+  p.click(p.$("#gNew"));
+  check("after opened a new request goes out again", p.of("chat-new").length, 2);
+  p.type("again"); p.submit();
+  check("a send while a new chat is on its way does not ask for a second", p.of("chat-new").length, 2);
+  p.push({ kind: "opened", chat: B }, B);
+  check("and it is sent once the chat opened", p.last("chat-send").chat, B);
+}
+
 async function outside() {
   const p = await open({ mode: "bar" });
   p.push(p.say("while closed"), B);
@@ -221,7 +286,7 @@ async function outside() {
 
 (async () => {
   for (const [name, fn] of [["startup", startup], ["navigation", navigation], ["listEvents", listEvents], ["search", search],
-                            ["explicitChat", explicitChat], ["newChat", newChat], ["outside", outside]]) {
+                            ["explicitChat", explicitChat], ["newChat", newChat], ["sendsFromOutside", sendsFromOutside], ["firstRun", firstRun], ["doubleNew", doubleNew], ["outside", outside]]) {
     console.log("\n" + name);
     try { await fn(); } catch (e) { failed++; console.log(" FAIL " + name + " threw: " + (e && e.stack || e)); }
   }

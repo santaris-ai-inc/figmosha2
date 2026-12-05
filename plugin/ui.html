@@ -1449,8 +1449,26 @@ function chatSend(body, withCtx) {
   if (!ws || ws.readyState !== WebSocket.OPEN) { toast(t("noBridge")); return false; }
   // A slash command goes without the selection, except a workflow run, which needs it.
   if (ctxNow && !ctxOff && (withCtx || !/^\/\S/.test(body.text || ""))) body = Object.assign({}, body, { context: ctxNow });
-  // Always this window's own chat: the bridge's "current chat" is shared by every tab of the file.
+  // No chat open (the list, the settings, the welcome): the text starts a chat of its own.
+  if (!openId) return startChat(body);
+  return rawSend(body);
+}
+// Always this window's own chat: the bridge's "current chat" is shared by every tab of the file.
+function rawSend(body) {
   try { ws.send(JSON.stringify(Object.assign({ type: "chat-send", chat: openId }, body))); } catch (e) { toast(t("notSent")); return false; }
+  return true;
+}
+// chat-new, once at a time: until `opened` comes (or 5 s pass) another request only replaces the first text.
+let newSince = 0;
+function requestChat() {
+  if (newSince && Date.now() - newSince < 5000) return true;
+  if (!wsSend({ type: "chat-new" })) { toast(t("noBridge")); return false; }
+  newSince = Date.now();
+  return true;
+}
+function startChat(first) {
+  if (!requestChat()) return false;
+  pendingFirst = Object.assign({}, first);
   return true;
 }
 // One message to the bridge; false when the socket is not there.
@@ -1494,8 +1512,8 @@ function chatEvent(ev, chatId) {
   if (ev.kind === "chats") { chatsEvent(ev); return; }
   if (ev.kind === "opened") {      // the chat this window asked for with chat-new
     const id = ev.chat || chatId, first = pendingFirst;
-    pendingFirst = null;
-    if (id) { openChat(id); if (first) { chatSend(first); lastSent = first; } }
+    pendingFirst = null; newSince = 0;
+    if (id) { openChat(id); if (first) { rawSend(first); lastSent = first; } }
     return;
   }
   if (ev.kind === "message" && ev.message.from !== "me" && ev.message.from !== "turn" && uiMode !== "chat") unread = true;
@@ -1569,7 +1587,7 @@ function openChat(id) {
   renderChat();
   if (uiMode === "chat") cInput.focus();
 }
-function newChat() { wsSend({ type: "chat-new" }) || toast(t("noBridge")); }
+function newChat() { requestChat(); }
 
 const when = (s) => {
   const d = new Date(s * 1000), n = new Date();
@@ -1624,6 +1642,7 @@ function renderView() {
   cInput.placeholder = t(list ? "placeholderNew" : "placeholder");
   if (list) { $c("cTyping").hidden = true; $c("cGlow").classList.remove("on"); }
   renderList(); renderBands(); renderThreadHead(); renderPeek();
+  showWfSave();
 }
 function wireScreens() {
   $c("gGroups").addEventListener("click", (e) => { const b = e.target.closest(".grow"); if (b) openChat(b.dataset.id); });
@@ -1965,15 +1984,8 @@ cCompose.addEventListener("submit", (e) => {
   const body = { text };
   if (images.length) body.images = images;
   if (q) body.quote = q;
-  if (view === "list") {
-    // Sent from the list: a new chat takes it as its first message once the bridge says it opened.
-    if (!wsSend({ type: "chat-new" })) { toast(t("noBridge")); return; }
-    pendingFirst = Object.assign({}, body);
-    lastSent = body;
-  } else {
-    if (!chatSend(body)) return;
-    lastSent = body;
-  }
+  if (!chatSend(body)) return;   // from the list it starts a new chat first
+  lastSent = body;
   cInput.value = ""; grow(cInput); renderCmds(); attached = []; renderAtt(); setQuote(null);
   cMsgs._seen = false;  // jump to the bottom when my message lands
   if (welcomeOn && closeWelcome()) cInput.focus();  // the first message from the welcome screen
@@ -2215,9 +2227,11 @@ function renderWf() {
     + `<small>${C.esc(k.description || "")}</small></div><button type="button" class="nbtn primary" data-run="${C.esc(k.name)}">${C.esc(t("wfRun"))}</button></div>`).join("");
 }
 function openWf(on) {
-  if (on) { closeCtxEd(); openSettings(false); try { ws.send(JSON.stringify({ type: "project-user-get" })); } catch (e) {} renderWf(); }
+  if (on) { showWfSave(); closeCtxEd(); openSettings(false); try { ws.send(JSON.stringify({ type: "project-user-get" })); } catch (e) {} renderWf(); }
   rootEl.classList.toggle("wf-open", on);
 }
+// "Save this chat as a skill" is about a chat: with none open it is not offered.
+function showWfSave() { $c("wfSave").hidden = !openId; }
 LANG_HOOKS.push(renderWf);
 $c("cWf").onclick = () => openWf(!rootEl.classList.contains("wf-open"));
 $c("wfBack").onclick = () => { openWf(false); cInput.focus(); };
@@ -2232,6 +2246,7 @@ $c("wfList").addEventListener("click", (e) => {
   cMsgs._seen = false;
 });
 $c("wfSave").onclick = () => {
+  if (!openId) return;
   if (!chatSend({ text: t("wfSavePrompt") })) return;
   openWf(false);
   cMsgs._seen = false;
