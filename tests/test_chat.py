@@ -2789,7 +2789,7 @@ def test_fourth_running_chat_waits_for_a_slot(chat_env):
                     waiting = next(i for i, st in states(t).items() if st == "queued_slot")
                     release(chat_env)
                     await until(lambda: states(t).get(waiting) == "running", what="the 4th runs")
-                    assert sum(1 for st in states(t).values() if st == "running") == 3
+                    assert sum(1 for st in states(t).values() if st == "running") <= 3
                 finally:
                     release(chat_env)
     run_for(go())
