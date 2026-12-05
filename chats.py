@@ -79,16 +79,20 @@ def ctx_of(entry):
 
 
 def _needs_you(messages):
-    """The last agent message asks something, suggests a fact nobody has decided on yet, or carries a
-    plan waiting for approval, and the designer has not written since."""
+    """The last agent message asks something or suggests a fact nobody has decided on yet, or any agent
+    message of this stretch carries a plan waiting for approval, and the designer has not written since."""
+    first = None
     for m in reversed(messages):
         if m.get("from") == "me":
-            return False
+            break
         if m.get("from") == "claude":
-            done = m.get("remembered") if isinstance(m.get("remembered"), dict) else {}
-            fresh = [i for i in range(len(m.get("remember") or [])) if str(i) not in done]
-            return bool(m.get("questions")) or bool(fresh) or m.get("plan_state") == "pending"
-    return False
+            if m.get("plan_state") == "pending":
+                return True
+            if first is None:
+                done = m.get("remembered") if isinstance(m.get("remembered"), dict) else {}
+                fresh = [i for i in range(len(m.get("remember") or [])) if str(i) not in done]
+                first = bool(m.get("questions")) or bool(fresh)
+    return bool(first)
 
 
 def state_of(entry, messages, live):

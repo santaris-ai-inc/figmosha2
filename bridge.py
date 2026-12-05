@@ -1059,12 +1059,25 @@ async def _acquire(lock, timeout) -> bool:
     return False
 
 
-def _exec_info(rid):
-    """An exec the plugin names in `changes`: running, or ended within RECENT_KEEP seconds."""
+def _prune_recent():
     now = time.monotonic()
     for r in [r for r, e in RECENT.items() if now - e["end"] > RECENT_KEEP]:
         del RECENT[r]
+
+
+def _exec_info(rid):
+    """An exec the plugin names in `changes`: running, or ended within RECENT_KEEP seconds."""
+    _prune_recent()
     return PENDING.get(rid) or RECENT.get(rid)
+
+
+def _write_on_doc(conn_id):
+    """True when a write exec (not a --parallel read) ran on this document a moment ago or still runs:
+    a change batch that names only reads may be its work, so nobody is blamed for it."""
+    _prune_recent()
+    key = _doc_key(conn_id)
+    return any(not e.get("parallel") and _doc_key(e.get("conn")) == key
+               for e in list(RECENT.values()) + list(PENDING.values()))
 
 
 async def _on_changes(conn_id, m):
@@ -1087,13 +1100,15 @@ async def _on_changes(conn_id, m):
             chat.on_changes(own, agent, items, n)
     if writes or any(e is None for _, e in known):     # a write exec may own these changes, or one we do not know
         return
+    if _write_on_doc(conn_id):      # another write on this file just ended: these may be its own changes
+        return
     for _, e in known:
         agent = e.get("agent") or ""
         if not CHAT_AGENT.match(agent):
             continue
         own = chat.doc_of_agent(agent)
         if own and chat.can_write(agent)[0] is False and chat.turn_on(own, agent.split(":", 1)[1]):
-            task = asyncio.get_running_loop().create_task(chat.violation(own, agent.split(":", 1)[1], n))
+            task = asyncio.get_running_loop().create_task(chat.violation(own, agent.split(":", 1)[1], n, items))
             _BG.add(task)
             task.add_done_callback(_BG.discard)
             return
@@ -1215,6 +1230,7 @@ async def _dispatch(target_ws, conn_id, code, timeout, force, meta=None,
         # Always reap, including on client disconnect / task cancellation —
         # otherwise /status `pending` inflates permanently.
         gone = PENDING.pop(rid, None)
+        _prune_recent()
         if gone is not None:    # the plugin may still report its changes for a second
             RECENT[rid] = {"agent": gone.get("agent"), "parallel": gone.get("parallel"), "conn": conn_id,
                            "t0": gone["t0"], "end": time.monotonic()}
@@ -1411,7 +1427,8 @@ async def root_handler(request: web.Request) -> web.Response:
             "GET /chat?doc=": ("a file's agent chat: {messages, busy, activity, session, commands, "
                                "providers, settings, models}"),
             "POST /chat/send": "{doc, text, images?, quote?, answer?, lang?} -> {ok, id}",
-            "POST /chat/plan": "{doc, chat, msg, action: approve|redo} -> {ok, id, chats}; 409 when msg is not the pending plan",
+            "POST /chat/mode": "{doc, chat, mode?: edit|plan|ask, level?: fast|deep|null} -> {ok, current, chats}",
+            "POST /chat/plan": "{doc, chat, msg, action: approve|redo} -> {ok, id, current, chats}; 409 when msg is not the pending plan",
             "POST /chat/stop": "{doc} -> interrupt the agent in that file's chat",
             "GET /chat/settings": "{ok, providers, settings: {provider, model, effort}, models}",
             "POST /chat/settings": "{provider?, model?, effort?} -> the same shape, or 400",

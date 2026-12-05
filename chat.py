@@ -289,7 +289,7 @@ TEXTS = {
         "plan_redo": "Write a different plan.",
         "layers_one": "{n} layer", "layers_few": "{n} layers", "layers_many": "{n} layers",
         "mode_ask": "Ask", "mode_plan": "Plan",
-        "read_only_wrote": "This chat is in {mode} mode and may only read, but it changed {n} layers. I stopped it.",
+        "read_only_wrote": "This chat is in {mode} mode and may only read, but it changed {layers}. I stopped it.",
     },
     "vi": {
         "reply": "Reply in Vietnamese.",
@@ -351,9 +351,16 @@ def tr(lang, key, **kw):
 
 
 def _layers(lang, n):
+    if lang in ("en", "vi"):       # en: one / other; vi has one form
+        return tr(lang, "layers_one" if n == 1 else "layers_many", n=n)
     one = n % 10 == 1 and n % 100 != 11
     few = 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14
     return tr(lang, "layers_one" if one else "layers_few" if few else "layers_many", n=n)
+
+
+def read_only_text(lang, n, mode_name):
+    """The system note for a read-only chat that changed `n` layers."""
+    return tr(lang, "read_only_wrote", n=n, mode=mode_name, layers=_layers(lang, n))
 
 
 def edit_summary(lang, items, n):
@@ -1080,6 +1087,7 @@ class Session:
         self.proc = None
         self.busy = False
         self.stopping = False
+        self.keep_queue = False     # the stop in progress leaves the queued messages to run next
         self.activity = []
         self.inbox = asyncio.Queue()
         self.worker = None
@@ -1865,6 +1873,8 @@ class Session:
                                until=self.err_until, code=self.err_code, log=self.err_log)
             if record:
                 await self.add("turn", "", **record)
+            if self.keep_queue:       # a stop that kept the queue ends with this turn: the next one runs
+                self.keep_queue = self.stopping = False
             if self.inbox.empty():
                 self.stopping = False
                 await self.set_busy(False)
@@ -1876,11 +1886,12 @@ class Session:
         if self.worker is None or self.worker.done():
             self.worker = asyncio.create_task(self._run())
 
-    async def stop(self):
+    async def stop(self, keep_queue=False):
         if not self.busy:
             return
         self.stopping = True
-        while not self.inbox.empty():   # Esc: queued messages are not sent either
+        self.keep_queue = keep_queue
+        while not keep_queue and not self.inbox.empty():   # Esc: queued messages are not sent either
             self.inbox.get_nowait()
         turn = self.turn
         if turn is None and not self.picked:   # nothing picked up yet: just go idle
@@ -2680,7 +2691,7 @@ def on_changes(doc, agent, items, n=None):
     s.add_changes(clean, max(n or 0, len(clean)))
 
 
-async def violation(doc, cid, n):
+async def violation(doc, cid, n, items=()):
     """A chat that may only read (Ask, or Plan before approval) wrote anyway: tell the designer at once
     and stop the turn the way Stop does, so the pen goes back. Once per turn; not when no turn runs."""
     s = SESSIONS.get((doc, cid))
@@ -2690,10 +2701,11 @@ async def violation(doc, cid, n):
     if not (mode == "ask" or (mode == "plan" and not s.plan_ok)):
         return
     s.violated = True
-    await s.add("system", s.t("read_only_wrote", n=n, mode=s.t("mode_" + mode)),
+    on_changes(doc, "chat:" + cid, list(items), n)    # the turn record counts them too: n matches the message
+    await s.add("system", read_only_text(s.lang, n, s.t("mode_" + mode)),
                 kind="read_only_wrote", n=n, mode=mode)
     await _send_chats(doc)         # at once, not with the next coalesced list
-    await s.stop()
+    await s.stop(keep_queue=True)      # the designer's queued messages are not part of the violation
 
 
 def turn_on(doc, cid):
@@ -2800,8 +2812,9 @@ STEP_ASK = 'Before you start step i, write a line "▸ i/N" on its own.'
 
 
 async def plan(doc, body):
-    """Approve or redo the chat's newest pending plan. Returns (status, json). An approval starts a turn
-    that may write (Session.plan_ok) and asks the agent to mark each step; a redo asks for another plan.
+    """Approve or redo the chat's newest pending plan. Returns (status, json). An approval switches the chat
+    to Edit mode and starts a turn that may write (Session.plan_ok too) and asks the agent to mark each
+    step; a redo asks for another plan.
     Both push the chats list at once. Any other plan, or a busy chat, is a 409."""
     if not valid_doc(doc):
         return 400, {"ok": False, "error": "'doc' must be the file's doc id"}
@@ -2821,6 +2834,7 @@ async def plan(doc, body):
     steps = len(m.get("plan") or [])
     if action == "approve":
         text = s.t("plan_go")
+        index(doc).set_mode(s.chat, "edit")      # from here on the chat runs as Edit: later turns may write too
         await s.set_plan_state(m, "approved")
         reply = await s.add("me", text, plan_of=msg)
         content = f"{text}\n\n{APPROVED} The plan has {steps} steps. {STEP_ASK}"

@@ -2706,6 +2706,8 @@ TURN = {"id": 4, "from": "turn", "steps": [], "ms": 0, "end": "done"}
     ([ME, ASK, TURN], _live(), _entry(), "needs_you"),                             # a turn record is no reply
     ([ME, {**SAY, "plan": ["a", "b"], "plan_state": "pending"}], _live(), _entry(), "needs_you"),      # a plan waits for the designer
     ([ME, {**SAY, "plan": ["a"], "plan_state": "pending"}, TURN], _live(), _entry(done_at=10, seen_at=5, ok=True), "needs_you"),
+    ([ME, {**SAY, "plan": ["a"], "plan_state": "pending"}, SAY], _live(), _entry(), "needs_you"),    # more text after the plan
+    ([ME, {**SAY, "plan": ["a"], "plan_state": "pending"}, ME, SAY], _live(), _entry(), "idle"),     # the designer wrote since
     ([ME, {**SAY, "plan": ["a"], "plan_state": "approved"}], _live(), _entry(), "idle"),
     ([ME, {**SAY, "plan": ["a"], "plan_state": "replaced"}], _live(), _entry(), "idle"),
     ([ME, {**SAY, "plan": ["a"], "plan_state": "pending"}, {"id": 5, "from": "me", "text": "tweak"}], _live(), _entry(), "idle"),
@@ -3479,12 +3481,48 @@ def test_approve_lets_that_turn_write(chat_env, monkeypatch):
             me = [m for m in h["messages"] if m["from"] == "me"][-1]
             assert me["plan_of"] == mid and me["text"] == chat.tr("uk", "plan_go")
             assert seen and all(v == (True, None) for v in seen)       # the approved turn may write
-            assert chat.can_write("chat:" + cid) == (False, "plan")    # and only that turn
-            assert chat.SESSIONS[("dP2", cid)].plan_ok is False
+            assert chat.SESSIONS[("dP2", cid)].plan_ok is False        # the flag is only a belt for that turn
+            assert chat.can_write("chat:" + cid) == (True, None)       # the chat is in Edit mode now
+            assert {r["id"]: r["mode"] for r in await chat_list(c, "dP2")}[cid] == "edit"
             prompt = stdin_msgs(chat_env)[-1]["message"]["content"]
             assert 'Before you start step i, write a line "▸ i/N" on its own.' in str(prompt)
             assert chat.APPROVED in str(prompt) and str(prompt).index(chat.APPROVED) < str(prompt).index("Before you")
             assert chat.APPROVED not in str([m["text"] for m in h["messages"]])
+    run(go())
+
+
+def test_an_approved_plan_keeps_the_chat_writable_for_later_turns(chat_env, monkeypatch):
+    seen = []
+    orig = chat.Session._on_event
+
+    async def spy(self, ev):
+        seen.append(chat.can_write(self.agent))
+        return await orig(self, ev)
+    monkeypatch.setattr(chat.Session, "_on_event", spy)
+
+    async def go():
+        async with bridge_client() as c:
+            cid, h = await plan_chat(c, "dP2b")
+            mid = claude_msgs(h)[0]["id"]
+            await post(c, "/chat/plan", doc="dP2b", chat=cid, msg=mid, action="approve")
+            await chat_idle(c, "dP2b", cid, 2)
+            seen.clear()
+            await post(c, "/chat/send", doc="dP2b", chat=cid, text="say and now the colors")   # a plain follow-up turn
+            await chat_idle(c, "dP2b", cid, 3)
+            assert seen and all(v == (True, None) for v in seen)
+    run(go())
+
+
+def test_approving_in_ask_mode_switches_to_edit(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            cid, h = await plan_chat(c, "dP2c")
+            mid = claude_msgs(h)[0]["id"]
+            await post(c, "/chat/mode", doc="dP2c", chat=cid, mode="ask")
+            assert (await post(c, "/chat/plan", doc="dP2c", chat=cid, msg=mid, action="approve"))[0] == 200
+            await chat_idle(c, "dP2c", cid, 2)
+            assert {r["id"]: r["mode"] for r in await chat_list(c, "dP2c")}[cid] == "edit"
+            assert chat.can_write("chat:" + cid) == (True, None)
     run(go())
 
 
@@ -3797,7 +3835,6 @@ def test_plan_ok_resets_after_a_stop_or_an_error(chat_env, monkeypatch, how):
             assert (await post(c, "/chat/plan", doc="dP16", chat=cid, msg=mid, action="approve"))[0] == 200
             await until_idle(c, "dP16", cid)
             assert seen == [True] and chat.SESSIONS[("dP16", cid)].plan_ok is False
-            assert chat.can_write("chat:" + cid) == (False, "plan")
     run(go())
 
 
@@ -3998,6 +4035,90 @@ def test_a_write_exec_in_the_burst_means_no_violation(chat_env, monkeypatch):
     run_for(go())
 
 
+def test_a_recent_write_on_the_same_file_means_no_violation(chat_env, monkeypatch):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "docC10", answer=True) as t:
+                try:
+                    cid, rid = await ask_turn(c, t, chat_env, monkeypatch, "docC10")
+                    # another chat's write exec on this file ended a moment ago; its change batch names only our read
+                    bridge.RECENT["w2"] = {"agent": "chat:other", "parallel": False, "conn": next(iter(bridge.PLUGINS)),
+                                           "t0": time.time(), "end": time.monotonic()}
+                    await tab_changes(t, [rid])
+                    assert cur("docC10").busy and not cur("docC10").violated
+                    del bridge.RECENT["w2"]
+                    bridge.RECENT["r2"] = {"agent": "chat:other", "parallel": True, "conn": next(iter(bridge.PLUGINS)),
+                                           "t0": time.time(), "end": time.monotonic()}
+                    await tab_changes(t, [rid])                       # a read does not own a change
+                    await until(lambda: not cur("docC10").busy, what="the turn was stopped")
+                finally:
+                    release(chat_env)
+    run_for(go())
+
+
+def test_a_violation_stop_keeps_the_queued_messages(chat_env, monkeypatch):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "docC11", answer=True) as t:
+                try:
+                    cid, rid = await ask_turn(c, t, chat_env, monkeypatch, "docC11")
+                    await post(c, "/chat/send", doc="docC11", chat=cid, text="say later")
+                    await tab_changes(t, [rid])
+                    h = await chat_idle(c, "docC11", cid, 1)
+                    assert [m["text"] for m in claude_msgs(h)] == ["later"]      # the queued message ran as the next turn
+                    assert [m["kind"] for m in h["messages"] if m["from"] == "system"] == ["read_only_wrote"]
+                    assert not cur("docC11").stopping
+                finally:
+                    release(chat_env)
+    run_for(go())
+
+
+def test_a_violation_is_recorded_in_the_turn(chat_env, monkeypatch):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "docC12", answer=True) as t:
+                try:
+                    cid, rid = await ask_turn(c, t, chat_env, monkeypatch, "docC12")
+                    await tab_changes(t, [rid])
+                    h = await until_idle(c, "docC12", cid)
+                    m = [x for x in h["messages"] if x["from"] == "turn"][-1]
+                    said = [x for x in h["messages"] if x.get("kind") == "read_only_wrote"][0]
+                    assert m["end"] == "stopped" and said["n"] == 3
+                    assert m["changes"]["n"] == said["n"] and len(m["changes"]["items"]) == 3
+                    assert m["changes"]["page_only"] is True
+                    assert [s["n"] for s in m["steps"] if s["k"] == "edit"] == [3]
+                finally:
+                    release(chat_env)
+    run_for(go())
+
+
+def test_recent_stays_bounded_without_change_reports(chat_env, monkeypatch):
+    monkeypatch.setattr(bridge, "RECENT_KEEP", 0.0)
+    bridge.RECENT.clear()
+
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "docC13", answer=True):
+                for _ in range(12):
+                    r = await c.post("/exec", json={"code": "return 1", "target": "docC13"})
+                    assert r.status == 200
+                    await asyncio.sleep(0.002)
+                assert len(bridge.RECENT) <= 1
+    run_for(go())
+
+
+@pytest.mark.parametrize("n", [1, 2, 5, 11, 21, 22])
+def test_layer_counts_follow_each_languages_plural_rules(n):
+    one_en = n == 1
+    assert chat._layers("en", n) == f"{n} layer" + ("" if one_en else "s")
+    assert chat._layers("uk", n) == chat.tr("uk", "layers_one" if n in (1, 21) else "layers_few" if n in (2, 22)
+                                            else "layers_many", n=n)
+    assert chat._layers("vi", n) == f"{n} layer"
+    en = chat.read_only_text("en", n, "Ask")
+    assert chat._layers("en", n) in en and (one_en or f"{n} layer." not in en) and (not one_en or "1 layers" not in en)
+    assert str(n) in chat.read_only_text("uk", n, "Ask") and str(n) in chat.read_only_text("vi", n, "Ask")
+
+
 def test_edit_summary_names_at_most_two_prefixes():
     items = lambda *names: [{"kind": "rename", "from": "x", "to": n} for n in names]
     s = lambda it, n=None: chat.edit_summary("uk", it, n if n is not None else len(it))
@@ -4006,4 +4127,4 @@ def test_edit_summary_names_at_most_two_prefixes():
     assert s(items("A/1", "plain")) == chat.tr("uk", "layers_few", n=2)
     assert s([{"kind": "delete", "from": "Old/Row", "to": None}]) == "Old/*"
     assert s(items("A/1"), 60) == chat.tr("uk", "layers_many", n=60)        # items were capped: no claim about prefixes
-    assert chat.tr("en", "layers_one", n=1) == "1 layer" and chat.tr("vi", "layers_many", n=7) == "7 layer"
+    
