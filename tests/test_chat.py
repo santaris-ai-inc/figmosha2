@@ -3466,6 +3466,8 @@ def test_approve_lets_that_turn_write(chat_env, monkeypatch):
             assert chat.SESSIONS[("dP2", cid)].plan_ok is False
             prompt = stdin_msgs(chat_env)[-1]["message"]["content"]
             assert 'Before you start step i, write a line "▸ i/N" on its own.' in str(prompt)
+            assert chat.APPROVED in str(prompt) and str(prompt).index(chat.APPROVED) < str(prompt).index("Before you")
+            assert chat.APPROVED not in str([m["text"] for m in h["messages"]])
     run(go())
 
 
@@ -3612,7 +3614,7 @@ def test_step_marker_becomes_phase_step(chat_env):
                 streamed = "".join(e["text"] for e in t.events if e["kind"] == "delta")
                 assert "▸" not in streamed and "Doing step 2" in streamed
                 rec = [m for m in (await history(c, "dP12", turns=True))["messages"] if m["from"] == "turn"][-1]
-                assert {"k": "plan", "text": chat.tr("uk", "plan_done", n=3)} in [
+                assert {"k": "plan", "text": chat.plan_done("uk", 3)} in [
                     {k: v for k, v in s.items() if k != "ms"} for s in rec["steps"]]
                 row = next(r for r in chat.chats_event("dP12")["chats"] if r["id"] == cid)
                 assert row["step"] is None            # the turn is over
@@ -3639,4 +3641,83 @@ def test_row_step_follows_the_running_turn(chat_env):
             assert row()["step"] == [2, 5] and s.phase_now()["step"] == [2, 5]
             s.busy = False
             assert row()["step"] is None
+    run(go())
+
+
+def test_system_prompt_teaches_the_plan_block():
+    example = chat.SYSTEM_PROMPT.split("```plan\n", 1)[1].split("```", 1)[0]
+    assert "12" in chat.SYSTEM_PROMPT and "Plan mode" in chat.SYSTEM_PROMPT
+    assert chat.parse_reply("x\n```plan\n" + example + "```")[3] == example.strip().splitlines()
+
+
+def test_out_of_range_marker_is_kept_in_the_saved_and_the_streamed_text(chat_env):
+    s = chat.Session("dM1", "c00000001")
+    s.plan_ok = True
+    assert s._hide_steps("a\n▸ 5/3\nb") == ("a\n▸ 5/3\nb", None)
+    assert s._stream_text("a\n▸ 5/3\nb\n") == "a\n▸ 5/3\nb\n"
+    assert s._hide_steps("a\n▸ 2/3\nb") == ("a\nb", [2, 3])
+    assert s._stream_text("a\n▸ 2/3\nb\n") == "a\nb\n"
+
+
+def test_a_partial_marker_line_does_not_leak_into_the_next_message(chat_env):
+    async def go():
+        s = chat.Session("dM2", "c00000002")
+        s.plan_ok = True
+        assert s._stream_text("hi\n▸ ") == "hi\n"
+        s.turn_mode = "plan"
+
+        async def nothing(*a, **k):
+            pass
+        s.push = s.set_stage = nothing
+        await s._on_event({"type": "assistant", "message": {"content": []}})
+        assert s._stream_text("next\n") == "next\n"
+    run(go())
+
+
+def test_a_stray_plan_block_that_is_the_whole_reply_saves_nothing(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            cid = await new_chat(c, "dP15")
+            await post(c, "/chat/send", doc="dP15", chat=cid, text="say ```plan\nA\n```")
+            h = await until_idle(c, "dP15", cid)
+            assert claude_msgs(h) == []
+    run(go())
+
+
+async def until_idle(c, doc, cid):
+    async def ok():
+        r = await c.get("/chat", params={"doc": doc, "chat": cid}, headers=PLUGIN)
+        h = await r.json()
+        return h if not h["busy"] and any(m["from"] == "turn" for m in h["messages"]) else None
+    return await until(ok, what="idle after a turn")
+
+
+@pytest.mark.parametrize("n,uk,en", [(1, "1 крок", "1 step"), (2, "2 кроки", "2 steps"), (5, "5 кроків", "5 steps"),
+                                     (11, "11 кроків", "11 steps"), (12, "12 кроків", "12 steps"),
+                                     (21, "21 крок", "21 steps"), (22, "22 кроки", "22 steps")])
+def test_plan_done_uses_the_right_plural(n, uk, en):
+    assert chat.plan_done("uk", n).startswith(uk + " ") and chat.plan_done("en", n).startswith(en + " ")
+    assert chat.plan_done("vi", n).startswith(f"{n} bước")
+
+
+@pytest.mark.parametrize("how", ["error", "stop"])
+def test_plan_ok_resets_after_a_stop_or_an_error(chat_env, monkeypatch, how):
+    seen = []
+
+    async def turn(self, job, cfg):
+        seen.append(self.plan_ok)
+        if how == "stop":
+            self.stopping = True
+            return None
+        return "boom"
+
+    async def go():
+        async with bridge_client() as c:
+            cid, h = await plan_chat(c, "dP16")
+            mid = claude_msgs(h)[0]["id"]
+            monkeypatch.setattr(chat.Session, "_agent_turn", turn)
+            assert (await post(c, "/chat/plan", doc="dP16", chat=cid, msg=mid, action="approve"))[0] == 200
+            await until_idle(c, "dP16", cid)
+            assert seen == [True] and chat.SESSIONS[("dP16", cid)].plan_ok is False
+            assert chat.can_write("chat:" + cid) == (False, "plan")
     run(go())

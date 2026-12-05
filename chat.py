@@ -76,6 +76,14 @@ SLASH_RE = re.compile(r"^/([A-Za-z0-9][A-Za-z0-9_:.-]*)(?=\s|$)")
 PLAN_STEPS = 12          # steps a plan block keeps
 PLAN_NUM_RE = re.compile(r"^(?:\d+[.)]|[-*+])\s+")
 STEP_RE = re.compile(r"^▸ (\d+)/(\d+)$")     # the agent's "starting step i of N" line
+
+
+def step_marker(line):
+    """[i, N] when the line is exactly a step marker with 1 <= i <= N, else None."""
+    m = STEP_RE.match(line.strip())
+    if m and 1 <= int(m.group(1)) <= int(m.group(2)):
+        return [int(m.group(1)), int(m.group(2))]
+    return None
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_:.-]*$")
 
 # Slash commands. Claude Code runs most of them in -p mode too; these are
@@ -119,6 +127,12 @@ a choice, put two to four options after the question, separated by " | ", the on
 first, and a short reason after " — " if it helps, for example:
 ```questions
 Which blue for the buttons? | Navy — used on 9 of 12 buttons | Sky | Keep both
+```
+In Plan mode only, a fenced block opened with ```plan holds your plan: one step per line,
+at most 12 steps, for example:
+```plan
+Frame the three cards
+Bind the fills to variables
 ```
 A message may start with [Designer's view: ...]: the page and the selection when they
 sent it. "This", "here" and "it" mean that selection. It is a pointer, not a limit:
@@ -236,7 +250,6 @@ TEXTS = {
         "quoted": "[Цитата з чату]\n{q}\n\n",
         "plan_go": "Затверджую план. Виконуй за планом.",
         "plan_redo": "Напиши інший план.",
-        "plan_done": "{n} кроків · затверджено",
     },
     "en": {
         "reply": "Reply in English.",
@@ -270,7 +283,6 @@ TEXTS = {
         "quoted": "[Quote from the chat]\n{q}\n\n",
         "plan_go": "Plan approved. Follow the plan.",
         "plan_redo": "Write a different plan.",
-        "plan_done": "{n} steps · approved",
     },
     "vi": {
         "reply": "Reply in Vietnamese.",
@@ -304,9 +316,23 @@ TEXTS = {
         "quoted": "[Trích từ chat]\n{q}\n\n",
         "plan_go": "Duyệt kế hoạch. Làm theo kế hoạch.",
         "plan_redo": "Viết lại kế hoạch khác.",
-        "plan_done": "{n} bước · đã duyệt",
     },
 }
+
+
+PLAN_DONE = {"uk": ("{n} крок · затверджено", "{n} кроки · затверджено", "{n} кроків · затверджено"),
+             "en": ("{n} step · approved", "{n} steps · approved", "{n} steps · approved"),
+             "vi": ("{n} bước · đã duyệt",) * 3}
+
+
+def plan_done(lang, n):
+    """The turn record's plan step text, with the right plural form (one, few, many)."""
+    forms = PLAN_DONE.get(lang) or PLAN_DONE["uk"]
+    if lang == "uk":
+        one = n % 10 == 1 and n % 100 != 11
+        few = 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14
+        return forms[0 if one else 1 if few else 2].format(n=n)
+    return forms[0 if n == 1 else 2].format(n=n)
 
 
 def tr(lang, key, **kw):
@@ -1419,10 +1445,10 @@ class Session:
             return text, None
         last, keep = None, []
         for line in text.split("\n"):
-            m = STEP_RE.match(line.strip())
-            if m and 1 <= int(m.group(1)) <= int(m.group(2)):
-                last = [int(m.group(1)), int(m.group(2))]
-            elif not m:
+            m = step_marker(line)
+            if m:
+                last = m
+            else:
                 keep.append(line)
         return ("\n".join(keep) if last else text), last
 
@@ -1436,7 +1462,7 @@ class Session:
         out = ""
         if nl:
             for line in head.split("\n"):
-                if not STEP_RE.match(line.strip()):
+                if not step_marker(line):
                     out += line + "\n"
         if tail.lstrip().startswith("▸"):
             self.step_tail = tail
@@ -1452,12 +1478,14 @@ class Session:
         rest, remember = take_remember(text)
         rest, marked = self._hide_steps(rest)
         clean, actions, questions, plan = parse_reply(rest)
+        parsed_plan = plan
         if self.turn_mode != "plan" or self.plan_ok:
             plan = []                   # the block is out of the text, but it is no plan here
         if marked:
             self.step = marked
             await self.push_phase()
-        if (marked or skip_empty) and not (clean.strip() or actions or questions or plan or remember):
+        stray = bool(parsed_plan) and not plan
+        if (marked or skip_empty or stray) and not (clean.strip() or actions or questions or plan or remember):
             return False
         await self.set_stage("writing")
         await self.add("claude", clean, actions=actions, questions=questions, remember=remember, plan=plan, **extra)
@@ -1486,6 +1514,7 @@ class Session:
                 # result that follows carries it; the designer gets it in Ukrainian.
                 self.api_error = str(ev.get("error") or "") or None
                 return
+            self.step_tail = ""         # a partial line held from the stream is not the next message's
             for b in (ev.get("message") or {}).get("content") or []:
                 if b.get("type") == "text" and b.get("text", "").strip():
                     await self._reply(b["text"])
@@ -1719,7 +1748,7 @@ class Session:
                     self.plan_ok = job.plan_n > 0
                     self._rec_start()
                     if self.plan_ok:
-                        self._rec_add({"k": "plan", "text": self.t("plan_done", n=job.plan_n), "ms": 0})
+                        self._rec_add({"k": "plan", "text": plan_done(self.lang, job.plan_n), "ms": 0})
                     await notify(self.doc)
                     error = await self._do_turn(job)
             finally:
@@ -2636,6 +2665,7 @@ async def set_mode(doc, cid, mode=None, level=...):
 
 
 PLAN_ACTIONS = ("approve", "redo")
+APPROVED = "The designer approved the plan: you may now change the file."
 STEP_ASK = 'Before you start step i, write a line "▸ i/N" on its own.'
 
 
@@ -2663,7 +2693,7 @@ async def plan(doc, body):
         text = s.t("plan_go")
         await s.set_plan_state(m, "approved")
         reply = await s.add("me", text, plan_of=msg)
-        content = f"{text}\n\nThe plan has {steps} steps. {STEP_ASK}"
+        content = f"{text}\n\n{APPROVED} The plan has {steps} steps. {STEP_ASK}"
         job = _Job(content, content, [], plan_n=steps)
     else:
         text = s.t("plan_redo")
