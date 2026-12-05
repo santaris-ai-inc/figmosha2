@@ -7,7 +7,7 @@ figma.showUI(__html__, { width: 220, height: 28, title: "Figmosha", themeColors:
 // disk and asks for a re-Run when they differ, because a running plugin keeps
 // the code it started with. Bump it on every change to plugin/ —
 // python3 tools/bump_plugin.py does it (or the tools/pre-commit hook).
-const PLUGIN_VERSION = "2026-12-05.13";
+const PLUGIN_VERSION = "2026-12-05.14";
 
 // Tell the UI which file we're in, so it can register this connection with the
 // bridge by name (figma.root.name). The bridge routes --target by that name.
@@ -917,6 +917,11 @@ function snapNames() {
   }
 }
 
+// A new id is refused at the cap; one already cached still follows its renames.
+function cacheName(id, name) {
+  if (NAMES.has(id) || NAMES.size < NAME_CAP) NAMES.set(id, name);
+}
+
 function changeRids() {
   const now = Date.now();
   while (ENDED.length && now - ENDED[0].at > CHANGE_WINDOW_MS) ENDED.shift();
@@ -933,7 +938,7 @@ function onNodeChange(ev) {
     const id = String(c.id);
     const node = c.node;
     if (c.type === "CREATE") {
-      NAMES.set(id, node && node.name);
+      cacheName(id, node && node.name);
       n++; items.length < CHANGE_ITEMS_MAX && items.push({ id, kind: "create", from: null, to: node ? node.name : null });
     } else if (c.type === "DELETE") {
       const from = NAMES.has(id) ? NAMES.get(id) : null;
@@ -944,7 +949,7 @@ function onNodeChange(ev) {
       if (props.includes("name")) {
         const from = NAMES.has(id) ? NAMES.get(id) : null;
         const to = node ? node.name : null;
-        NAMES.set(id, to);
+        cacheName(id, to);
         n++; items.length < CHANGE_ITEMS_MAX && items.push({ id, kind: "rename", from, to });
       }
       const rest = props.filter((p) => p !== "name");

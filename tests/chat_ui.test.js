@@ -717,6 +717,13 @@ async function changeTests() {
   pb.figma.currentPage.fire([{ type: "PROPERTY_CHANGE", id: "b:19999", node: { id: "b:19999", name: "z" }, properties: ["name"] },
                              { type: "PROPERTY_CHANGE", id: "b:20040", node: { id: "b:20040", name: "z" }, properties: ["name"] }]);
   check("the name cache stops at 20000 nodes", ofType(pb, "changes").pop().items.map((i) => i.from), ["n19999", null]);
+  const pg = pb.figma.currentPage;
+  pg.fire(Array.from({ length: 500 }, (_, i) => ({ type: "CREATE", id: "c:" + i, node: { id: "c:" + i, name: "new" + i } })));
+  pg.fire([{ type: "PROPERTY_CHANGE", id: "c:7", node: { id: "c:7", name: "r" }, properties: ["name"] },
+           { type: "PROPERTY_CHANGE", id: "b:5", node: { id: "b:5", name: "r5" }, properties: ["name"] }]);
+  pg.fire([{ type: "PROPERTY_CHANGE", id: "b:5", node: { id: "b:5", name: "r6" }, properties: ["name"] }]);
+  check("at the cap a flood of creates and renames adds no new id", ofType(pb, "changes").slice(-2, -1)[0].items.map((i) => i.from), [null, "n5"]);
+  check("at the cap an id already cached still follows its renames", ofType(pb, "changes").pop().items[0].from, "r5");
 
   // another page: the cache and the listener move
   const other = fakePage("0:2", [], [node("2:1", "Other")]);
