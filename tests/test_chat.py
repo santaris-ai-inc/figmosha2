@@ -3334,6 +3334,10 @@ def test_answering_an_option_question_quotes_its_words(chat_env):
         mine = [m for m in s.messages if m["from"] == "me"][-1]
         assert mine["answer"] == {"msg": 4, "i": 0}
         assert "Which blue?" in mine["quote"]["text"] and "{" not in mine["quote"]["text"]
+        # End the turn this send started: torn down mid-spawn, asyncio on Linux waits forever
+        # for the child it was creating (no bridge_client here to shut the sessions down).
+        await until(lambda: not s.busy, what="the answer's turn to end")
+        await chat.shutdown()
     run(go())
 
 
