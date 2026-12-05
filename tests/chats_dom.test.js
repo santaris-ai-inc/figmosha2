@@ -745,6 +745,269 @@ async function foldedMinors() {
   check("the stop button's label comes from I18N", p.$("#cStop").title, p.tr("stop"));
 }
 
+// ── Task 6: pill composer, numbered questions, confirms, peek, the row ⋯ menu ──
+const OPTQ = { q: "Which blue for the buttons?", opts: [{ t: "Navy", why: "used on 9 of 12 buttons" }, { t: "Sky", why: "" }, { t: "Both", why: "" }] };
+const asking = (p, extra = {}) => thread({ messages: [me(1, "go"), { id: 5, from: "claude", text: "Two things", t: 1700000000, questions: [OPTQ, "How wide?"] }], ...extra });
+const typeIn = (p, el, text) => { el.value = text; el.dispatchEvent(new p.w.Event("input", { bubbles: true })); };
+
+async function pillComposer() {
+  let p = await thread({ messages: [me(1, "go")] });
+  check("the + opens one menu with the four things the old buttons did", [p.$("#cPlusMenu").hidden, p.$$("#cPlusMenu button").length], [true, 4]);
+  p.click(p.$("#cPlus"));
+  check("a click on + shows it", [p.$("#cPlusMenu").hidden, p.$("#cPlus").getAttribute("aria-expanded")], [false, "true"]);
+  p.click(p.$("#cPlus"));
+  check("and a second click hides it", p.$("#cPlusMenu").hidden, true);
+  p.click(p.$("#cPlus")); p.click(p.$("#gGroups"));
+  check("a click elsewhere hides it", p.$("#cPlusMenu").hidden, true);
+  p.click(p.$("#cPlus")); p.key("Escape");
+  check("Esc hides it and does not stop or answer anything", [p.$("#cPlusMenu").hidden, p.of("chat-stop").length, p.of("chat-send").length], [true, 0, 0]);
+  check("the mode button says the mode and is off until plan 3", [txt(p.$("#gMode")), p.$("#gMode").disabled], [p.tr("mode_edit"), true]);
+  check("the idle hint has no mode key yet", [txt(p.$("#cHint")), txt(p.$("#cHint")).includes("⇧")], [p.tr("hint_idle"), false]);
+  check("the idle placeholder", p.$("#cInput").placeholder, p.tr("placeholder"));
+  check("the send button is 'send', not stop", [p.$("#cSend").className, p.$("#cSend").getAttribute("aria-label")], ["send", p.tr("send")]);
+
+  p.pm({ type: "context", context: { page: { id: "1:1", name: "Home" }, sel: [{ id: "2:2", name: "Hero" }] } }); await wait();
+  p.click(p.$("#cPlus"));
+  check("the selection item is on while a selection is sent", [p.$("#cPlusCtx").classList.contains("on"), p.$("#cCtx").hidden], [true, false]);
+  p.click(p.$("#cPlusCtx"));
+  check("it turns the selection off and closes the menu", [p.$("#cCtx").hidden, p.$("#cPlusMenu").hidden], [true, true]);
+  p.click(p.$("#cPlus"));
+  check("and shows it off", p.$("#cPlusCtx").classList.contains("on"), false);
+  p.click(p.$("#cProj"));
+  check("Project context opens the editor", [p.d.documentElement.classList.contains("ctxed-open"), p.$("#cPlusMenu").hidden], [true, true]);
+
+  p = await thread({ messages: [me(1, "go")], busy: true });
+  phase(p, "thinking", "", 1000);
+  check("running: the hint, the placeholder and the round button follow", [txt(p.$("#cHint")), p.$("#cInput").placeholder, p.$("#cSend").className], [p.tr("hint_busy"), p.tr("ph_more"), "send stop"]);
+  p.click(p.$("#cSend"));
+  check("the round button stops, naming its chat", [p.last("chat-stop").chat, p.of("chat-send").length], [A, 0]);
+  check("stopping: it turns into the spinner", [p.$("#cSend").className, p.$("#cSend").disabled], ["send spin", true]);
+  p.type("queue me"); p.submit();
+  check("Enter still sends while it runs (the bridge queues)", p.last("chat-send").text, "queue me");
+
+  p = await asking();
+  check("a question: the hint and the placeholder", [txt(p.$("#cHint")), p.$("#cInput").placeholder], [p.tr("hint_ask"), p.tr("ph_answer")]);
+  p.ws().close(); await wait();
+  check("no bridge: type now, it sends later", p.$("#cInput").placeholder, p.tr("ph_offline"));
+  check("the send button is 32 and primary-styled by class, not by color", [p.$("#cSend").classList.contains("send"), p.$$("#cCompose .send").length], [true, 1]);
+}
+
+async function questionCards() {
+  let p = await asking();
+  const cards = () => p.$$("#cMsgs .qa");
+  check("one card per question, the open ones say who asks and which", [cards().length, txt(cards()[0].querySelector(".qh")), txt(cards()[1].querySelector(".qh"))],
+        [2, p.tr("ask_head", { i: 1, n: 2 }), p.tr("ask_head", { i: 2, n: 2 })]);
+  const opts = [...cards()[0].querySelectorAll(".qopt")];
+  check("options are numbered and the reason is its own line", [opts.map((o) => txt(o.querySelector("kbd"))), txt(opts[0].querySelector(".qwhy")), opts[1].querySelector(".qwhy")], [["1", "2", "3"], "used on 9 of 12 buttons", null]);
+  check("the last row of the card is the other-answer field", [cards()[0].querySelector(".qf textarea").placeholder, cards()[1].querySelector(".qf textarea").placeholder], [p.tr("ask_other"), p.tr("yourAnswer")]);
+  check("a plain question has no options", cards()[1].querySelectorAll(".qopt").length, 0);
+  check("the open card is the warn one", cards()[0].classList.contains("done"), false);
+
+  typeIn(p, p.$("#cInput"), "1"); p.key("1", {}, p.$("#cInput"));
+  check("typing 1 in the box does not answer", p.of("chat-send").length, 0);
+  p.$("#cInput").value = ""; p.$("#cInput").dispatchEvent(new p.w.Event("input", { bubbles: true }));
+  p.key("2");
+  check("key 2 outside the box answers option 2 with its question", p.last("chat-send"), { type: "chat-send", chat: A, text: "Sky", answer: { msg: 5, i: 0 } });
+  p.key("2");
+  check("the same question is not answered twice", p.of("chat-send").length, 1);
+  check("the options lock at once", [...p.$$("#cMsgs .qa")[0].querySelectorAll(".qopt")].every((o) => o.disabled), true);
+  p.push({ kind: "message", message: { id: 6, from: "me", text: "Sky", t: 1700000000, answer: { msg: 5, i: 0 } } }, A);
+  const done = p.$$("#cMsgs .qa")[0];
+  check("answered: the plain card, '✓ answered', the chosen option bold with ✓", [done.classList.contains("done"), txt(done.querySelector(".qh")), txt(done.querySelector(".qopt.chosen .qot")), !!done.querySelector(".qopt.chosen svg"), done.querySelectorAll(".qopt.chosen").length], [true, p.tr("ask_done"), "Sky", true, 1]);
+  p.key("1");
+  check("keys now go to the second question, which has no options: nothing", p.of("chat-send").length, 1);
+
+  p = await asking();
+  p.key("3");
+  check("up to four options: key 3", p.last("chat-send").text, "Both");
+  p = await asking();
+  p.key("Escape");
+  check("Esc lets Claude choose, with the question's index", p.last("chat-send"), { type: "chat-send", chat: A, text: p.tr("pick_for_me"), answer: { msg: 5, i: 0 } });
+  p = await asking();
+  p.click(p.$$("#cMsgs .qopt")[0]);
+  check("a click on an option answers it", p.last("chat-send"), { type: "chat-send", chat: A, text: "Navy", answer: { msg: 5, i: 0 } });
+  p = await asking();
+  const f = p.$("#cMsgs .qf textarea"); typeIn(p, f, "Teal"); p.key("Escape", {}, f);
+  check("Esc inside a field with words does not throw them away", p.of("chat-send").length, 0);
+
+  p = await thread({ messages: [me(1, "go"), { id: 5, from: "claude", text: "?", t: 1, questions: [OPTQ] }, me(6, "something else")] });
+  p.key("1"); p.key("Escape");
+  check("the designer wrote something else: the keys leave the stale question alone", p.of("chat-send").length, 0);
+  p = await thread({ messages: [me(1, "go"), { id: 5, from: "claude", text: "?", t: 1, questions: [{ q: "<img src=x onerror=alert(1)>?", opts: [{ t: "<b>x</b>", why: "<i>y</i>" }, { t: "z", why: "" }] }] }] });
+  check("question, option and reason are text, never markup", [p.$$("#cMsgs .qopt b, #cMsgs .qopt i, #cMsgs .qq img").length, txt(p.$("#cMsgs .qopt .qot"))], [0, "<b>x</b>"]);
+  p = await thread({ messages: [me(1, "go"), { id: 5, from: "claude", text: "?", t: 1, questions: [{ q: "A?", opts: "bad" }, { q: 7, opts: [null, { t: 3 }] }, null] }] });
+  check("a broken stored question does not break the thread", p.errors, []);
+}
+
+async function confirmCards() {
+  let p = await thread({ messages: [{ id: 5, from: "claude", text: "ok", t: 1, remember: ["Use 8px grid"] }] });
+  const rem = p.$("#cMsgs .rem");
+  check("remember: a head, the rule and the buttons Remember then Just this time", [txt(rem.querySelector(".gch")).includes(p.tr("remTitle")), txt(rem.querySelector("p")), [...rem.querySelectorAll("[data-rem]")].map((b) => b.dataset.rem)], [true, "Use 8px grid", ["proj", "skip", "mine"]]);
+  check("the two named buttons carry their texts", [txt(rem.querySelector('[data-rem="proj"]')), txt(rem.querySelector('[data-rem="skip"]'))], [p.tr("remProj"), p.tr("remSkip")]);
+  p.click(rem.querySelector('[data-rem="skip"]'));
+  check("Just this time is a skip, as before", p.last("chat-remember"), { type: "chat-remember", chat: A, mid: 5, i: 0, how: "skip" });
+  p = await thread({});
+  p.ws().onmessage({ data: JSON.stringify({ type: "project-user", context: "", pending: { by: "Mai", at: "2026-12-01", hash: "h1" } }) }); await wait();
+  const card = p.$('#cMsgs [data-kind="pending"]');
+  if (!card) { check("the trust card shows", false, true); return; }
+  check("trust: the question as a head, who changed it in the sub line, Trust and Preview", [txt(card).includes(p.tr("pendTitle")), txt(card).includes("Mai"), txt(card.querySelector('[data-pend="use"]')), txt(card.querySelector('[data-pend="look"]'))],
+        [true, true, p.tr("pendUse"), p.tr("pendLook")]);
+  p.click(card.querySelector('[data-pend="use"]'));
+  check("Trust approves that version", p.last("project-approve"), { type: "project-approve", hash: "h1" });
+}
+
+const PEEKROW = (id, extra = {}) => row(id, Object.assign({ title: "Check tokens", state: "needs_you", sub: "Pick one", ask: { msg: 9, i: 0, q: "Which token set?", opts: ["Core", "Brand"] } }, extra));
+async function peekOfAnotherChat() {
+  const A_ = row(A, { title: "Mine" });
+  let p = await open({ fake: true, chats: [A_, PEEKROW(B)] });
+  p.click(p.row(A));
+  p.push({ kind: "history", busy: false, activity: [], messages: [me(1, "hi")] }, A);
+  check("peekFor: another chat that needs you", p.get(`peekFor(chats, "${A}")`).id, B);
+  check("not the open chat itself", p.get(`peekFor(chats, "${B}")`), null);
+  check("the newest of several", p.get(`peekFor([{id:"x",state:"needs_you",updated:1},{id:"y",state:"needs_you",updated:5},{id:"z",state:"running",updated:9}], "q")`).id, "y");
+  check("the peek shows its name, question and numbered options", [p.$("#gPeek").hidden, txt(p.$("#gPeek")).includes(p.tr("peek_head", { name: "Check tokens" })), txt(p.$("#gPeek")).includes("Which token set?"), p.$$("#gPeek .popt").length, txt(p.$("#gPeek .gopen"))], [false, true, true, 2, p.tr("peek_open")]);
+  p.key("1");
+  check("key 1 answers that chat, not the open one", p.last("chat-send"), { type: "chat-send", chat: B, text: "Core", answer: { msg: 9, i: 0 } });
+  check("the peek folds into one line", [p.$("#gPeek").dataset.state, txt(p.$("#gPeek")).includes(p.tr("peek_done", { name: "Check tokens" })), p.$$("#gPeek .popt").length], ["answered", true, 0]);
+  p.push({ kind: "chats", current: A, chats: [A_, PEEKROW(B, { state: "queued_pen", ask: null })], pen: { holder: { id: "chat:" + Z, label: "Other" }, queue: [{ id: "chat:" + B }] }, running: 1 });
+  check("it tells the place in the pen's line", txt(p.$("#gPeek")).includes(p.tr("peek_done_pen", { n: 1 })), true);
+  p.advance(4000); p.fire(4000);
+  check("4 s later it goes away", [p.$("#gPeek").hidden, p.$("#gPeek").dataset.state], [true, ""]);
+  check("the open chat was not touched", p.of("chat-send").length, 1);
+
+  p = await open({ fake: true, chats: [A_, PEEKROW(B)] });
+  p.click(p.row(A)); p.push({ kind: "history", busy: false, activity: [], messages: [me(1, "hi")] }, A);
+  p.click(p.$$("#gPeek .popt")[1]);
+  check("a click on option 2 answers it", p.last("chat-send").text, "Brand");
+  p = await open({ fake: true, chats: [A_, PEEKROW(B)] });
+  p.click(p.row(A)); p.push({ kind: "history", busy: false, activity: [], messages: [me(1, "hi")] }, A);
+  p.click(p.$("#gPeek .gopen"));
+  check("Open goes to that chat", [p.view(), p.last("chat-load").chat], ["thread", B]);
+  check("the peek does not show on the list", (p.click(p.$("#gBack")), p.$("#gPeek").hidden), true);
+
+  p = await open({ fake: true, chats: [A_, PEEKROW(B, { title: "<img src=x onerror=1>", ask: { msg: 9, i: 0, q: "<b>q</b>", opts: ["<i>o</i>", "p"] } })] });
+  p.click(p.row(A)); p.push({ kind: "history", busy: false, activity: [], messages: [me(1, "hi")] }, A);
+  check("peek texts are escaped", [p.$$("#gPeek img, #gPeek b, #gPeek i").length, txt(p.$("#gPeek .gq"))], [0, "<b>q</b>"]);
+
+  p = await asking({ open: { fake: true, chats: [row(A, { title: "Mine" }), PEEKROW(B)] } });
+  p.key("1");
+  check("with an open question of its own, the keys answer that one, not the peek", [p.last("chat-send").chat, p.last("chat-send").text], [A, "Navy"]);
+  check("no script errors", p.errors, []);
+}
+
+async function escEscAndQueued() {
+  let p = await thread({ busy: true, messages: [me(1, "go")] });
+  phase(p, "thinking", "", 1000);
+  p.key("Escape");
+  check("one Esc stops nothing", p.of("chat-stop").length, 0);
+  p.advance(700); p.key("Escape");
+  check("a second one after 600 ms is a new first", p.of("chat-stop").length, 0);
+  p.advance(300); p.key("Escape");
+  check("Esc Esc within 600 ms stops this chat", [p.of("chat-stop").length, p.last("chat-stop").chat], [1, A]);
+
+  p = await thread({ messages: [me(1, "go"), turnRec(2, [], 1000)] });
+  p.key("Escape"); p.key("Escape");
+  check("Esc Esc on an idle chat does nothing", p.of("chat-stop").length, 0);
+
+  p = await thread({ busy: true, messages: [me(1, "go")] });
+  phase(p, "thinking", "", 1000);
+  p.type("do it now");
+  p.key("Enter", { metaKey: true }, p.$("#cInput"));
+  check("⌘Enter stops the turn first, sends nothing yet", [p.of("chat-stop").length, p.of("chat-send").length, p.$("#cInput").value], [1, 0, ""]);
+  p.push({ kind: "busy", busy: false }, A);
+  check("and sends once the chat is idle", p.last("chat-send"), { type: "chat-send", chat: A, text: "do it now" });
+  p.push({ kind: "busy", busy: true }, A); p.push({ kind: "busy", busy: false }, A);
+  check("only once", p.of("chat-send").length, 1);
+
+  p = await thread({ busy: true, messages: [me(1, "go")] });
+  phase(p, "thinking", "", 1000);
+  check("nothing queued: no chip", p.$("#gQueued").hidden, true);
+  p.type("change Profile too"); p.submit();
+  p.push({ kind: "message", message: me(2, "change Profile too") }, A);
+  check("a message sent while it runs shows as queued", [p.$("#gQueued").hidden, txt(p.$("#gQueued")).includes("change Profile too"), txt(p.$("#gQueued")).startsWith("↳")], [false, true, true]);
+  p.push({ kind: "message", message: turnRec(3, [], 1000) }, A);
+  check("the turn ends: the agent takes it, the chip clears", p.$("#gQueued").hidden, true);
+
+  p = await thread({ busy: true, messages: [me(1, "go")] });
+  p.push({ kind: "message", message: me(2, "one") }, A); p.push({ kind: "message", message: me(3, "two") }, A);
+  p.push({ kind: "message", message: turnRec(4, [], 1000) }, A);
+  check("two waiting: one turn takes one, the other still shows", [p.$("#gQueued").hidden, txt(p.$("#gQueued")).includes("two")], [false, true]);
+  p.push({ kind: "busy", busy: false }, A);
+  check("a stop drops what waited", p.$("#gQueued").hidden, true);
+
+  p = await thread({ busy: true, messages: [me(1, "go"), me(2, "later one")] });
+  check("a reload while busy shows the waiting one, not the running one", [p.$("#gQueued").hidden, txt(p.$("#gQueued")).includes("later one")], [false, true]);
+  p = await thread({ busy: true, messages: [me(1, "go"), me(2, "<img src=x onerror=1>")] });
+  check("queued text is text", p.$$("#gQueued img").length, 0);
+  check("no script errors", p.errors, []);
+}
+
+async function rowMenu() {
+  let p = await open({ chats: [row(A, { title: "Alpha" }), row(B, { title: "Beta" })] });
+  check("every row has a ⋯ button, a real button so the keyboard reaches it", [p.$$(".grmore").length, p.$(".grmore").tagName, p.$(".grmore").tabIndex], [2, "BUTTON", 0]);
+  const more = (id) => p.$(`.grmore[data-more="${id}"]`);
+  p.click(more(A));
+  check("⋯ opens a small menu in the row, and does not open the chat", [p.view(), p.$$(".grmenu").length, p.of("chat-load").length], ["list", 1, 0]);
+  check("the menu has Rename and Delete only", [...p.$$(".grmenu button")].map((b) => b.dataset.rm), ["rename", "delete"]);
+  p.click(more(A));
+  check("⋯ again closes it", p.$$(".grmenu").length, 0);
+  p.click(more(A)); p.key("Escape");
+  check("Esc closes it", p.$$(".grmenu").length, 0);
+  p.click(more(A)); p.click(p.d.body);
+  check("a click elsewhere closes it", p.$$(".grmenu").length, 0);
+  p.click(more(A)); p.click(p.row(B));
+  check("a click on a row still opens that chat, and closes the menu", [p.view(), p.last("chat-load").chat, p.$$(".grmenu").length], ["thread", B, 0]);
+  p.click(p.$("#gBack"));
+
+  p.click(more(A)); p.click(p.$('.grmenu [data-rm="rename"]'));
+  const inp = () => p.$(".grin");
+  check("Rename edits the title in place", [!!inp(), inp().value, p.view(), p.d.activeElement === inp()], [true, "Alpha", "list", true]);
+  typeIn(p, inp(), "  Gamma  ");
+  p.key("Enter", {}, inp());
+  check("Enter saves and sends chat-rename", [p.last("chat-rename"), !!inp()], [{ type: "chat-rename", chat: A, title: "Gamma" }, false]);
+  check("the row shows the new title", txt(p.row(A).querySelector(".gt")), "Gamma");
+  p.click(more(A)); p.click(p.$('.grmenu [data-rm="rename"]'));
+  typeIn(p, inp(), "Nope"); p.key("Escape", {}, inp());
+  check("Esc cancels: nothing sent, the title stays", [p.of("chat-rename").length, !!inp(), txt(p.row(A).querySelector(".gt"))], [1, false, "Gamma"]);
+  p.click(more(A)); p.click(p.$('.grmenu [data-rm="rename"]'));
+  typeIn(p, inp(), "   "); p.key("Enter", {}, inp());
+  check("a blank title is not sent", p.of("chat-rename").length, 1);
+  p.click(more(A)); p.click(p.$('.grmenu [data-rm="rename"]'));
+  typeIn(p, inp(), "Draft");
+  p.list([row(A, { title: "Gamma", updated: 1700000100 }), row(B, { title: "Beta" })]);
+  check("a new list does not lose the title being edited", [!!inp(), inp() && inp().value], [true, "Draft"]);
+  p.key("Escape", {}, inp());
+
+  p.click(more(B));
+  const del = () => p.$('.grmenu [data-rm="delete"]');
+  p.click(del());
+  check("Delete needs a second click: nothing sent, the item asks", [p.of("chat-delete").length, txt(del()), p.row(B) !== null], [0, p.tr("menu_delete_sure"), true]);
+  p.list([row(A, { title: "Gamma" }), row(B, { title: "Beta", updated: 1700000200 })]);
+  check("a new list keeps the item armed", txt(del()), p.tr("menu_delete_sure"));
+  p.click(del());
+  check("the second click deletes that chat and drops the row", [p.last("chat-delete"), p.row(B), p.view()], [{ type: "chat-delete", chat: B }, null, "list"]);
+
+  p = await open({ fake: true, chats: [row(A, { title: "Alpha" })] });
+  p.click(p.$(".grmore")); p.click(p.$('.grmenu [data-rm="delete"]'));
+  p.advance(3000); p.fire(3000);
+  check("after 3 s it reverts", txt(p.$('.grmenu [data-rm="delete"]')), p.tr("menu_delete"));
+  p = await open({ chats: [row(A, { title: "<img src=x onerror=1>" })] });
+  p.click(p.$(".grmore")); p.click(p.$('.grmenu [data-rm="rename"]'));
+  check("a hostile title is a value, not markup", [p.$$(".grin").length, p.$$("#gGroups img").length, p.$(".grin").value], [1, 0, "<img src=x onerror=1>"]);
+  check("no script errors", p.errors, []);
+}
+
+async function startingTimerNeedsASince() {
+  const p = await thread({ busy: true });
+  let n = 0;
+  p.w.eval("var __r = renderLive; renderLive = function () { window.__n = (window.__n || 0) + 1; return __r.apply(this, arguments); }");
+  p.push({ kind: "phase", phase: "starting", text: "" }, A);   // a phase event with no `since`
+  await wait(60);
+  n = p.w.__n || 0;
+  check("a missing since falls back to the busy clock: one timer, not a loop", n <= 3, true);
+  check("and the line still waits for its 300 ms", p.$("#cTyping").classList.contains("quiet"), true);
+}
+
 async function outside() {
   const p = await open({ mode: "bar" });
   p.push(p.say("while closed"), B);
@@ -754,7 +1017,7 @@ async function outside() {
 
 (async () => {
   for (const [name, fn] of [["startup", startup], ["navigation", navigation], ["listEvents", listEvents], ["search", search],
-                            ["explicitChat", explicitChat], ["newChat", newChat], ["sendsFromOutside", sendsFromOutside], ["firstRun", firstRun], ["doubleNew", doubleNew], ["listNormal", listNormal], ["holdingAndQueue", holdingAndQueue], ["terminalHolder", terminalHolder], ["skeleton", skeleton], ["emptyAndChips", emptyAndChips], ["findIt", findIt], ["bands", bands], ["foldEarlier", foldEarlier], ["hostileTitle", hostileTitle], ["composerDispatch", composerDispatch], ["restoreOnlyOnTheList", restoreOnlyOnTheList], ["answerKeyHandler", answerKeyHandler], ["liveLine", liveLine], ["reducedMotion", reducedMotion], ["turnRecords", turnRecords], ["doneFooter", doneFooter], ["headerAndMenu", headerAndMenu], ["deletedElsewhere", deletedElsewhere], ["confirmDelete", confirmDelete], ["hostileThread", hostileThread], ["sharedTick", sharedTick], ["foldedMinors", foldedMinors], ["outside", outside]]) {
+                            ["explicitChat", explicitChat], ["newChat", newChat], ["sendsFromOutside", sendsFromOutside], ["firstRun", firstRun], ["doubleNew", doubleNew], ["listNormal", listNormal], ["holdingAndQueue", holdingAndQueue], ["terminalHolder", terminalHolder], ["skeleton", skeleton], ["emptyAndChips", emptyAndChips], ["findIt", findIt], ["bands", bands], ["foldEarlier", foldEarlier], ["hostileTitle", hostileTitle], ["composerDispatch", composerDispatch], ["restoreOnlyOnTheList", restoreOnlyOnTheList], ["answerKeyHandler", answerKeyHandler], ["liveLine", liveLine], ["reducedMotion", reducedMotion], ["turnRecords", turnRecords], ["doneFooter", doneFooter], ["headerAndMenu", headerAndMenu], ["deletedElsewhere", deletedElsewhere], ["confirmDelete", confirmDelete], ["hostileThread", hostileThread], ["sharedTick", sharedTick], ["foldedMinors", foldedMinors], ["pillComposer", pillComposer], ["questionCards", questionCards], ["confirmCards", confirmCards], ["peekOfAnotherChat", peekOfAnotherChat], ["escEscAndQueued", escEscAndQueued], ["rowMenu", rowMenu], ["startingTimerNeedsASince", startingTimerNeedsASince], ["outside", outside]]) {
     console.log("\n" + name);
     try { await fn(); } catch (e) { failed++; console.log(" FAIL " + name + " threw: " + (e && e.stack || e)); }
   }

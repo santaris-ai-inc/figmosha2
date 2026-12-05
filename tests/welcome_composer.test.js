@@ -3,7 +3,7 @@
 // ─── contract ─────────────────────────────────────────────────────────────
 //
 //   The welcome screen (#welcome) shows the real chat composer at its bottom:
-//   the text field, the paperclip (.clip) and the send button (.send). The
+//   the text field, the photo item (#cClip, in the + menu) and the send button (.send). The
 //   field gets the focus when the welcome opens. The small settings link
 //   (#welcomeSet) is gone; the header settings button closes the welcome.
 //
@@ -125,7 +125,7 @@ async function open({ welcome = true, theme = "system", lang, order = "settings-
   const box = () => $("#welcome");
   // The composer parts inside the welcome screen.
   const field = () => box() && box().querySelector("textarea");
-  const clip = () => box() && box().querySelector("button.clip");
+  const clip = () => box() && box().querySelector("#cClip");
   const send = () => box() && box().querySelector("button.send");
   return {
     w, d, $, box, field, clip, send, sent, posted, errors, pm, sockets, picks,
@@ -181,7 +181,7 @@ async function composerShown() {
   truthy("there is a text field inside #welcome", p.field());
   truthy("the text field is shown", shown(p, p.field()));
   truthy("there is the paperclip button inside #welcome", p.clip());
-  truthy("the paperclip is shown", shown(p, p.clip()));
+  truthy("the + button that opens the photo item is shown", shown(p, p.box().querySelector("#cPlus")));
   truthy("there is the send button inside #welcome", p.send());
   truthy("the send button is shown", shown(p, p.send()));
   truthy("the composer is a form (Enter and the button submit it)", p.field() && p.field().closest("form") && p.box().contains(p.field().closest("form")));
@@ -522,7 +522,7 @@ async function busy() {
   truthy("busy: the field has the focus", p.d.activeElement === p.field());
   check("busy: the send button is not disabled", p.send().disabled, false);
   p.type("Після цього");
-  p.send().click();
+  p.$("#cCompose").requestSubmit();   // while Claude works the round button is Stop; Enter queues
   await until(() => p.chatSends().length);
   check("busy: the text is sent anyway (the bridge queues it)", p.chatSends().map((m) => m.text), ["Після цього"]);
   check("busy: welcome-done once", p.done().length, 1);

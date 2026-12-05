@@ -123,6 +123,8 @@ Functions:
 - `async shutdown()` — end every Claude process
 - `parse_reply(text) -> (clean_text, actions, questions)` — takes out fenced
   ` ```actions ` and ` ```questions ` blocks, one item per line; at most 4 actions
+  (a question line may be `Question? | A | B — reason | C`: two to four options, stored as
+  `{q, opts: [{t, why}]}`; any other line stays a plain string)
 - `activity_line(tool_use) -> str` — Bash: its description, else `Bash: <cmd>`;
   file tools: `<Tool> <basename>`; anything else: the tool name; at most 120 chars
 

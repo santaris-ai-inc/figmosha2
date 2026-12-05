@@ -162,7 +162,10 @@
   .wtag { font-size:10.5px; font-weight:600; padding:1px 6px; border-radius:999px; background:var(--accent-soft); color:var(--accent); margin-left:4px; }
   #wfEmpty { font-size:12px; color:var(--muted); margin:0; }
   /* remember: a fact the agent suggests keeping */
-  .rem { margin-top:8px; padding:8px 10px; border:1px solid var(--line2); border-radius:var(--r-md); background:var(--sunken); display:flex; flex-direction:column; gap:6px; }
+  .rem { margin-top:8px; padding:10px; border:1px solid var(--warn); border-radius:var(--r-lg); background:var(--surface); display:flex; flex-direction:column; gap:6px; }
+  .gch { font:11px/16px var(--font-mono); color:var(--warn-text); }
+  .rem .nacts, .ncard.confirm .nacts { margin-left:0; }
+  .ncard.confirm { border-color:var(--warn); }
   .rem p { margin:0; font-size:12.5px; }
   .rem .nacts { display:flex; gap:6px; flex-wrap:wrap; }
   .rem.done { background:transparent; border-style:dashed; color:var(--muted); font-size:12px; }
@@ -253,6 +256,19 @@
   .gmono { font-size:11px; color:var(--muted); }
   .grow { width:100%; min-height:52px; box-sizing:border-box; display:flex; align-items:flex-start; gap:8px; padding:8px 6px; border:0; border-radius:var(--r-md); background:transparent; color:var(--text); font:inherit; font-size:13px; text-align:left; cursor:pointer; }
   .grow:hover { background:var(--hover); }
+  .gitem { position:relative; }
+  .grmore { position:absolute; top:10px; right:6px; width:28px; height:28px; padding:0; border:0; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; background:var(--surface); color:var(--muted); opacity:0; cursor:pointer; }
+  .gitem:hover .grmore, .grmore:focus-visible, .grmore[aria-expanded="true"] { opacity:1; }
+  .grmore:hover { color:var(--text); background:var(--hover); }
+  .grmore:focus-visible, .grmenu button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .grmore svg { width:18px; height:18px; }
+  .grmenu { position:absolute; z-index:4; top:40px; right:6px; min-width:140px; padding:4px; display:flex; flex-direction:column; border-radius:var(--r-md); background:var(--raised); box-shadow:var(--compose-shadow); }
+  .grmenu button { height:30px; padding:0 10px; border:0; border-radius:var(--r-sm); background:transparent; color:var(--text); font:inherit; font-size:13px; text-align:left; cursor:pointer; }
+  .grmenu button:hover { background:var(--hover); }
+  .grmenu button[data-rm="delete"] { color:var(--err); }
+  .grmenu button.sure { font-weight:600; background:var(--err-soft); }
+  .grow.editing { cursor:default; }
+  .grin { flex:1; min-width:0; height:24px; padding:0 6px; border:1px solid var(--accent); border-radius:var(--r-sm); background:var(--surface); color:var(--text); font:inherit; font-size:13px; font-weight:500; outline:none; }
   .grow .gl { flex:none; width:14px; text-align:center; }
   .grow .gb { flex:1; min-width:0; display:flex; flex-direction:column; gap:1px; }
   .grow .gt { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -343,21 +359,35 @@
   .qs-head { display:flex; align-items:center; gap:10px; font-size:12px; color:var(--muted); }
   .qs-head i { position:relative; flex:1; height:4px; border-radius:2px; overflow:hidden; background:var(--line2); }
   .qs-head i::after { content:""; position:absolute; inset:0 auto 0 0; width:calc(var(--p) * 100%); border-radius:2px; background:var(--ok); transition:width .3s; }
-  .qa { padding:10px; border:1px solid var(--line2); border-radius:var(--r-lg); background:var(--surface); }
-  .qa.done { border-color:transparent; background:var(--sunken); }
-  .qq { display:flex; align-items:flex-start; gap:10px; font-size:13px; line-height:1.45; }
-  .qq > span:last-child { flex:1; min-width:0; padding-top:2px; overflow-wrap:anywhere; }
-  .qn { flex:none; display:grid; place-items:center; width:24px; height:24px; border-radius:50%; background:var(--accent-soft); color:var(--accent); font-size:12px; font-weight:600; }
-  .qn svg { width:14px; height:14px; }
-  .qa.done .qn { background:var(--ok-soft); color:var(--ok); }
-  .qans { margin:6px 0 0 34px; font-size:13px; line-height:1.45; color:var(--muted); white-space:pre-wrap; overflow-wrap:anywhere; }
+  .qa { padding:10px; border:1px solid var(--warn); border-radius:var(--r-lg); background:var(--surface); }
+  .qa.done { border-color:var(--line2); background:var(--surface); }
+  .qh { margin-bottom:6px; font:11px/16px var(--font-mono); color:var(--warn-text); }
+  .qa.done .qh { color:var(--ok-text); }
+  .qopts { display:flex; flex-direction:column; gap:4px; margin:8px 0 0; }
+  .qopt { min-height:30px; display:flex; flex-wrap:wrap; align-items:center; gap:2px 8px; padding:4px 10px; border:1px solid var(--line2); border-radius:var(--r-md); background:var(--surface); color:var(--text); font:inherit; font-size:13px; text-align:left; cursor:pointer; }
+  .qopt:hover:not(:disabled) { background:var(--hover); }
+  .qopt:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .qopt kbd { flex:none; width:16px; text-align:center; font:11px var(--font-mono); color:var(--muted); }
+  .qopt .qot { min-width:0; overflow-wrap:anywhere; }
+  .qopt .qwhy { flex-basis:100%; padding-left:24px; font:11px/16px var(--font-mono); color:var(--muted); overflow-wrap:anywhere; }
+  .qopt.chosen { font-weight:600; }
+  .qopt:disabled { cursor:default; }
+  .qopt:disabled:not(.chosen) { opacity:.55; }
+  .qq { font-size:13px; line-height:1.45; overflow-wrap:anywhere; }
+  .qans { margin:6px 0 0; font-size:13px; line-height:1.45; color:var(--muted); white-space:pre-wrap; overflow-wrap:anywhere; }
   .qf { display:flex; align-items:flex-end; gap:6px; margin:10px 0 0; padding:4px 4px 4px 12px; border-radius:var(--r-md); background:var(--sunken); }
   .qf:focus-within { box-shadow:0 0 0 2px var(--accent); }
   .qf textarea { flex:1; min-width:0; max-height:140px; padding:6px 0; border:0; background:none; color:var(--text); font:inherit; font-size:13px; line-height:1.45; resize:none; outline:none; }
   .qf.sending { opacity:.6; }
   .qsend, .send { flex:none; display:grid; place-items:center; padding:0; border:0; border-radius:50%; background:var(--accent-soft); color:var(--accent); cursor:pointer; }
+  .send { background:var(--primary); color:var(--on-primary); }
+  .send:hover { background:var(--primary); filter:brightness(1.15); }
+  .send.stop svg { width:12px; height:12px; }
+  .send.spin::before { content:""; width:14px; height:14px; border-radius:50%; border:2px solid currentColor; border-top-color:transparent; animation:rot .8s linear infinite; }
+  @keyframes rot { to { transform:rotate(360deg); } }
+  @media (prefers-reduced-motion:reduce) { .send.spin::before { animation:none; } }
   .qsend { width:30px; height:30px; } .qsend svg { width:14px; height:14px; }
-  .qsend:hover, .send:hover { background:var(--accent-soft-hover); }
+  .qsend:hover { background:var(--accent-soft-hover); }
   .qsend:focus-visible, .send:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
   /* compose: floating card at the bottom, with the working line on top while busy */
   .compose { position:relative; z-index:2; margin:0 8px 8px; display:flex; flex-wrap:wrap; gap:7px 8px; padding:7px; border-radius:var(--r-lg); background:var(--raised); box-shadow:var(--compose-shadow); align-items:flex-end; }
@@ -391,8 +421,38 @@
   .att .th img { width:100%; height:100%; object-fit:cover; display:block; }
   .att .th button { position:absolute; top:2px; right:2px; width:20px; height:20px; padding:0; border:0; border-radius:50%; background:var(--scrim); color:var(--on-scrim); display:inline-flex; align-items:center; justify-content:center; cursor:pointer; }
   .att .th button svg { width:13px; height:13px; }
-  .field { flex:1; min-width:0; display:flex; align-items:flex-end; gap:2px; }
-  .field textarea { flex:1; min-width:0; resize:none; font:inherit; font-size:13px; line-height:20px; padding:6px 4px; border:0; background:transparent; color:var(--text); max-height:140px; min-height:32px; outline:none; }
+  .field { position:relative; flex:1; min-width:0; display:flex; align-items:flex-end; gap:4px; padding:4px; border-radius:20px; background:var(--pill); }
+  .gplus, .gmode { flex:none; height:30px; border:0; background:transparent; color:var(--muted); font:inherit; cursor:pointer; }
+  .gplus { width:30px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; }
+  .gplus svg { width:18px; height:18px; }
+  .gplus:hover, .gplus[aria-expanded="true"] { color:var(--text); background:var(--hover); }
+  .gmode { padding:0 12px; border-radius:999px; font-size:13px; font-weight:500; }
+  .gmode:disabled { color:var(--muted); cursor:default; }
+  .gplus:focus-visible, .gmode:focus-visible, .send:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .gplusmenu { position:absolute; z-index:5; left:0; bottom:calc(100% + 6px); min-width:200px; padding:4px; display:flex; flex-direction:column; border-radius:var(--r-md); background:var(--raised); box-shadow:var(--compose-shadow); }
+  .gplusmenu[hidden] { display:none; }
+  .gplusmenu button { height:30px; padding:0 10px; display:flex; align-items:center; gap:8px; border:0; border-radius:var(--r-sm); background:transparent; color:var(--text); font:inherit; font-size:13px; text-align:left; cursor:pointer; }
+  .gplusmenu button:hover, .gplusmenu button:focus-visible { background:var(--hover); outline:none; }
+  .gplusmenu button:disabled { color:var(--faint); cursor:default; background:transparent; }
+  .gplusmenu svg { flex:none; width:16px; height:16px; color:var(--muted); }
+  .gplusmenu .gck { margin-left:auto; width:14px; color:var(--ok); visibility:hidden; }
+  .gplusmenu .on .gck { visibility:visible; }
+  .ghint { width:100%; padding:0 6px; font:11px/16px var(--font-mono); color:var(--faint); }
+  .gqueued { width:100%; order:-1; padding:4px 10px; border-radius:var(--r-sm); background:var(--sunken); color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .gqueued[hidden], .gpeek[hidden] { display:none; }
+  .gpeek { width:100%; order:-2; box-sizing:border-box; padding:8px 10px; border:1px solid var(--warn); border-radius:var(--r-lg); background:var(--surface); display:flex; flex-direction:column; gap:6px; animation:peekin .25s ease-out; }
+  @keyframes peekin { from { opacity:0; transform:translateY(4px); } }
+  @media (prefers-reduced-motion:reduce) { .gpeek { animation:none; } }
+  .gpeek .gph { display:flex; align-items:center; gap:8px; font-size:12px; font-weight:600; color:var(--warn-text); }
+  .gpeek .gph span:first-child { min-width:0; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .gpeek .gq { font-size:12px; line-height:1.4; overflow-wrap:anywhere; }
+  .gpeek .gopts { align-items:center; }
+  .gpeek .gopen { margin-left:auto; min-height:30px; padding:0 12px; border:0; border-radius:999px; background:transparent; color:var(--muted); font:inherit; font-size:12px; cursor:pointer; }
+  .gpeek .gopen:hover { background:var(--hover); color:var(--text); }
+  .gpeek .gpd { font-size:11px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .gpeek.done { border-color:var(--line2); padding:6px 10px; }
+  .gpeek .popt:disabled { opacity:.5; cursor:default; }
+  .field textarea { flex:1; min-width:0; resize:none; font:inherit; font-size:13px; line-height:20px; padding:5px 4px; border:0; background:transparent; color:var(--text); max-height:140px; min-height:32px; outline:none; }
   .field textarea::placeholder { color:var(--faint); }
   .send { width:32px; height:32px; } .send svg { width:15px; height:15px; }
   .send:disabled { opacity:.45; cursor:default; }
@@ -610,6 +670,8 @@
     <div class="toast" id="cToast" role="status"></div>
     <div class="glow" id="cGlow" aria-hidden="true"></div>
     <form class="compose" id="cCompose">
+      <div class="gpeek" id="gPeek" hidden></div>
+      <div class="gqueued gmono" id="gQueued" hidden></div>
       <div class="cmds" id="cCmds" role="listbox" aria-label="Команди Claude" hidden></div>
       <button class="cchip" id="cChip" type="button" hidden></button>
       <div class="cnote" id="cNote" hidden></div>
@@ -617,12 +679,19 @@
       <div class="ctx" id="cCtx" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" d="M4 8V6a2 2 0 0 1 2-2h2m8 0h2a2 2 0 0 1 2 2v2m0 8v2a2 2 0 0 1-2 2h-2m-8 0H6a2 2 0 0 1-2-2v-2"/></svg><span></span><button type="button" id="cCtxX" aria-label="Не надсилати виділення" title="Не надсилати виділення"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" d="M15 9l-6 6m0-6l6 6"/></svg></button></div>
       <div class="att" id="cAtt" hidden></div>
       <div class="field">
-        <button class="clip" id="cClip" type="button" title="Прикріпити фото" aria-label="Прикріпити фото"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" d="M7.9175 17.8068L15.8084 10.2535C16.7558 9.34668 16.7558 7.87637 15.8084 6.96951C14.861 6.06265 13.325 6.06265 12.3776 6.96951L4.54387 14.4681C2.74382 16.1911 2.74382 18.9847 4.54387 20.7077C6.34391 22.4308 9.26237 22.4308 11.0624 20.7077L19.0105 13.0997C21.6632 10.5605 21.6632 6.44362 19.0105 3.90441C16.3578 1.3652 12.0569 1.3652 9.40419 3.90441L3 10.0346"/></svg></button>
+        <button class="gplus" id="cPlus" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="cPlusMenu"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" d="M12 5v14M5 12h14"/></svg></button>
+        <div class="gplusmenu" id="cPlusMenu" role="menu" hidden>
+          <button type="button" role="menuitemcheckbox" id="cPlusCtx"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" d="M4 8V6a2 2 0 0 1 2-2h2m8 0h2a2 2 0 0 1 2 2v2m0 8v2a2 2 0 0 1-2 2h-2m-8 0H6a2 2 0 0 1-2-2v-2"/></svg><span></span><svg class="gck" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m5 12.5l4.5 4.5L19 7"/></svg></button>
+          <button type="button" role="menuitem" id="cClip"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" d="M7.9175 17.8068L15.8084 10.2535C16.7558 9.34668 16.7558 7.87637 15.8084 6.96951C14.861 6.06265 13.325 6.06265 12.3776 6.96951L4.54387 14.4681C2.74382 16.1911 2.74382 18.9847 4.54387 20.7077C6.34391 22.4308 9.26237 22.4308 11.0624 20.7077L19.0105 13.0997C21.6632 10.5605 21.6632 6.44362 19.0105 3.90441C16.3578 1.3652 12.0569 1.3652 9.40419 3.90441L3 10.0346"/></svg><span></span></button>
+          <button type="button" role="menuitem" id="cWf"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2" d="M13 2L4 14h7l-1 8l9-12h-7z"/></svg><span></span></button>
+          <button type="button" role="menuitem" id="cProj"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h6"/></svg><span></span></button>
+        </div>
         <input type="file" id="cFile" accept="image/*" multiple hidden>
-        <button class="clip" id="cWf" type="button" title="Workflows" aria-label="Workflows"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2" d="M13 2L4 14h7l-1 8l9-12h-7z"/></svg></button>
         <textarea id="cInput" rows="1" placeholder="Напиши, що зробити в цьому файлі" aria-label="Повідомлення" aria-controls="cCmds" aria-expanded="false" aria-autocomplete="list"></textarea>
+        <button class="gmode" id="gMode" type="button" disabled></button>
         <button class="send" id="cSend" type="submit" aria-label="Надіслати" title="Надіслати"><svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none"><path stroke="currentColor" stroke-width="2" d="m18.636 15.67l1.716-5.15c1.5-4.498 2.25-6.747 1.062-7.934s-3.436-.438-7.935 1.062L8.33 5.364C4.7 6.574 2.885 7.18 2.37 8.067a2.72 2.72 0 0 0 0 2.73c.515.888 2.33 1.493 5.96 2.704c.584.194.875.291 1.119.454c.236.158.439.361.597.597c.163.244.26.535.454 1.118c1.21 3.63 1.816 5.446 2.703 5.962a2.72 2.72 0 0 0 2.731 0c.887-.516 1.492-2.331 2.703-5.962Z"/><path fill="currentColor" d="M16.212 8.848a.75.75 0 0 0-1.055-1.066zm-5.55 5.488l5.55-5.488l-1.055-1.066l-5.55 5.488z"/></g></svg></button>
       </div>
+      <div class="ghint" id="cHint"></div>
     </form>
     <div id="cNoAgent" role="region" aria-labelledby="cNoAgentH"></div>
   </section>
@@ -1046,6 +1115,11 @@ const I18N = {
     notStopped: "Не вийшло зупинити", gone: "Цього повідомлення вже немає",
     answers: "Відповіді {d} з {n}", yourAnswer: "Твоя відповідь", answerTo: "Відповідь на питання {i}",
     sendAnswer: "Надіслати відповідь",
+    plus: "Додати", pl_sel: "Виділені шари", mode_edit: "Правка", mode_label: "Режим",
+    hint_idle: "Enter надіслати · @ шар", hint_busy: "Enter у чергу · Esc Esc зупинити", hint_ask: "1–4 вибрати · Enter надіслати · Esc пропустити",
+    ph_more: "Напиши ще…", ph_answer: "Або напиши відповідь…", ph_offline: "Пиши, надішлеться після з'єднання…",
+    queued_chip: "↳ У черзі: “{t}”", ask_head: "◷ Claude питає · {i}/{n}", ask_other: "Інша відповідь…", ask_done: "✓ відповідь дано", pick_for_me: "Обери сам",
+    peek_head: "◷ {name} чекає на тебе", peek_open: "Відкрити", peek_done: "✓ {name} · відповідь дано", peek_done_pen: " · чекає на перо, {n}-й", row_menu: "Дії з чатом",
     rerunTitle: "Плагін оновився.", rerunSub: "Перезапусти його. Тоді запрацює нова версія.", rerunGo: "Перезапустити",
     updTitle: "Є нова версія {v}.", updYours: "У тебе версія {c}. ", updSub: "Оновити відкриє опис нової версії.",
     updGo: "Оновити", skip: "Пропустити", quote: "Цитувати",
@@ -1071,9 +1145,9 @@ const I18N = {
     wfEmpty: "Скілів ще немає.", wfSave: "Зберегти цю розмову як скіл",
     wfSavePrompt: "Перетвори те, що ми зробили в цій розмові, на скіл проєкту: коротка назва (a-z, 0-9, -), опис, коли його вживати, і кроки. Спершу покажи мені назву й опис, а після моєї згоди збережи через h.projectSet({skills: {...}}).",
     layer_builtin: "вбудований", layer_project: "проєкт", layer_personal: "мій",
-    remTitle: "Запам'ятати?", remProj: "У проєкт", remMine: "Для мене", remSkip: "Пропустити",
+    remTitle: "Запам'ятати для проєкту?", remProj: "Запам'ятати", remMine: "Для мене", remSkip: "Лише цього разу",
     remDoneProj: "Збережено в контекст проєкту", remDoneMine: "Збережено у твій контекст",
-    pendTitle: "{by} змінив контекст проєкту", pendSub: "Агент візьме його, коли ти погодишся. Доти працює зі старим.", pendUse: "Використати", pendLook: "Переглянути", ctxPending: "чекає твоєї згоди",
+    pendTitle: "Довіряти власним інструкціям файлу?", pendSub: "{by} змінив їх. Доки не довіряєш, чат працює без них.", pendUse: "Довіряти", pendLook: "Переглянути", ctxPending: "чекає твоєї згоди",
     ctxGenPrompt: "Склади контекст проєкту для цього файлу за скілом project-context: пройди файл (сторінки, змінні, стилі, компоненти, як названо шари) і запиши короткий конспект у контекст проєкту через h.projectSet. Потім коротко скажи, що записав.",
   },
   en: {
@@ -1099,6 +1173,11 @@ const I18N = {
     notStopped: "Could not stop", gone: "This message is gone",
     answers: "Answers {d} of {n}", yourAnswer: "Your answer", answerTo: "Answer to question {i}",
     sendAnswer: "Send the answer",
+    plus: "Add", pl_sel: "Selected layers", mode_edit: "Edit", mode_label: "Mode",
+    hint_idle: "Enter send · @ layer", hint_busy: "Enter queue · Esc Esc stop", hint_ask: "1–4 pick · Enter send · Esc skip",
+    ph_more: "Add a message…", ph_answer: "Or type your answer…", ph_offline: "Type now, it sends when the bridge is back…",
+    queued_chip: "↳ Queued: “{t}”", ask_head: "◷ Claude asks · {i}/{n}", ask_other: "Another answer…", ask_done: "✓ answered", pick_for_me: "You choose",
+    peek_head: "◷ {name} needs you", peek_open: "Open", peek_done: "✓ {name} · answered", peek_done_pen: " · waiting for the pen, #{n}", row_menu: "Chat actions",
     rerunTitle: "The plugin is updated.", rerunSub: "Restart it. Then the new version works.", rerunGo: "Restart",
     updTitle: "New version {v}.", updYours: "You have version {c}. ", updSub: "Update opens the notes of the new version.",
     updGo: "Update", skip: "Skip", quote: "Quote",
@@ -1124,9 +1203,9 @@ const I18N = {
     wfEmpty: "No skills yet.", wfSave: "Save this chat as a skill",
     wfSavePrompt: "Turn what we did in this chat into a project skill: a short name (a-z, 0-9, -), a description of when to use it, and the steps. Show me the name and the description first, and after I agree save it with h.projectSet({skills: {...}}).",
     layer_builtin: "built-in", layer_project: "project", layer_personal: "mine",
-    remTitle: "Remember this?", remProj: "To the project", remMine: "For me", remSkip: "Skip",
+    remTitle: "Remember for the project?", remProj: "Remember", remMine: "For me", remSkip: "Just this time",
     remDoneProj: "Saved to the project context", remDoneMine: "Saved to your context",
-    pendTitle: "{by} changed the project context", pendSub: "The agent takes it once you agree. Until then it works with the old one.", pendUse: "Use it", pendLook: "Look", ctxPending: "waits for you to agree",
+    pendTitle: "Trust this file's own instructions?", pendSub: "{by} changed them. Until you trust them, the chat runs without them.", pendUse: "Trust", pendLook: "Preview", ctxPending: "waits for you to agree",
     ctxGenPrompt: "Draft the project context for this file with the project-context skill: go through the file (pages, variables, styles, components, how layers are named) and write a short summary into the project context with h.projectSet. Then say briefly what you wrote.",
   },
   vi: {
@@ -1144,7 +1223,7 @@ const I18N = {
     stUpdate: "Có phiên bản mới {v}", stOk: "Đã kết nối", stLinkErr: "Mất liên kết với bridge",
     stConn: "Đang kết nối với bridge", stSlot: ". Tệp {i} trên {n}",
     settings: "Cài đặt", chatWith: "Trò chuyện với Claude", commands: "Lệnh của Claude", stop: "Dừng tác vụ",
-    unquote: "Bỏ trích dẫn", ctxOff: "Không gửi vùng chọn", ctxPage: "Trang {p}", ctxMany: "Đã chọn {n}", attach: "Đính kèm ảnh", placeholder: "Nói cho Claude biết cần làm gì trong tệp này",
+    unquote: "Bỏ trích dẫn", ctxOff: "Không gửi vùng chọn", ctxPage: "Trang {p}", ctxMany: "Đã chọn {n}", attach: "Đính kèm ảnh", placeholder: "Giao việc cho Claude…",
     message: "Tin nhắn", send: "Gửi", back: "Quay lại cuộc trò chuyện", scale: "Tỷ lệ giao diện",
     theme: "Giao diện", themeSystem: "Theo Figma", themeLight: "Sáng", themeDark: "Tối", lang: "Ngôn ngữ",
     you: "Bạn", system: "Hệ thống", photo: "Ảnh",
@@ -1152,6 +1231,11 @@ const I18N = {
     notStopped: "Không dừng được", gone: "Tin nhắn này không còn nữa",
     answers: "Đã trả lời {d} trên {n}", yourAnswer: "Câu trả lời của bạn", answerTo: "Trả lời câu hỏi {i}",
     sendAnswer: "Gửi câu trả lời",
+    plus: "Thêm", pl_sel: "Layer đang chọn", mode_edit: "Sửa", mode_label: "Chế độ",
+    hint_idle: "Enter gửi · @ layer", hint_busy: "Enter xếp tin · Esc Esc dừng", hint_ask: "1–4 chọn · Enter gửi · Esc bỏ qua",
+    ph_more: "Nhắn thêm…", ph_answer: "Hoặc gõ câu trả lời…", ph_offline: "Gõ trước, gửi khi nối lại…",
+    queued_chip: "↳ Đã xếp: “{t}”", ask_head: "◷ Claude hỏi · {i}/{n}", ask_other: "Trả lời khác…", ask_done: "✓ đã trả lời", pick_for_me: "Bạn tự chọn",
+    peek_head: "◷ {name} cần bạn", peek_open: "Mở", peek_done: "✓ {name} · đã trả lời", peek_done_pen: " · chờ bút thứ {n}", row_menu: "Tuỳ chọn chat",
     rerunTitle: "Plugin đã được cập nhật.", rerunSub: "Hãy khởi động lại để dùng phiên bản mới.", rerunGo: "Khởi động lại",
     updTitle: "Có phiên bản mới {v}.", updYours: "Bạn đang dùng phiên bản {c}. ", updSub: "Nút Cập nhật sẽ mở ghi chú của phiên bản mới.",
     updGo: "Cập nhật", skip: "Bỏ qua", quote: "Trích dẫn",
@@ -1178,9 +1262,9 @@ const I18N = {
     wfEmpty: "Chưa có skill nào.", wfSave: "Lưu cuộc chat này thành skill",
     wfSavePrompt: "Biến những gì ta vừa làm trong cuộc chat này thành một skill của dự án: tên ngắn (a-z, 0-9, -), mô tả khi nào dùng, và các bước. Cho tôi xem tên và mô tả trước, khi tôi đồng ý thì lưu bằng h.projectSet({skills: {...}}).",
     layer_builtin: "có sẵn", layer_project: "dự án", layer_personal: "của tôi",
-    remTitle: "Ghi nhớ?", remProj: "Vào dự án", remMine: "Cho riêng tôi", remSkip: "Bỏ qua",
+    remTitle: "Nhớ cho project?", remProj: "Nhớ", remMine: "Cho riêng tôi", remSkip: "Chỉ lần này",
     remDoneProj: "Đã lưu vào context dự án", remDoneMine: "Đã lưu vào context của bạn",
-    pendTitle: "{by} đã sửa context dự án", pendSub: "Agent chỉ dùng bản mới sau khi bạn đồng ý. Trước đó vẫn dùng bản cũ.", pendUse: "Dùng bản mới", pendLook: "Xem", ctxPending: "chờ bạn đồng ý",
+    pendTitle: "Tin hướng dẫn riêng của file?", pendSub: "{by} đã sửa. Chưa tin thì chat chạy không có phần hướng dẫn đó.", pendUse: "Tin dùng", pendLook: "Xem trước", ctxPending: "chờ bạn đồng ý",
   },
 };
 let uiLang = "uk";
@@ -1196,7 +1280,8 @@ const I18N_DOM = [
   ["#setbtn", "title aria-label", "settings"], ["#chatbtn", "title aria-label", "chatWith"],
   ["#update", "text", "updateBtn"], ["#chat", "aria-label", "chatWith"], ["#cCmds", "aria-label", "commands"],
   ["#cStop", "title aria-label", "stop"], ["#cQbarX", "title aria-label", "unquote"], ["#cCtxX", "title aria-label", "ctxOff"],
-  ["#cClip", "title aria-label", "attach"], ["#cInput", "placeholder", "placeholder"], ["#cInput", "aria-label", "message"],
+  ["#cClip", "title aria-label", "attach"], ["#cClip span", "text", "attach"], ["#cProj span", "text", "projCtx"], ["#cPlus", "title aria-label", "plus"],
+  ["#gMode", "text", "mode_edit"], ["#cInput", "aria-label", "message"],
   ["#cSend", "title aria-label", "send"], ["#settings", "aria-label", "settings"], ["#sBack", "title aria-label", "back"],
   ["#settings h2", "text", "settings"], ["#sScaleH", "text", "scale"], ["#sThemeH", "text", "theme"],
   ['#sTheme option[value="system"]', "text", "themeSystem"], ['#sTheme option[value="light"]', "text", "themeLight"],
@@ -1205,7 +1290,7 @@ const I18N_DOM = [
   ["#sProjH", "text", "projCtx"], ["#sMineH", "text", "myCtx"], ["#sProj", "text", "ctxEdit"], ["#sMine", "text", "ctxEdit"],
   ["#ceBack", "title aria-label", "ctxBack"], ["#ceGen", "text", "ctxGen"], ["#ceSave", "text", "ctxSave"],
   ["#ceProjL", "text", "projOf"], ["#ceNewGo", "text", "projCreate"], ["#ceNewName", "placeholder", "projNamePh"],
-  ["#ceOwnL", "text", "ownSetup"], ["#cWf", "title aria-label", "wfTitle"], ["#wfTitle", "text", "wfTitle"],
+  ["#ceOwnL", "text", "ownSetup"], ["#cWf", "title aria-label", "wfTitle"], ["#cWf span", "text", "wfTitle"], ["#wfTitle", "text", "wfTitle"],
   ["#wfBack", "title aria-label", "back"], ["#wfScopeL", "text", "wfScope"], ['#wfScope option[value="sel"]', "text", "wfSel"],
   ['#wfScope option[value="page"]', "text", "wfPage"], ['#wfScope option[value="file"]', "text", "wfFile"],
   ["#wfEmpty", "text", "wfEmpty"], ["#wfSave", "text", "wfSave"],
@@ -1652,6 +1737,8 @@ function chatEvent(ev, chatId) {
     if (ev.providers !== undefined || ev.settings) { agentEvent(ev); syncAgentName(); }
     if (agentProvider() === "codex") chat = Object.assign({}, chat, { commands: was.commands });  // keep the Claude list
   }
+  trackQueue(ev, was);
+  if (ev.kind === "busy" && !ev.busy && afterStop) { const b = afterStop; afterStop = null; if (chatSend(b)) lastSent = b; }
   if (chat.busy && !was.busy) { busySince = ev.kind === "history" && chat.activity.length ? chat.activity[0].t * 1000 : Date.now(); }
   if (!chat.busy || ev.kind === "history") stopping = false;  // fresh history: a stop may not have arrived
   if (ev.kind === "history") { const r = chats.find((c) => c.id === openId); phaseEv = chat.busy ? { phase: (r && r.phase) || "thinking", text: "", since: busySince } : null; }
@@ -1707,7 +1794,7 @@ function boot() {
 function showList(ask) {
   const was = view;
   if (openId && chat.messages.length) loaded[openId] = chat.messages;
-  view = "list"; openId = null; phaseEv = null; openSeen = false; closeMenu(); cancelTitleEdit();
+  view = "list"; openId = null; phaseEv = null; openSeen = false; closeMenu(); cancelTitleEdit(); resetThreadState();
   chat = C.initialState(); stopping = false; quoteId = null; renderAtt(); setQuote(null);
   toCode({ type: "chat-view", chat: null });
   if (ask !== false) wsSend({ type: "chat-list" });
@@ -1718,7 +1805,7 @@ function showList(ask) {
 }
 function openChat(id) {
   if (!id) return;
-  view = "thread"; openId = id; phaseEv = null; openSeen = chats.some((c) => c.id === id); closeMenu(); cancelTitleEdit();
+  view = "thread"; openId = id; phaseEv = null; openSeen = chats.some((c) => c.id === id); closeMenu(); cancelTitleEdit(); resetThreadState();
   chat = C.initialState(); stopping = false; unread = false;
   cMsgs._seen = false; cMsgs._html = "";
   wsSend({ type: "chat-load", chat: id, lang: uiLang });
@@ -1764,18 +1851,27 @@ function answerAsk(c, n) {
   if (!o || answered.has(askKey(c))) return false;
   if (!wsSend({ type: "chat-send", chat: c.id, text: String(o), answer: { msg: a.msg, i: a.i } })) { toast(t("noBridge")); return false; }
   answered.add(askKey(c));
+  if (view === "thread") foldPeek(c);
   renderList();
+  renderComposer();
   return true;
 }
-// The number keys answer; one handler for the list and, later, the thread. Not while typing.
+// The number keys answer: one handler for the list, the thread's question card and the peek. Not while typing.
 function onAnswerKey(e) {
   if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || e.isComposing) return false;
-  const n = e.key === "1" ? 0 : e.key === "2" ? 1 : -1;
+  const n = ["1", "2", "3", "4"].indexOf(e.key);
   if (n < 0 || uiMode !== "chat" || welcomeOn || onboardOn) return false;
   const el = e.target;
   if (el && el.closest && el.closest("input, textarea, select, [contenteditable]")) return false;
-  if (view !== "list") return false;
-  if (!answerAsk(askRow(), n)) return false;
+  let ok = false;
+  if (view === "list") ok = n < 2 && answerAsk(askRow(), n);
+  else if (view === "thread") {
+    // The open chat's own question first (up to 4 options), else the peek of another chat (2).
+    const a = openAsk();
+    if (a && a.opts[n]) ok = answerOpen(a, a.opts[n].t);
+    else { const pk = peekFor(chats, openId); ok = !a && n < 2 && !!pk && !peekDone && answerAsk(pk, n); }
+  }
+  if (!ok) return false;
   e.preventDefault();
   return true;
 }
@@ -1793,11 +1889,46 @@ function noneHtml() {
     + `<button class="gact" type="button" data-act="assign"><span>${C.esc(t("gl_assign", { q: clip(searchQ.trim(), 40) }))}</span><kbd>⌘↵</kbd></button>`;
 }
 const hasText = (id, q) => (loaded[id] || []).some((m) => String(m.text || "").toLowerCase().includes(q));
+// rowMenu: the id whose ⋯ menu is open; rowEdit: {id, value} while its title is edited in place.
+let rowMenu = null, rowEdit = null, listRendering = false;
+const MORE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 10.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 0 0 0-3m7 0a1.5 1.5 0 1 0 0 3a1.5 1.5 0 0 0 0-3m7 0a1.5 1.5 0 1 0 0 3a1.5 1.5 0 0 0 0-3"/></svg>';
 function listRowHtml(c, gl, withAsk) {
-  const dim = offline() && gl.ch === "⠇";
-  return `<div class="gitem"><button class="grow" type="button" data-id="${C.esc(c.id)}"><span class="gl tone-${dim ? "faint" : gl.tone}" aria-hidden="true">${C.esc(gl.ch)}</span>`
-    + `<span class="gb"><span class="gt">${C.esc(clip(c.title || t("untitled"), TITLE_MAX))}</span><span class="gs">${C.esc(subOf(c, gl))}</span></span>`
-    + `<span class="gw">${C.esc(ChatsCore.ago(c.updated, Date.now(), t, dateFmt))}</span></button>${withAsk ? askHtml(c) : ""}</div>`;
+  const dim = offline() && gl.ch === "⠇", id = C.esc(c.id);
+  const glyph = `<span class="gl tone-${dim ? "faint" : gl.tone}" aria-hidden="true">${C.esc(gl.ch)}</span>`;
+  const time = `<span class="gw">${C.esc(ChatsCore.ago(c.updated, Date.now(), t, dateFmt))}</span>`;
+  const editing = rowEdit && rowEdit.id === c.id;
+  const main = editing
+    ? `<div class="grow editing" data-id="${id}">${glyph}<span class="gb"><input class="grin" maxlength="${TITLE_MAX}" value="${C.esc(rowEdit.value)}" aria-label="${C.esc(t("title_label"))}"><span class="gs">${C.esc(subOf(c, gl))}</span></span></div>`
+    : `<button class="grow" type="button" data-id="${id}">${glyph}<span class="gb"><span class="gt">${C.esc(clip(c.title || t("untitled"), TITLE_MAX))}</span><span class="gs">${C.esc(subOf(c, gl))}</span></span>${time}</button>`
+      + `<button class="grmore" type="button" data-more="${id}" aria-haspopup="menu" aria-expanded="${rowMenu === c.id}" aria-label="${C.esc(t("row_menu"))}" title="${C.esc(t("row_menu"))}">${MORE_SVG}</button>`
+      + (rowMenu === c.id ? `<div class="grmenu" role="menu"><button type="button" role="menuitem" data-rm="rename" data-id="${id}">${C.esc(t("menu_rename"))}</button><button type="button" role="menuitem" data-rm="delete" data-id="${id}">${C.esc(t("menu_delete"))}</button></div>` : "");
+  return `<div class="gitem">${main}${withAsk ? askHtml(c) : ""}</div>`;
+}
+function closeRowMenu() { disarm(); if (rowMenu) { rowMenu = null; renderList(); } }
+function startRowEdit(id) {
+  const c = chats.find((x) => x.id === id);
+  if (!c) return;
+  disarm(); rowMenu = null; rowEdit = { id, value: c.title || "" };
+  renderList();
+}
+function endRowEdit(save) {
+  const e = rowEdit; if (!e) return;
+  rowEdit = null;
+  const c = chats.find((x) => x.id === e.id), v = e.value.trim();
+  if (save && c && v && v !== (c.title || "") && wsSend({ type: "chat-rename", chat: e.id, title: v })) c.title = v;
+  renderList();
+}
+function rowMenuAct(what, btn) {
+  const id = btn.dataset.id;
+  if (what === "rename") startRowEdit(id);
+  else if (what === "delete") {
+    confirmClick(btn, t("menu_delete"), t("menu_delete_sure"), () => {
+      rowMenu = null;
+      wsSend({ type: "chat-delete", chat: id });
+      chats = chats.filter((c) => c.id !== id); delete loaded[id];
+      renderList();
+    });
+  }
 }
 function renderList() {
   const q = searchQ.trim().toLowerCase();
@@ -1829,7 +1960,16 @@ function renderList() {
         + (fold ? `<button class="gmore gmono" type="button" data-act="more">${C.esc(t("gl_more", { n: g.items.length - EARLIER_MAX }))}</button>` : "");
     }).join("");
   }
-  if (box._html !== html) { box.innerHTML = html; box._html = html; }
+  if (box._html !== html) {
+    listRendering = true; box.innerHTML = html; box._html = html; listRendering = false;
+    // A two-step delete in progress moves onto the fresh button; an edited title gets its field back.
+    if (sureBtn && !sureBtn.isConnected && sureBtn.dataset.rm) {
+      const nb = box.querySelector('[data-rm="delete"]');
+      if (nb) { nb._idle = sureBtn._idle; nb.textContent = sureBtn.textContent; nb.classList.add("sure"); sureBtn = nb; }
+    }
+    const inp = box.querySelector(".grin");
+    if (inp && document.activeElement !== inp) { inp.focus(); try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (e) {} }
+  }
   $c("gFile").textContent = identity.name || "";
   $c("gSum").textContent = chats.length ? ChatsCore.summary(chats, t) : "";
 }
@@ -1894,7 +2034,7 @@ function confirmClick(btn, idle, sure, act) {
   btn._idle = idle; btn.textContent = sure; btn.classList.add("sure"); sureBtn = btn;
   sureTimer = setTimeout(disarm, 3000);
 }
-const closeMenu = () => { disarm(); $c("gMenu").hidden = true; $c("gMore").setAttribute("aria-expanded", "false"); };
+const closeMenu = () => { if (!sureBtn || !sureBtn.dataset.rm) disarm(); $c("gMenu").hidden = true; $c("gMore").setAttribute("aria-expanded", "false"); };
 function toggleMenu() {
   const m = $c("gMenu"), open = m.hidden;
   if (!open) { closeMenu(); return; }
@@ -1950,13 +2090,14 @@ function liveInfo() {
   const quiet = ph === "writing" || (ph === "starting" && now - ev.since < 300);
   const hold = ph === "pen_wait" && pen && pen.holder && String(pen.holder.id || "").startsWith("chat:") && pen.holder.label === (ev.pen && ev.pen.holder) ? pen.holder.id.slice(5) : null;
   const right = p.long ? p.right.slice(0, -1) + " · " + t("long_suffix") + "]" : p.right;
-  return { ph, lead: calm && lead === "⠇" ? "·" : lead, leadTone, text, quiet, shimmer: ph === "thinking" && !calm, hold, right, rightTone: p.long ? "warn" : "faint" };
+  return { ph, since: ev.since, lead: calm && lead === "⠇" ? "·" : lead, leadTone, text, quiet, shimmer: ph === "thinking" && !calm, hold, right, rightTone: p.long ? "warn" : "faint" };
 }
 function renderLive() {
+  renderComposer();
   const row = $c("cTyping"), L = liveInfo();
   row.hidden = !L;
   if (L && L.quiet && L.ph === "starting" && !startTimer) {   // the starting line shows at 300 ms, not at the next tick
-    startTimer = setTimeout(() => { startTimer = null; renderLive(); }, Math.max(1, 300 - (Date.now() - phaseEv.since)));
+    startTimer = setTimeout(() => { startTimer = null; renderLive(); }, Math.max(1, 300 - (Date.now() - L.since)));
   }
   $c("cGlow").classList.toggle("on", !!L && L.ph !== "pen_wait");
   if (!L) return;
@@ -1975,7 +2116,6 @@ function renderLive() {
 function renderView() {
   const list = view === "list";
   $c("gList").hidden = !list; $c("gThread").hidden = list;
-  cInput.placeholder = t(list ? "placeholderNew" : "placeholder");
   if (list) { $c("cTyping").hidden = true; $c("cGlow").classList.remove("on"); closeMenu(); }
   renderList(); renderBands(); renderThreadHead(); renderLive();
   showWfSave();
@@ -2003,6 +2143,10 @@ function retryBridge() {
 }
 function wireScreens() {
   $c("gGroups").addEventListener("click", (e) => {
+    const mb = e.target.closest(".grmore");
+    if (mb) { const id = mb.dataset.more; disarm(); rowMenu = rowMenu === id ? null : id; renderList(); if (rowMenu) { const f = $c("gGroups").querySelector(".grmenu button"); if (f) f.focus(); } else { const b = $c("gGroups").querySelector(`.grmore[data-more="${id}"]`); if (b) b.focus(); } return; }
+    const rm = e.target.closest("[data-rm]"); if (rm) { rowMenuAct(rm.dataset.rm, rm); return; }
+    if (e.target.closest(".grin")) return;
     const o = e.target.closest(".gopt"); if (o) { answerAsk(askRow(), +o.dataset.n); return; }
     const chip = e.target.closest(".gchip"); if (chip) { chatSend({ text: "/" + chip.dataset.skill }); return; }
     const act = e.target.closest("[data-act]");
@@ -2014,13 +2158,22 @@ function wireScreens() {
     }
     const b = e.target.closest(".grow"); if (b) openChat(b.dataset.id);
   });
+  $c("gGroups").addEventListener("input", (e) => { if (rowEdit && e.target.classList.contains("grin")) rowEdit.value = e.target.value; });
+  $c("gGroups").addEventListener("keydown", (e) => {
+    if (!e.target.classList.contains("grin")) return;
+    if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); endRowEdit(true); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); endRowEdit(false); }
+  });
+  $c("gGroups").addEventListener("focusout", (e) => { if (!listRendering && rowEdit && e.target.classList && e.target.classList.contains("grin")) endRowEdit(false); });
+  document.addEventListener("click", (e) => { if (rowMenu && !e.target.closest(".grmenu, .grmore")) closeRowMenu(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && rowMenu && !e.defaultPrevented) { e.preventDefault(); const id = rowMenu; closeRowMenu(); const b = $c("gGroups").querySelector(`.grmore[data-more="${id}"]`); if (b) b.focus(); } });
   $c("gBand").addEventListener("click", (e) => { if (e.target.closest("[data-act=retry]")) retryBridge(); });
   $c("gBack").onclick = () => showList();
   $c("gTitle").onclick = editTitle;
   $c("gMore").onclick = toggleMenu;
   $c("gMenu").addEventListener("click", (e) => { const b = e.target.closest("[data-m]"); if (b) menuAct(b.dataset.m, b); });
   document.addEventListener("click", (e) => { if (!$c("gMenu").hidden && !e.target.closest("#gMenu, #gMore")) closeMenu(); });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$c("gMenu").hidden) { closeMenu(); $c("gMore").focus(); } });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$c("gMenu").hidden && !e.defaultPrevented) { e.preventDefault(); closeMenu(); $c("gMore").focus(); } });
   $c("cChip").onclick = () => { if (openId && !wsSend({ type: "chat-send", chat: openId, text: t("resume") })) toast(t("noBridge")); };
   $c("cTyping").addEventListener("click", (e) => { const b = e.target.closest(".gsee"); if (b) openChat(b.dataset.chat); });
   cMsgs.addEventListener("click", (e) => {
@@ -2174,13 +2327,50 @@ $c("cCmds").addEventListener("mousedown", (e) => {
   if (el) pickCmd(cmdList.findIndex((c) => c.name === el.dataset.cmd));
 });
 
+// A stored question is a plain string, or {q, opts: [{t, why}]} when the agent named its options.
+function qParse(raw) {
+  if (raw && typeof raw === "object") {
+    const opts = (Array.isArray(raw.opts) ? raw.opts : []).filter((o) => o && typeof o.t === "string" && o.t).map((o) => ({ t: o.t, why: typeof o.why === "string" ? o.why : "" }));
+    return { q: String(raw.q == null ? "" : raw.q), opts };
+  }
+  return { q: String(raw == null ? "" : raw), opts: [] };
+}
+const qSent = new Set();   // "msg-i" of answers sent from the card, until the answer message arrives
+// The question the keys answer: the first unanswered one of the last agent message, unless the designer moved on.
+function openAsk() {
+  if (view !== "thread") return null;
+  const ms = chat.messages, ans = {};
+  ms.forEach((x) => { if (x.answer) ans[x.answer.msg + "-" + x.answer.i] = x.text; });
+  for (let k = ms.length - 1; k >= 0; k--) {
+    const m = ms[k];
+    if (m.from === "turn" || m.from === "system") continue;
+    if (m.from === "me") { if (m.answer) continue; return null; }
+    if (m.from !== "claude" || !Array.isArray(m.questions)) return null;
+    const i = m.questions.findIndex((_, j) => ans[m.id + "-" + j] === undefined && !qSent.has(m.id + "-" + j));
+    if (i < 0) return null;
+    const q = qParse(m.questions[i]);
+    return { msg: m.id, i, n: m.questions.length, q: q.q, opts: q.opts };
+  }
+  return null;
+}
+function qOptHtml(o, k, key, state) {
+  const mark = state === "chosen" ? CHECK : state === "key" ? `<kbd>${k + 1}</kbd>` : "";
+  return `<button type="button" class="qopt${state === "chosen" ? " chosen" : ""}" data-k="${key}" data-n="${k}"${state === "chosen" || state === "off" ? " disabled" : ""}>${mark}<span class="qot">${C.esc(o.t)}</span>${o.why ? `<span class="qwhy">${C.esc(o.why)}</span>` : ""}</button>`;
+}
 function qsHtml(m, ans) {
-  const n = m.questions.length, done = m.questions.filter((_, i) => ans[m.id + "-" + i] !== undefined).length;
-  return `<div class="qs"><div class="qs-head"><span>${t("answers", { d: done, n })}</span><i style="--p:${done / n}" aria-hidden="true"></i></div>${m.questions.map((q, i) => {
-    const a = ans[m.id + "-" + i];
-    return `<div class="qa${a !== undefined ? " done" : ""}"><div class="qq"><span class="qn">${a !== undefined ? CHECK : i + 1}</span><span>${C.renderText(q)}</span></div>${a !== undefined
-      ? `<div class="qans">${C.esc(a)}</div>`
-      : `<form class="qf" data-k="${m.id}-${i}"><textarea rows="1" placeholder="${t("yourAnswer")}" aria-label="${t("answerTo", { i: i + 1 })}"></textarea><button type="submit" class="qsend" aria-label="${t("sendAnswer")}" title="${t("send")}">${SEND_SVG}</button></form>`}</div>`;
+  const n = m.questions.length, done = m.questions.filter((_, i) => ans[m.id + "-" + i] !== undefined).length, cur = openAsk();
+  return `<div class="qs"><div class="qs-head"><span>${t("answers", { d: done, n })}</span><i style="--p:${done / n}" aria-hidden="true"></i></div>${m.questions.map((raw, i) => {
+    const q = qParse(raw), key = m.id + "-" + i, a = ans[key], sent = qSent.has(key);
+    const body = `<div class="qq">${C.renderText(q.q)}</div>`;
+    if (a !== undefined) {
+      const hit = q.opts.findIndex((o) => o.t === a);
+      return `<div class="qa done"><div class="qh">${C.esc(t("ask_done"))}</div>${body}`
+        + (hit >= 0 ? `<div class="qopts">${q.opts.map((o, k) => qOptHtml(o, k, key, k === hit ? "chosen" : "off")).join("")}</div>` : `<div class="qans">${C.esc(a)}</div>`) + `</div>`;
+    }
+    const active = !!cur && cur.msg === m.id && cur.i === i;
+    return `<div class="qa"><div class="qh">${C.esc(t("ask_head", { i: i + 1, n }))}</div>${body}`
+      + (q.opts.length ? `<div class="qopts">${q.opts.map((o, k) => qOptHtml(o, k, key, sent ? "off" : active ? "key" : "")).join("")}</div>` : "")
+      + `<form class="qf" data-k="${key}"><textarea rows="1" placeholder="${q.opts.length ? t("ask_other") : t("yourAnswer")}" aria-label="${t("answerTo", { i: i + 1 })}"></textarea><button type="submit" class="qsend" aria-label="${t("sendAnswer")}" title="${t("send")}">${SEND_SVG}</button></form></div>`;
   }).join("")}</div>`;
 }
 
@@ -2210,8 +2400,8 @@ function remHtml(m) {
     const how = done[String(i)];
     if (how === "skip") return "";
     if (how) return `<div class="rem done">${C.esc(t(how === "proj" ? "remDoneProj" : "remDoneMine"))}: ${C.esc(line)}</div>`;
-    return `<div class="rem"><p><b>${C.esc(t("remTitle"))}</b> ${C.esc(line)}</p><div class="nacts">`
-      + ["proj", "mine", "skip"].map((h, k) => `<button type="button" class="nbtn${k === 0 ? " primary" : ""}" data-rem="${h}" data-mid="${m.id}" data-i="${i}">${C.esc(t(h === "proj" ? "remProj" : h === "mine" ? "remMine" : "remSkip"))}</button>`).join("")
+    return `<div class="rem"><div class="gch">◷ ${C.esc(t("remTitle"))}</div><p>${C.esc(line)}</p><div class="nacts">`
+      + ["proj", "skip", "mine"].map((h, k) => `<button type="button" class="nbtn${k === 0 ? " primary" : ""}" data-rem="${h}" data-mid="${m.id}" data-i="${i}">${C.esc(t(h === "proj" ? "remProj" : h === "mine" ? "remMine" : "remSkip"))}</button>`).join("")
       + "</div></div>";
   }).join("");
 }
@@ -2323,6 +2513,122 @@ function setMode(mode) {
   if (uiMode === "chat") { cMsgs._seen = false; cMsgs._html = ""; renderView(); renderChat(); (onboardOn ? $c("onNext") : cInput).focus(); }
 }
 
+// ── the pill composer: + menu, mode, send/stop, key hints, queued chip, peek ──
+const STOP_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3" fill="currentColor"/></svg>';
+let queued = [];   // queued: my messages sent while a turn runs, until the agent takes them
+// A message sent during a busy turn waits in the bridge's queue. Each turn record that lands means the
+// agent has taken the oldest of them (the next turn starts); a stop drops the rest.
+function trackQueue(ev, was) {
+  if (ev.kind === "history") {
+    queued = [];
+    if (chat.busy) {
+      const ms = chat.messages;
+      let lt = -1; ms.forEach((m, j) => { if (m.from === "turn") lt = j; });
+      queued = ms.slice(lt + 1).filter((m) => m.from === "me").slice(1).map((m) => ({ id: m.id, text: m.text || "" }));
+    }
+  } else if (ev.kind === "message" && ev.message) {
+    const m = ev.message;
+    if (m.from === "me" && was.busy && !queued.some((x) => x.id === m.id)) queued.push({ id: m.id, text: m.text || "" });
+    else if (m.from === "turn") queued.shift();
+  } else if (ev.kind === "busy" && !ev.busy) queued = [];
+}
+function plusOpen() { return !$c("cPlusMenu").hidden; }
+function plusMenu(on) {
+  const m = $c("cPlusMenu");
+  m.hidden = !on; $c("cPlus").setAttribute("aria-expanded", String(on));
+  if (on) { renderComposer(); const f = m.querySelector("button:not(:disabled)"); if (f) f.focus(); }
+}
+const CK_ON = (id) => $c(id).classList.contains("on");
+function renderComposer() {
+  const thread = view === "thread", run = thread && (chat.busy || !!phaseEv), ask = thread && !run ? openAsk() : null;
+  cInput.placeholder = t(!thread ? "placeholderNew" : offline() ? "ph_offline" : run ? "ph_more" : ask ? "ph_answer" : "placeholder");
+  $c("cHint").textContent = t(run ? "hint_busy" : ask ? "hint_ask" : "hint_idle");
+  const btn = $c("cSend"), mode = run ? (stopping ? "spin" : "stop") : "send", label = t(run ? (stopping ? "stopping" : "stop") : "send");
+  if (btn._mode !== mode) { btn.innerHTML = mode === "stop" ? STOP_SVG : mode === "spin" ? "" : SEND_SVG; btn._mode = mode; }
+  btn.className = "send" + (mode === "send" ? "" : " " + mode);
+  btn.setAttribute("aria-label", label); btn.title = label; btn.disabled = mode === "spin";
+  const cx = $c("cPlusCtx"), has = !!ctxNow;
+  cx.disabled = !has; cx.classList.toggle("on", has && !ctxOff); cx.setAttribute("aria-checked", String(has && !ctxOff));
+  cx.querySelector("span").textContent = t("pl_sel");
+  const q = thread && run ? queued[queued.length - 1] : null, qe = $c("gQueued");
+  qe.hidden = !q; qe.textContent = q ? t("queued_chip", { t: clip(q.text.replace(/\s+/g, " ").trim(), 60) }) : "";
+  renderPeek();
+}
+
+// ── the peek: another chat that needs you, above the composer (spec 6.3) ──
+// peekDone: after an answer from the peek, one line for 4 s ("✓ name · answered · waiting for the pen #n").
+let peekDone = null, peekTimer = null;
+function peekFor(cs, id) {
+  const list = (cs || []).filter((c) => c && c.state === "needs_you" && c.id !== id && !(c.ask && answered.has(askKey(c))));
+  list.sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  return list[0] || null;
+}
+function foldPeek(c) {
+  peekDone = { id: c.id, name: c.title || t("untitled") };
+  clearTimeout(peekTimer);
+  peekTimer = setTimeout(() => { peekTimer = null; peekDone = null; renderComposer(); }, 4000);
+}
+function renderPeek() {
+  const box = $c("gPeek"), c = view === "thread" && uiMode === "chat" ? peekFor(chats, openId) : null;
+  let html = "", state = "";
+  if (view === "thread" && peekDone) {
+    const r = chats.find((x) => x.id === peekDone.id), n = r && r.state === "queued_pen" ? ((pen && pen.queue) || []).findIndex((e) => e && e.id === "chat:" + r.id) : -1;
+    html = `<div class="gpd gmono">${C.esc(t("peek_done", { name: peekDone.name }))}${n >= 0 ? C.esc(t("peek_done_pen", { n: n + 1 })) : ""}</div>`; state = "answered";
+  } else if (c) {
+    const a = c.ask, q = a ? a.q : c.sub || "";
+    html = `<div class="gph"><span>${C.esc(t("peek_head", { name: clip(c.title || t("untitled"), 40) }))}</span></div>`
+      + (q ? `<div class="gq">${C.esc(clip(q, 140))}</div>` : "")
+      + `<div class="gopts">` + (a && Array.isArray(a.opts) ? a.opts.slice(0, 2) : []).map((o, i) => `<button class="gopt popt" type="button" data-n="${i}"><kbd>${i + 1}</kbd><span>${C.esc(clip(String(o), 40))}</span></button>`).join("")
+      + `<button class="gopen" type="button" data-open="${C.esc(c.id)}">${C.esc(t("peek_open"))}</button></div>`;
+    state = "ask";
+  }
+  box.hidden = !html; box.classList.toggle("done", state === "answered"); box.dataset.state = state;
+  if (box._html !== html) { box.innerHTML = html; box._html = html; }
+}
+$c("gPeek").addEventListener("click", (e) => {
+  const o = e.target.closest(".popt"), op = e.target.closest(".gopen");
+  if (o) answerAsk(peekFor(chats, openId), +o.dataset.n);
+  else if (op) openChat(op.dataset.open);
+});
+// Esc Esc (two within 600 ms) stops a running turn; Esc alone on an open question lets Claude choose.
+let lastEsc = 0;
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || view !== "thread" || uiMode !== "chat" || welcomeOn || onboardOn) return;
+  if (!$c("gMenu").hidden || titleEdit || plusOpen()) return;
+  if (running_()) {
+    const now = Date.now();
+    if (now - lastEsc <= 600) { lastEsc = 0; e.preventDefault(); doStop(); } else lastEsc = now;
+    return;
+  }
+  lastEsc = 0;
+  const el = e.target, a = openAsk();
+  if (!a || (el && el.value)) return;   // typed words are not thrown away by Esc
+  e.preventDefault();
+  answerOpen(a, t("pick_for_me"));
+});
+// An answer from the thread's own card (an option, a key, or Esc).
+function answerOpen(a, text) {
+  if (!chatSend({ text, answer: { msg: a.msg, i: a.i } })) return false;
+  qSent.add(a.msg + "-" + a.i);
+  renderChat(); renderComposer();
+  return true;
+}
+function resetThreadState() {
+  qSent.clear(); queued = []; afterStop = null; lastEsc = 0;
+  clearTimeout(peekTimer); peekTimer = null; peekDone = null;
+  disarm(); rowMenu = null; rowEdit = null; plusMenu(false);
+}
+$c("cPlus").onclick = () => plusMenu(!plusOpen());
+$c("cPlusMenu").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b || b.disabled) return;
+  if (b.id === "cPlusCtx") { ctxOff = !ctxOff; renderCtx(); renderComposer(); plusMenu(false); }
+  else if (b.id === "cProj") { plusMenu(false); openWf(false); openCtxEd("proj"); }
+  else if (b.id === "cWf") plusMenu(false);
+});
+document.addEventListener("click", (e) => { if (plusOpen() && !e.target.closest("#cPlusMenu, #cPlus")) plusMenu(false); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && plusOpen() && !e.defaultPrevented) { e.preventDefault(); plusMenu(false); $c("cPlus").focus(); } });
+LANG_HOOKS.push(() => { if (typeof renderComposer === "function") renderComposer(); });
+
 function grow(t) { t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 140) + "px"; }
 function setQuote(id) {
   const m = id && chat.messages.find((x) => x.id === id), bar = $c("cQbar");
@@ -2361,6 +2667,7 @@ $c("chatbtn").onclick = () => {
 cInput.addEventListener("input", () => { grow(cInput); cmdSel = 0; if (cmdShut !== cInput.value) cmdShut = null; renderCmds(); });
 cInput.addEventListener("keydown", (e) => {
   if (cmdKey(e)) { e.preventDefault(); e.stopPropagation(); return; }
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.isComposing && running_()) { e.preventDefault(); sendAfterStop(); return; }
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); cCompose.requestSubmit(); }
 });
 // Images from the clipboard. Some apps fill only clipboardData.items, not files.
@@ -2377,27 +2684,47 @@ cInput.addEventListener("paste", (e) => {
 $c("cQbarX").onclick = () => setQuote(null);
 $c("cCtxX").onclick = () => { ctxOff = true; renderCtx(); cInput.focus(); };
 LANG_HOOKS.push(renderCtx);
-$c("cClip").onclick = () => $c("cFile").click();
+$c("cClip").onclick = () => { plusMenu(false); $c("cFile").click(); };
 $c("cFile").addEventListener("change", (e) => { addFiles([...e.target.files]); e.target.value = ""; });
 $c("cAtt").addEventListener("click", (e) => { const b = e.target.closest("[data-rm]"); if (b) { attached.splice(+b.dataset.rm, 1); renderAtt(); } });
-$c("cStop").onclick = () => {
-  if (!ws || ws.readyState !== WebSocket.OPEN) { toast(t("noBridge")); return; }
-  stopping = true; renderChat();
-  try { ws.send(JSON.stringify({ type: "chat-stop", chat: openId })); } catch (e) { stopping = false; renderChat(); toast(t("notStopped")); }
-};
-cCompose.addEventListener("submit", (e) => {
-  e.preventDefault();
+function doStop() {
+  if (!ws || ws.readyState !== WebSocket.OPEN) { toast(t("noBridge")); return false; }
+  stopping = true; renderChat(); renderComposer();
+  try { ws.send(JSON.stringify({ type: "chat-stop", chat: openId })); return true; } catch (e) { stopping = false; renderChat(); renderComposer(); toast(t("notStopped")); return false; }
+}
+$c("cStop").onclick = doStop;
+// The composer's content as a message body, or null when there is nothing to send.
+function takeBody() {
   const text = cInput.value.trim(), images = attached.slice(), q = quoteId;
-  if (!text && !images.length) return;
+  if (!text && !images.length) return null;
   const body = { text };
   if (images.length) body.images = images;
   if (q) body.quote = q;
-  if (!chatSend(body)) return;   // from the list it starts a new chat first
-  lastSent = body;
+  return body;
+}
+function clearComposer() {
   cInput.value = ""; grow(cInput); renderCmds(); attached = []; renderAtt(); setQuote(null);
   cMsgs._seen = false;  // jump to the bottom when my message lands
+}
+// A running turn: the round button is Stop, not Send (Enter still queues a message).
+const running_ = () => view === "thread" && (chat.busy || !!phaseEv);
+$c("cSend").addEventListener("click", (e) => { if (running_()) { e.preventDefault(); doStop(); } });
+cCompose.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const body = takeBody();
+  if (!body) return;
+  if (!chatSend(body)) return;   // from the list it starts a new chat first
+  lastSent = body;
+  clearComposer();
   if (welcomeOn && closeWelcome()) cInput.focus();  // the first message from the welcome screen
 });
+// ⌘Enter while Claude works: stop, then send this message as soon as the turn is over.
+let afterStop = null;
+function sendAfterStop() {
+  const body = takeBody();
+  if (!body || !doStop()) return;
+  afterStop = body; clearComposer();
+}
 cMsgs.addEventListener("click", (e) => {
   const nb = e.target.closest(".notice [data-n]");
   if (nb) {
@@ -2411,6 +2738,12 @@ cMsgs.addEventListener("click", (e) => {
     skips = Object.assign({}, skips, { [kind]: version });
     parent.postMessage({ pluginMessage: { type: "notice-skip", kind, version } }, "*");
     render(); renderChat();
+    return;
+  }
+  const qo = e.target.closest(".qopt");
+  if (qo && !qo.disabled) {
+    const [msg, i] = qo.dataset.k.split("-").map(Number), m = chat.messages.find((x) => x.id === msg), o = m && Array.isArray(m.questions) ? qParse(m.questions[i]).opts[+qo.dataset.n] : null;
+    if (o && chatSend({ text: o.t, answer: { msg, i } })) { qSent.add(qo.dataset.k); renderChat(); renderComposer(); }
     return;
   }
   const qb = e.target.closest(".qbtn"); if (qb) { setQuote(+qb.dataset.q); return; }
@@ -2436,6 +2769,7 @@ cMsgs.addEventListener("submit", (e) => {
   const t = f.querySelector("textarea"), text = t.value.trim(); if (!text) { t.focus(); return; }
   const [msg, i] = f.dataset.k.split("-").map(Number);
   if (!chatSend({ text, answer: { msg, i } })) return;
+  qSent.add(f.dataset.k);
   f.classList.add("sending"); t.disabled = true;
   delete qDraft[f.dataset.k];
   const next = [...f.closest(".qs").querySelectorAll(".qf")].find((x) => x !== f);
@@ -2615,7 +2949,7 @@ function remDone(r) {
 function pendHtml() {
   const p = userCtx && userCtx.pending;
   if (!p || !p.hash) return "";
-  return `<div class="mrow notice" data-kind="pending" role="status"><div class="ncard"><div class="nhead"><div class="ntext"><b>${C.esc(t("pendTitle", { by: p.by || "?" }))}</b><span>${C.esc(t("pendSub"))}</span></div></div>`
+  return `<div class="mrow notice" data-kind="pending" role="status"><div class="ncard confirm"><div class="nhead"><div class="ntext"><div class="gch">◷ ${C.esc(t("pendTitle"))}</div><span>${C.esc(t("pendSub", { by: p.by || "?" }))}</span></div></div>`
     + `<div class="nacts"><button type="button" class="nbtn primary" data-pend="use">${C.esc(t("pendUse"))}</button><button type="button" class="nbtn" data-pend="look">${C.esc(t("pendLook"))}</button></div></div></div>`;
 }
 cMsgs.addEventListener("click", (e) => {
