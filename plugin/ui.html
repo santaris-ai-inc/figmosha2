@@ -439,6 +439,54 @@
   .gplus svg { width:18px; height:18px; }
   .gplus:hover, .gplus[aria-expanded="true"] { color:var(--text); background:var(--hover); }
   .gmode { padding:0 12px; border-radius:999px; font-size:13px; font-weight:500; }
+  .gmode:not(:disabled):hover, .gmode[aria-expanded="true"] { color:var(--text); background:var(--hover); }
+  .gmodemenu, .grmenu.modes { min-width:250px; padding:4px; display:flex; flex-direction:column; border-radius:var(--r-md); background:var(--raised); box-shadow:var(--compose-shadow); }
+  .gmodemenu { position:absolute; z-index:5; right:0; bottom:calc(100% + 6px); }
+  .gmodemenu[hidden] { display:none; }
+  .mmh { padding:6px 10px 2px; font-size:11px; font-weight:600; color:var(--muted); }
+  .mmsep { height:1px; margin:4px 6px; background:var(--g-line); }
+  .mmk { padding:6px 10px 4px; }
+  .grmenu button.mmi, .gmodemenu button.mmi { height:auto; min-height:38px; padding:4px 10px; display:grid; grid-template-columns:1fr 16px; column-gap:8px; align-items:center; border:0; border-radius:var(--r-sm); background:transparent; color:var(--text); font:inherit; font-size:13px; text-align:left; cursor:pointer; }
+  .mmi:hover, .mmi:focus-visible { background:var(--hover); outline:none; }
+  .mmi .mms { grid-column:1; font:11px/16px var(--font-mono); color:var(--muted); }
+  .mmi .mmc { grid-column:2; grid-row:1 / span 2; width:14px; height:14px; color:var(--ok); }
+  .mmi .mmc svg { width:14px; height:14px; display:block; }
+  .gmeter { flex:none; display:inline-flex; align-items:center; gap:6px; }
+  .gmeter[hidden] { display:none; }
+  .gmeter .mcells { display:inline-flex; gap:1px; height:10px; }
+  .gmeter .mcell { width:3px; height:10px; border-radius:1px; background:var(--line2); }
+  .gmeter .mcell.on { background:var(--muted); }
+  .gmeter .mcell.warn { background:var(--warn-soft); }
+  .gmeter .mcell.warn.on { background:var(--warn); }
+  .gmeter .mpct { font:11px var(--font-mono); color:var(--muted); font-variant-numeric:tabular-nums; }
+  .gmeter[data-tone="warn"] .mpct { color:var(--warn-text); }
+  /* the plan gate, its folded lines, the changes card */
+  .mrow:has(.plan-gate) { width:92%; max-width:92%; }
+  .plan-gate, .chg-card { align-self:stretch; width:100%; box-sizing:border-box; padding:10px; border-radius:var(--r-lg); background:var(--surface); display:flex; flex-direction:column; gap:8px; }
+  .plan-gate { border:1px solid var(--warn); }
+  .chg-card { border:1px solid var(--line2); margin:6px 0; }
+  .plan-head { font:11px/16px var(--font-mono); color:var(--warn-text); }
+  .plan-steps { margin:0; padding-left:20px; font-size:13px; line-height:1.45; }
+  .plan-steps li { overflow-wrap:anywhere; }
+  .plan-acts { display:flex; flex-wrap:wrap; gap:6px; }
+  .plan-gate .nbtn.primary { background:var(--primary); color:var(--on-primary); }
+  .nbtn:disabled { opacity:.5; cursor:default; }
+  .plan-done { height:24px; display:flex; align-items:center; gap:8px; padding:0; border:0; background:transparent; color:var(--muted); font:inherit; font-size:12px; cursor:pointer; text-align:left; }
+  .plan-done:hover { color:var(--text); }
+  .plan-done:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .plan-done .gl { width:14px; text-align:center; font-family:var(--font-mono); }
+  .chg-head { font-size:12px; font-weight:600; }
+  .chg-head .chg-add { color:var(--ok-text); } .chg-head .chg-del { color:var(--err-text); }
+  .chg-pair { display:flex; flex-direction:column; border-radius:var(--r-sm); overflow:hidden; font:12px/18px var(--font-mono); }
+  .chg-old, .chg-new { padding:1px 8px; overflow-wrap:anywhere; }
+  .chg-old { background:var(--diff-del); color:var(--diff-del-text); }
+  .chg-new { background:var(--diff-add); color:var(--diff-add-text); }
+  .chg-line { font:12px/18px var(--font-mono); overflow-wrap:anywhere; }
+  .chg-line .chg-k { display:inline-block; width:14px; color:var(--muted); }
+  .chg-more, .chg-scope { font:11px/16px var(--font-mono); color:var(--muted); }
+  .chg-card .nbtn { align-self:flex-start; }
+  .chg-card.flash { box-shadow:0 0 0 2px var(--accent); transition:box-shadow .2s; }
+  .gask .gopen { align-self:flex-start; min-height:30px; padding:0 12px; border:0; border-radius:999px; background:transparent; color:var(--warn-text); font:inherit; font-size:12px; cursor:pointer; text-decoration:underline; text-underline-offset:2px; }
   .gmode:disabled { color:var(--muted); cursor:default; }
   .gplus:focus-visible, .gmode:focus-visible, .send:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
   .gplusmenu { position:absolute; z-index:5; left:0; bottom:calc(100% + 6px); min-width:200px; padding:4px; display:flex; flex-direction:column; border-radius:var(--r-md); background:var(--raised); box-shadow:var(--compose-shadow); }
@@ -687,6 +735,8 @@
       <div class="gqueued gmono" id="gQueued" hidden></div>
       <div class="cmds" id="cCmds" role="listbox" aria-label="Команди Claude" hidden></div>
       <button class="cchip" id="cChip" type="button" hidden></button>
+      <button class="cchip" id="cChg" type="button" hidden></button>
+      <div class="cnote" id="cModeNote" hidden></div>
       <div class="cnote" id="cNote" hidden></div>
       <div class="qbar" id="cQbar" hidden><div><b></b><span></span></div><button type="button" id="cQbarX" aria-label="Прибрати цитату" title="Прибрати цитату"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" d="M15 9l-6 6m0-6l6 6"/></svg></button></div>
       <div class="ctx" id="cCtx" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" d="M4 8V6a2 2 0 0 1 2-2h2m8 0h2a2 2 0 0 1 2 2v2m0 8v2a2 2 0 0 1-2 2h-2m-8 0H6a2 2 0 0 1-2-2v-2"/></svg><span></span><button type="button" id="cCtxX" aria-label="Не надсилати виділення" title="Не надсилати виділення"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" d="M15 9l-6 6m0-6l6 6"/></svg></button></div>
@@ -699,9 +749,10 @@
           <button type="button" role="menuitem" id="cWf"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2" d="M13 2L4 14h7l-1 8l9-12h-7z"/></svg><span></span></button>
           <button type="button" role="menuitem" id="cProj"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h6"/></svg><span></span></button>
         </div>
+        <div class="gmodemenu" id="gModeMenu" role="menu" hidden></div>
         <input type="file" id="cFile" accept="image/*" multiple hidden>
         <textarea id="cInput" rows="1" placeholder="Напиши, що зробити в цьому файлі" aria-label="Повідомлення" aria-controls="cCmds" aria-expanded="false" aria-autocomplete="list"></textarea>
-        <button class="gmode" id="gMode" type="button" disabled></button>
+        <button class="gmode" id="gMode" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="gModeMenu" disabled></button>
         <button class="send" id="cSend" type="submit" aria-label="Надіслати" title="Надіслати"><svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none"><path stroke="currentColor" stroke-width="2" d="m18.636 15.67l1.716-5.15c1.5-4.498 2.25-6.747 1.062-7.934s-3.436-.438-7.935 1.062L8.33 5.364C4.7 6.574 2.885 7.18 2.37 8.067a2.72 2.72 0 0 0 0 2.73c.515.888 2.33 1.493 5.96 2.704c.584.194.875.291 1.119.454c.236.158.439.361.597.597c.163.244.26.535.454 1.118c1.21 3.63 1.816 5.446 2.703 5.962a2.72 2.72 0 0 0 2.731 0c.887-.516 1.492-2.331 2.703-5.962Z"/><path fill="currentColor" d="M16.212 8.848a.75.75 0 0 0-1.055-1.066zm-5.55 5.488l5.55-5.488l-1.055-1.066l-5.55 5.488z"/></g></svg></button>
       </div>
       <div class="ghint" id="cHint"></div>
@@ -1025,7 +1076,7 @@ var ChatsCore = (function () {
     return i < 0 ? { verb: s, object: "" } : { verb: s.slice(0, i), object: s.slice(i).trim() };
   }
 
-  var STEP_LEAD = { thought: ["◆", "muted"], done: ["✓", "ok"], pen: ["◆", "muted"], error: ["✕", "err"], stopped: ["■", "muted"] };
+  var STEP_LEAD = { thought: ["◆", "muted"], done: ["✓", "ok"], pen: ["◆", "muted"], error: ["✕", "err"], stopped: ["■", "muted"], edit: ["✓", "ok"], plan: ["◆", "muted"] };
   // idx: how many steps came before this one (the stopped line says "after N steps").
   // The bridge's `thought` and `stopped` steps carry no text, and a `pen` step's text is the holder's label.
   function stepLine(step, tr, idx) {
@@ -1038,6 +1089,8 @@ var ChatsCore = (function () {
       right = tr("step_done");
     }
     else if (step.k === "stopped") { verb = tr("step_stopped_n", { n: idx || 0 }); object = ""; right = tr("step_stopped"); }
+    else if (step.k === "edit") { verb = tr("step_edit"); object = String(step.text || ""); right = step.n > 0 ? "+" + step.n : tr("step_done"); }   // "✓ Edit Header/* +31"
+    else if (step.k === "plan") { verb = tr("step_plan"); object = String(step.text || ""); right = tr("step_done"); }
     else {
       var p = splitText(step.text); verb = p.verb; object = p.object;
       right = step.k === "error" ? tr("step_error") : clk || tr("step_done");
@@ -1049,7 +1102,8 @@ var ChatsCore = (function () {
   function livePhase(phase, nowMs, usualMs) {
     var l = PHASE_LEAD[phase.phase] || ["⠇", "text"], p = splitText(phase.text);
     var since = typeof phase.since === "number" ? phase.since : nowMs, long = isLong(since, nowMs, usualMs);
-    return { lead: l[0], verb: p.verb, object: p.object, right: clock(nowMs - since), tone: long ? "warn" : l[1], long: long, phase: phase.phase || null };
+    var st = phase.step && phase.step[1] > 0 ? [phase.step[0] | 0, phase.step[1] | 0] : null;
+    return { lead: l[0], verb: p.verb, object: p.object, right: clock(nowMs - since), tone: long ? "warn" : l[1], long: long, phase: phase.phase || null, step: st };
   }
 
   function mini(chats, conn, tr) {
@@ -1071,9 +1125,14 @@ var ChatsCore = (function () {
   }
 
   var HEAD_TONE = { needs_you: "warn", error: "err", holding: "text", running: "text", queued_pen: "warn", queued_slot: "muted", done_unseen: "ok", stopped: "muted", idle: "muted" };
-  function headStatus(chat, tr) {
-    var s = norm(chat && chat.state);
-    return { text: tr("hs_" + s), tone: HEAD_TONE[s] };
+  // chat: the row, plus `plan: true` when the open thread holds a plan nobody has decided on.
+  // live: {step: [i, N], verb} while a turn of an approved plan runs.
+  function headStatus(chat, tr, live) {
+    var s = norm(chat && chat.state), tone = HEAD_TONE[s];
+    if (s === "needs_you" && chat.plan) return { text: tr("hs_plan"), tone: tone };
+    if ((s === "running" || s === "holding") && live && live.step) return { text: tr("hs_step", { i: live.step[0], n: live.step[1], verb: live.verb || "" }), tone: tone };
+    if (s === "running" && chat.mode === "ask") return { text: tr("hs_ask"), tone: tone };
+    return { text: tr("hs_" + s), tone: tone };
   }
 
   // The time column of a row. updated: epoch seconds. nowMs comes in, so a test keeps its own clock.
@@ -1126,6 +1185,16 @@ const I18N = {
     band_limit: "ліміт вичерпано", band_limit_until: "ліміт вичерпано до {until}", band_limit_wait: "чати в черзі не запустяться", note_kept: "усе, що вже змінено, лишається", note_died: "Зупинено · агент вийшов з кодом {n}", note_died_nocode: "Зупинено · агент вийшов", note_log: "Дивитись лог", note_auth: "Claude Code не увійшов в акаунт · відкрий термінал на комп'ютері з мостом і введи", note_lost: "стару сесію не знайдено · відкрито нову", chip_rerun: "Запустити хід знову", chip_resend: "Надіслати знову",
     lost_line: "Немає зв'язку · {host}", lost_retry: "[ще раз за {n} с]", lost_note: "хід іде далі на мості · після з'єднання з'являться кроки, що пропущені", ntf_done: "✓ {title}: готово", ntf_needs: "◷ {title}: чекає на тебе", ntf_error: "✕ {title}: помилка", mini_open: "Відкрити Figmosha",
     hs_needs_you: "чекає на тебе", hs_error: "помилка", hs_holding: "працює · тримає перо", hs_running: "працює", hs_queued_pen: "чекає на перо", hs_queued_slot: "чекає на чергу", hs_done_unseen: "готово", hs_stopped: "зупинено", hs_idle: "вільний",
+    mode_label: "Режим", level_label: "Рівень мислення", mode_plan: "План", mode_ask: "Питання", menu_mode: "Змінити режим",
+    md_edit_sub: "читає і пише · перо потрібне під час запису", md_plan_sub: "читає, дає план · перо бере після твого схвалення", md_ask_sub: "лише читає · перо не потрібне",
+    lv_fast: "Швидко", lv_deep: "Глибоко", lv_fast_sub: "Sonnet · низький effort", lv_deep_sub: "Opus · думає довше", lv_codex_sub: "модель за замовчуванням · effort: {effort}",
+    hint_mode: "⇧Tab змінює режим", mode_next: "новий режим діє з наступного ходу", ph_plan: "Порада до плану…",
+    hs_plan: "план · чекає на схвалення", sub_plan: "план · чекає на схвалення", hs_ask: "режим «Питання» · перо не потрібне", hs_step: "Крок {i}/{n} · {verb}", step_edit: "Правка", step_plan: "План",
+    plan_head: "План · чекає на твоє схвалення", plan_approve: "Схвалити", plan_feedback: "Порада", plan_redo: "Переписати",
+    plan_folded: "План v{v} · кроків: {n}", plan_tag_replaced: "[замінено]", plan_approved: "План, кроків: {n} · ти схвалив",
+    ask_parallel: "{who} тримає перо · цей чат лише читає, тож іде одразу",
+    ro_step: "Зупинено · режим «{mode}» не дозволяє змінювати файл", ro_note: "чат у режимі «{mode}» змінив файл (змін: {n}) · хід зупинено · ⌘Z скасує", ro_allow: "Дозволити правки",
+    chg_layers: "шарів: {n}", chg_more: "… ще {n}", chg_page_only: "лише відкрита сторінка", chg_select: "Вибрати на полотні", chg_chip: "Дивитись зміни {n}", chg_left: "{n}/{m} шарів лишилось на сторінці",
     connecting: "Connecting…", connected: "connected", error: "Error", reconnecting: "Reconnecting…",
     rerunBar: "New version: re-run plugin", updateBar: "New version {v}", updateBtn: "Update",
     updateTitle: "Figmosha {v} is out (this is {c}) — open the release notes",
@@ -1186,6 +1255,16 @@ const I18N = {
     band_limit: "limit used up", band_limit_until: "limit used up until {until}", band_limit_wait: "waiting chats will not run", note_kept: "everything already changed stays", note_died: "Stopped · the agent exited with code {n}", note_died_nocode: "Stopped · the agent exited", note_log: "See log", note_auth: "Claude Code is not logged in · open a terminal on the bridge computer and type", note_lost: "the old session was not found · a new one is open", chip_rerun: "Run the turn again", chip_resend: "Send again",
     lost_line: "Connection lost · {host}", lost_retry: "[retry in {n}s]", lost_note: "the turn still runs at the bridge · the missing steps appear once it reconnects", ntf_done: "✓ {title} done", ntf_needs: "◷ {title} needs you", ntf_error: "✕ {title} failed", mini_open: "Open Figmosha",
     hs_needs_you: "needs you", hs_error: "error", hs_holding: "working · holds the pen", hs_running: "working", hs_queued_pen: "waiting for the pen", hs_queued_slot: "waiting for a slot", hs_done_unseen: "done", hs_stopped: "stopped", hs_idle: "idle",
+    mode_label: "Mode", level_label: "Thinking level", mode_plan: "Plan", mode_ask: "Ask", menu_mode: "Change mode",
+    md_edit_sub: "reads and writes · needs the pen to write", md_plan_sub: "reads, gives a plan · takes the pen after you approve", md_ask_sub: "read only · never needs the pen",
+    lv_fast: "Fast", lv_deep: "Deep", lv_fast_sub: "Sonnet · low effort", lv_deep_sub: "Opus · thinks longer", lv_codex_sub: "default model · {effort} effort",
+    hint_mode: "⇧Tab switch mode", mode_next: "the new mode applies from the next turn", ph_plan: "Feedback on the plan…",
+    hs_plan: "plan · waiting for approval", sub_plan: "plan · waiting for approval", hs_ask: "Ask mode · no pen needed", hs_step: "Step {i}/{n} · {verb}", step_edit: "Edit", step_plan: "Plan",
+    plan_head: "Plan · waiting for your approval", plan_approve: "Approve", plan_feedback: "Feedback", plan_redo: "Rewrite",
+    plan_folded: "Plan v{v} · {n} steps", plan_tag_replaced: "[replaced]", plan_approved: "Plan, {n} steps · you approved",
+    ask_parallel: "{who} holds the pen · this chat only reads, so it runs now",
+    ro_step: "Stopped · {mode} mode may not change files", ro_note: "{mode} mode chat changed the file ({n} changes) · turn stopped · ⌘Z undoes", ro_allow: "Allow editing",
+    chg_layers: "{n} layers", chg_more: "… {n} more", chg_page_only: "open page only", chg_select: "Select on canvas", chg_chip: "View changes {n}", chg_left: "{n}/{m} layers still on the page",
     connecting: "Connecting…", connected: "connected", error: "Error", reconnecting: "Reconnecting…",
     rerunBar: "New version: re-run plugin", updateBar: "New version {v}", updateBtn: "Update",
     updateTitle: "Figmosha {v} is out. You have {c}. Open the release notes",
@@ -1246,6 +1325,16 @@ const I18N = {
     band_limit: "hết hạn mức", band_limit_until: "hết hạn mức đến {until}", band_limit_wait: "chat chờ sẽ không chạy", note_kept: "các thay đổi đã ghi vẫn giữ", note_died: "Dừng · agent thoát với mã {n}", note_died_nocode: "Dừng · agent đã thoát", note_log: "Xem log", note_auth: "Claude Code chưa đăng nhập · mở terminal trên máy chạy bridge và gõ", note_lost: "phiên cũ không tìm thấy · đã mở phiên mới", chip_rerun: "Chạy lại lượt", chip_resend: "Gửi lại",
     lost_line: "Mất kết nối · {host}", lost_retry: "[thử lại {n}s]", lost_note: "lượt vẫn chạy ở bridge · nối lại sẽ hiện các bước còn thiếu", ntf_done: "✓ {title} xong", ntf_needs: "◷ {title} cần bạn", ntf_error: "✕ {title} lỗi", mini_open: "Mở Figmosha",
     hs_needs_you: "cần bạn", hs_error: "lỗi", hs_holding: "đang làm · giữ bút", hs_running: "đang làm", hs_queued_pen: "chờ bút", hs_queued_slot: "chờ lượt", hs_done_unseen: "xong", hs_stopped: "đã dừng", hs_idle: "rảnh",
+    mode_label: "Chế độ", level_label: "Mức suy nghĩ", mode_plan: "Kế hoạch", mode_ask: "Hỏi", menu_mode: "Đổi chế độ",
+    md_edit_sub: "đọc và ghi · cần bút khi ghi", md_plan_sub: "đọc, đưa kế hoạch · chỉ lấy bút sau khi bạn duyệt", md_ask_sub: "chỉ đọc · không cần bút",
+    lv_fast: "Nhanh", lv_deep: "Kỹ", lv_fast_sub: "Sonnet · effort thấp", lv_deep_sub: "Opus · nghĩ lâu hơn", lv_codex_sub: "model mặc định · effort {effort}",
+    hint_mode: "⇧Tab đổi chế độ", mode_next: "chế độ mới áp dụng từ lượt sau", ph_plan: "Góp ý cho kế hoạch…",
+    hs_plan: "kế hoạch · chờ bạn duyệt", sub_plan: "kế hoạch · chờ bạn duyệt", hs_ask: "chế độ Hỏi · không cần bút", hs_step: "Bước {i}/{n} · {verb}", step_edit: "Sửa", step_plan: "Kế hoạch",
+    plan_head: "Kế hoạch · chờ bạn duyệt", plan_approve: "Duyệt", plan_feedback: "Góp ý", plan_redo: "Viết lại",
+    plan_folded: "Kế hoạch v{v} · {n} bước", plan_tag_replaced: "[thay]", plan_approved: "Kế hoạch {n} bước · bạn đã duyệt",
+    ask_parallel: "{who} đang giữ bút · chat này chỉ đọc nên chạy luôn",
+    ro_step: "Dừng · chế độ {mode} không được sửa file", ro_note: "chat chế độ {mode} vừa sửa file ({n} thay đổi) · đã dừng lượt · ⌘Z để hoàn tác", ro_allow: "Cho phép sửa",
+    chg_layers: "{n} layer", chg_more: "… {n} nữa", chg_page_only: "chỉ tính trang đang mở", chg_select: "Chọn trên canvas", chg_chip: "Xem thay đổi {n}", chg_left: "{n}/{m} layer còn trên trang",
     connecting: "Connecting…", connected: "connected", error: "Error", reconnecting: "Reconnecting…",
     rerunBar: "New version: re-run plugin", updateBar: "New version {v}", updateBtn: "Update",
     updateTitle: "Figmosha {v} đã ra mắt. Bạn đang dùng {c}. Mở ghi chú phát hành",
@@ -1311,7 +1400,7 @@ const I18N_DOM = [
   ["#update", "text", "updateBtn"], ["#chat", "aria-label", "chatWith"], ["#cCmds", "aria-label", "commands"],
   ["#cStop", "title aria-label", "stop"], ["#cQbarX", "title aria-label", "unquote"], ["#cCtxX", "title aria-label", "ctxOff"],
   ["#cClip", "title aria-label", "attach"], ["#cClip span", "text", "attach"], ["#cProj span", "text", "projCtx"], ["#cPlus", "title aria-label", "plus"],
-  ["#gMode", "text", "mode_edit"], ["#cInput", "aria-label", "message"],
+  ["#cInput", "aria-label", "message"],
   ["#cSend", "title aria-label", "send"], ["#settings", "aria-label", "settings"], ["#sBack", "title aria-label", "back"],
   ["#settings h2", "text", "settings"], ["#sScaleH", "text", "scale"], ["#sThemeH", "text", "theme"],
   ['#sTheme option[value="system"]', "text", "themeSystem"], ['#sTheme option[value="light"]', "text", "themeLight"],
@@ -1585,6 +1674,11 @@ window.onmessage = (e) => {
   if (m.type === "ui-mode") { setMode(m.mode); return; }  // code.js resized the window
   if (m.type === "open-chat") { openFromOutside(typeof m.chat === "string" ? m.chat : null); return; }   // the notify button
   if (m.type === "context") { setCtx(m.context); return; }  // the selection or the page changed
+  if (m.type === "selected") {   // the answer to "select on canvas": fewer layers than asked means some are gone or on another page
+    if (selectAsk && m.n < selectAsk) toast(t("chg_left", { n: m.n | 0, m: selectAsk }));
+    selectAsk = 0;
+    return;
+  }
   if (m.type === "project") {  // the file's project context
     const had = project !== null, was = had && project.meta ? project.meta.id : undefined;
     project = m.project || null;
@@ -1677,16 +1771,30 @@ function renderCtx() {
   box.hidden = !on;
   if (on) box.querySelector("span").textContent = ctxLabel(ctxNow);
 }
-function setCtx(c) { ctxNow = validCtx(c); ctxOff = false; renderCtx(); }
+function setCtx(c) { ctxNow = validCtx(c); ctxOff = false; renderCtx(); if (view === "thread") renderChat(); }   // the changes card names the page
 // What was typed while the bridge was away (docs/CHAT.md, Offline): {chat, body}. chat is the chat it was
 // typed for, null for a new one. It goes out when the bridge is back and that chat is loaded.
 let offlineQ = [];
+const wsDown = () => !ws || ws.readyState !== WebSocket.OPEN;
+// An entry leaves the queue only once its send went out; one that fails stays (with the ones after it, in order).
 function flushOffline(id) {
-  const go = offlineQ.filter((q) => q.chat === id);
-  if (!go.length) return;
-  offlineQ = offlineQ.filter((q) => q.chat !== id);
-  go.forEach((q) => { if (id) rawSend(q.body); else startChat(q.body); lastSent = q.body; });
+  if (wsDown()) return;
+  for (const q of offlineQ.filter((x) => x.chat === id)) {
+    if (!(id ? rawSend(q.body) : startChat(q.body))) break;
+    offlineQ = offlineQ.filter((x) => x !== q);
+    lastSent = q.body;
+  }
 }
+// The designer opens a chat again while the bridge is still away: what was held for it goes back into the composer.
+function restoreOffline(id) {
+  if (!wsDown()) return;
+  const mine = offlineQ.filter((q) => q.chat === id);
+  if (!mine.length) return;
+  offlineQ = offlineQ.filter((q) => q.chat !== id);
+  cInput.value = mine.map((q) => q.body.text).concat(cInput.value.trim()).filter(Boolean).join("\n");
+  grow(cInput);
+}
+const dropHeld = (id) => { offlineQ = offlineQ.filter((q) => q.chat !== id); };
 // hold: the composer's own plain text is kept while the bridge is away; an answer, a button or a photo
 // keeps its toast and its place on screen (the designer sends it again).
 function chatSend(body, withCtx, hold) {
@@ -1770,6 +1878,10 @@ function chatEvent(ev, chatId) {
     if (ev.for === "chat-new") {
       toast(t("notSent"));
       newSince = 0; clearTimeout(newTimer); restoreHeld();
+    } else if (ev.for === "chat-plan") {
+      toast(t("notSent")); planSent.clear(); if (view === "thread") renderChat();
+    } else if (ev.for === "chat-mode") {
+      toast(t("notSent")); wsSend({ type: "chat-list" });   // the row shows what the bridge holds again
     } else if (!ev.for || ev.for === "chat-send") {
       toast(t("notSent"));
       const mine = !chatId || chatId === openId;
@@ -1795,7 +1907,8 @@ function chatEvent(ev, chatId) {
   }
   if (ev.kind === "message" && ev.message.from !== "me" && ev.message.from !== "turn" && uiMode !== "chat") unread = true;
   if (!openId || chatId !== openId) return;
-  if (ev.kind === "phase") { phaseEv = ev.phase ? ev : null; if (!ev.phase) stopping = false; renderLive(); renderThreadFoot(); return; }
+  if (ev.kind === "ctx") { openCtx = typeof ev.pct === "number" ? ev.pct : null; renderMeter(); return; }
+  if (ev.kind === "phase") { phaseEv = ev.phase ? ev : null; if (!ev.phase) stopping = false; renderLive(); renderThreadHead(); return; }
   const was = chat;
   chat = C.reduce(chat, ev);
   if (ev.kind === "history") {
@@ -1803,7 +1916,7 @@ function chatEvent(ev, chatId) {
     if (agentProvider() === "codex") chat = Object.assign({}, chat, { commands: was.commands });  // keep the Claude list
   }
   trackQueue(ev, was);
-  if (ev.kind === "history") { loaded[openId] = chat.messages; flushOffline(openId); }   // search finds it even when the thread was never left
+  if (ev.kind === "history") { openCtx = ev.ctx; loaded[openId] = chat.messages; flushOffline(openId); }   // search finds it even when the thread was never left
   if (ev.kind === "busy" && !ev.busy && afterStop) flushAfterStop();
   if (chat.busy && !was.busy) { busySince = ev.kind === "history" && chat.activity.length ? chat.activity[0].t * 1000 : Date.now(); }
   if (!chat.busy || ev.kind === "history") stopping = false;  // fresh history: a stop may not have arrived
@@ -1826,6 +1939,11 @@ function chatEvent(ev, chatId) {
 // view: which screen shows; openId: the chat of the thread, null on the list. chats and pen come from
 // the file's latest `chats` event. booted: the window has chosen its first screen.
 let view = "list", openId = null, chats = [], pen = null, phaseEv = null;
+let openCtx;                // context % of the open chat from its history / ctx events; undefined: the row's own
+const modeNote = new Set(); // chats whose mode changed mid-turn: "applies from the next turn" until that turn ends
+const planSent = new Set(); // plan message ids with an approve / redo on its way
+const openPlans = new Set(); // approved plans the designer opened again
+let selectAsk = 0;          // how many layers the last "select on canvas" asked for
 let booted = false, gotChats = false, openSeen = false, lastChat;   // lastChat: undefined until code.js answers
 let searchOn = false, searchQ = "", searchContent = false, showAllEarlier = false, runningN = 0, lost = false;
 const loaded = {};          // chat id -> its messages, kept when its thread closes (search inside chats)
@@ -1834,6 +1952,8 @@ let skelOn = false;         // 200 ms without a list: show the skeleton
 const SEARCH_MIN = 6, EARLIER_MAX = 5, TITLE_MAX = 80;
 let project = null;        // {context, skills, meta} from code.js (the list draws its workflow chips)
 const WORKING = ["holding", "running", "queued_pen"];
+const MODES = ["edit", "plan", "ask"], LEVELS = ["fast", "deep"], CHG_SHOW = 6;   // CHG_SHOW: items the changes card shows of the 50 the bridge keeps
+const RUN_STATES = ["holding", "running", "queued_pen", "queued_slot"];
 const anyBusy = () => chat.busy || chats.some((c) => WORKING.indexOf(c.state) >= 0);
 const openRow = () => chats.find((c) => c.id === openId) || null;
 const connState = () => (outdated ? "outdated" : state === "err" || lost ? "offline" : state === "ok" ? "" : "connecting");
@@ -1862,6 +1982,9 @@ function chatsEvent(ev) {
   notifyChanges(chats);
   pen = ev.pen || null;
   runningN = ev.running | 0;
+  openCtx = undefined;
+  offlineQ = offlineQ.filter((q) => q.chat === null || chats.some((c) => c.id === q.chat));   // a deleted chat's held text has nowhere to go
+  for (const id of [...modeNote]) { const r = chats.find((c) => c.id === id); if (!r || RUN_STATES.indexOf(r.state) < 0) modeNote.delete(id); }
   for (const id of Object.keys(loaded)) if (!chats.some((c) => c.id === id)) delete loaded[id];
   // An answer sent from the list is done once the row no longer asks it.
   for (const k of [...answered]) if (!chats.some((c) => c.ask && k === `${c.id}:${c.ask.msg}:${c.ask.i}`)) answered.delete(k);
@@ -1875,6 +1998,7 @@ function chatsEvent(ev) {
   boot();
   render();
   renderView();
+  if (view === "thread") renderChat();   // the plan gate, the notes and the Allow editing button follow the row
 }
 // The first screen: the list, unless the plugin closed on a thread less than 10 minutes ago (code.js decides).
 function boot() {
@@ -1886,7 +2010,7 @@ function boot() {
 function showList(ask) {
   const was = view;
   if (openId && chat.messages.length) loaded[openId] = chat.messages;
-  view = "list"; openId = null; phaseEv = null; openSeen = false; closeMenu(); cancelTitleEdit(); resetThreadState();
+  view = "list"; openId = null; phaseEv = null; openSeen = false; openCtx = undefined; closeMenu(); cancelTitleEdit(); resetThreadState();
   chat = C.initialState(); stopping = false; quoteId = null; renderAtt(); setQuote(null);
   toCode({ type: "chat-view", chat: null });
   if (ask !== false) wsSend({ type: "chat-list" });
@@ -1898,7 +2022,8 @@ function showList(ask) {
 function openChat(id) {
   if (!id) return;
   view = "thread"; openId = id; phaseEv = null; openSeen = chats.some((c) => c.id === id); closeMenu(); cancelTitleEdit(); resetThreadState();
-  chat = C.initialState(); stopping = false; unread = false;
+  chat = C.initialState(); stopping = false; unread = false; openCtx = undefined;
+  restoreOffline(id);
   cMsgs._seen = false; cMsgs._html = "";
   wsSend({ type: "chat-load", chat: id, lang: uiLang });
   if (uiMode === "chat") wsSend({ type: "chat-seen", chat: id });   // a bar is not looking: seen waits for setMode
@@ -1921,6 +2046,7 @@ const offline = () => state === "err" || lost;
 // The sub line of a row (mono): what it is doing, waiting for, or asking.
 function subOf(c, gl) {
   if (offline() && gl.ch === "⠇") return t("sub_offline");
+  if (c.state === "needs_you" && !c.ask) return t("sub_plan");   // a needs_you row with no question waits for a plan to be approved
   if (c.state === "holding") { const b = ChatsCore.bar(c.step && { i: c.step[0], n: c.step[1] }); return (b ? b + " " : "") + t("sub_holding"); }
   if (c.state === "queued_pen") {
     const n = ((pen && pen.queue) || []).findIndex((e) => e && e.id === "chat:" + c.id);
@@ -1932,7 +2058,10 @@ function subOf(c, gl) {
 // The first needs_you row shows its question open, with up to two numbered answers.
 const askRow = () => { const g = ChatsCore.group(chats).find((x) => x.key === "needs_you"); const c = g && g.items[0]; return c && c.ask ? c : null; };
 const askKey = (c) => `${c.id}:${c.ask.msg}:${c.ask.i}`;
+// The first needs_you row shows what it needs: its question, or (no question) a plan waiting for approval.
+const needsRow = () => { const g = ChatsCore.group(chats).find((x) => x.key === "needs_you"); return (g && g.items[0]) || null; };
 function askHtml(c) {
+  if (!c.ask) return `<div class="gask"><div class="gq">${C.esc(t("sub_plan"))}</div><button class="gopen" type="button" data-open="${C.esc(c.id)}">${C.esc(t("peek_open"))}</button></div>`;
   const a = c.ask, done = answered.has(askKey(c));
   return `<div class="gask"><div class="gq">${C.esc(clip(a.q, 140))}</div><div class="gopts">`
     + (a.opts || []).slice(0, 2).map((o, i) => `<button class="gopt" type="button" data-n="${i}"${done ? " disabled" : ""}><kbd>${i + 1}</kbd><span>${C.esc(clip(String(o), 40))}</span></button>`).join("") + `</div></div>`;
@@ -1985,7 +2114,7 @@ function noneHtml() {
 }
 const hasText = (id, q) => (loaded[id] || []).some((m) => String(m.text || "").toLowerCase().includes(q));
 // rowMenu: the id whose ⋯ menu is open; rowEdit: {id, value} while its title is edited in place.
-let rowMenu = null, rowEdit = null, listRendering = false;
+let rowMenu = null, rowEdit = null, listRendering = false, rowModeFor = null;   // rowModeFor: the row whose menu shows the mode choices
 const MORE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 10.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 0 0 0-3m7 0a1.5 1.5 0 1 0 0 3a1.5 1.5 0 0 0 0-3m7 0a1.5 1.5 0 1 0 0 3a1.5 1.5 0 0 0 0-3"/></svg>';
 function listRowHtml(c, gl, withAsk) {
   const dim = offline() && gl.ch === "⠇", id = C.esc(c.id);
@@ -1996,10 +2125,11 @@ function listRowHtml(c, gl, withAsk) {
     ? `<div class="grow editing" data-id="${id}">${glyph}<span class="gb"><input class="grin" maxlength="${TITLE_MAX}" value="${C.esc(rowEdit.value)}" aria-label="${C.esc(t("title_label"))}"><span class="gs">${C.esc(subOf(c, gl))}</span></span></div>`
     : `<button class="grow" type="button" data-id="${id}">${glyph}<span class="gb"><span class="gt">${C.esc(clip(c.title || t("untitled"), TITLE_MAX))}</span><span class="gs">${C.esc(subOf(c, gl))}</span></span>${time}</button>`
       + `<button class="grmore" type="button" data-more="${id}" aria-haspopup="menu" aria-expanded="${rowMenu === c.id}" aria-label="${C.esc(t("row_menu"))}" title="${C.esc(t("row_menu"))}">${MORE_SVG}</button>`
-      + (rowMenu === c.id ? `<div class="grmenu" role="menu"><button type="button" role="menuitem" data-rm="rename" data-id="${id}">${C.esc(t("menu_rename"))}</button><button type="button" role="menuitem" data-rm="delete" data-id="${id}">${C.esc(t("menu_delete"))}</button></div>` : "");
+      + (rowMenu === c.id ? (rowModeFor === c.id ? `<div class="grmenu modes" role="menu">${modeItemsHtml(c, c.id)}</div>`
+        : `<div class="grmenu" role="menu"><button type="button" role="menuitem" data-rm="rename" data-id="${id}">${C.esc(t("menu_rename"))}</button><button type="button" role="menuitem" data-rm="mode" data-id="${id}">${C.esc(t("menu_mode"))}</button><button type="button" role="menuitem" data-rm="delete" data-id="${id}">${C.esc(t("menu_delete"))}</button></div>`) : "");
   return `<div class="gitem">${main}${withAsk ? askHtml(c) : ""}</div>`;
 }
-function closeRowMenu() { disarm(); if (rowMenu) { rowMenu = null; renderList(); } }
+function closeRowMenu() { disarm(); rowModeFor = null; if (rowMenu) { rowMenu = null; renderList(); } }
 function startRowEdit(id) {
   const c = chats.find((x) => x.id === id);
   if (!c) return;
@@ -2016,11 +2146,12 @@ function endRowEdit(save) {
 function rowMenuAct(what, btn) {
   const id = btn.dataset.id;
   if (what === "rename") startRowEdit(id);
+  else if (what === "mode") { rowModeFor = id; renderList(); const f = $c("gGroups").querySelector(".grmenu .mmi"); if (f) f.focus(); }
   else if (what === "delete") {
     confirmClick(btn, t("menu_delete"), t("menu_delete_sure"), () => {
       rowMenu = null;
       wsSend({ type: "chat-delete", chat: id });
-      chats = chats.filter((c) => c.id !== id); delete loaded[id];
+      chats = chats.filter((c) => c.id !== id); delete loaded[id]; dropHeld(id);
       renderList();
     });
   }
@@ -2040,7 +2171,7 @@ function renderList() {
   } else if (!shown.length) {
     html = noneHtml();
   } else {
-    const first = askRow(), term = isTerminal(pen && pen.holder) ? pen.holder : null;
+    const first = needsRow(), term = isTerminal(pen && pen.holder) ? pen.holder : null;
     const groups = ChatsCore.group(shown);
     if (term && !q && !groups.some((g) => g.key === "working")) {
       const at = groups.findIndex((g) => ChatsCore.GROUPS.indexOf(g.key) > ChatsCore.GROUPS.indexOf("working"));
@@ -2102,10 +2233,12 @@ const reduced = () => !!(window.matchMedia && matchMedia(REDUCED).matches);
 let titleEdit = null;
 function renderThreadHead() {
   if (view !== "thread") return;
-  const r = openRow(), hs = ChatsCore.headStatus(r, t);
+  const r = openRow(), L = liveInfo();
+  const hs = ChatsCore.headStatus(r && Object.assign({}, r, { plan: hasPendingPlan() }), t, L && L.step ? { step: L.step, verb: L.verb } : null);
   if (!titleEdit) $c("gTitle").textContent = (r && r.title) || t("untitled");
   const st = $c("gStatus"); st.textContent = hs.text; st.className = "gstatus tone-" + hs.tone;
   $c("gBack").classList.toggle("dot", chats.some((c) => c.id !== openId && c.state === "needs_you"));
+  renderMeter();
   renderThreadFoot();
 }
 // Rename in place: Enter saves, Esc (or leaving the field) cancels.
@@ -2157,7 +2290,7 @@ function menuAct(what, btn) {
       const id = openId;
       closeMenu();
       wsSend({ type: "chat-delete", chat: id });
-      chats = chats.filter((c) => c.id !== id); delete loaded[id];
+      chats = chats.filter((c) => c.id !== id); delete loaded[id]; dropHeld(id);
       showList();
     });
   }
@@ -2186,6 +2319,9 @@ function renderThreadFoot() {
   chipAct = idle ? footChip(ms) : null;
   chip.hidden = !chipAct;
   if (chipAct) chip.textContent = t(CHIP_TEXT[chipAct]);
+  const chg = idle ? newestChanges(ms) : null, cc = $c("cChg");   // View changes: the newest turn that changed something
+  cc.hidden = !chg;
+  if (chg) { cc.textContent = t("chg_chip", { n: chg.changes.n }); cc.dataset.turn = chg.id; }
   // The undo notes follow the row once the chat is idle, whatever the last turn ended with (an error turn may have written).
   const r = openRow(), u = r && r.undo;
   const lostRun = view === "thread" && offline() && !idle;   // N10: the turn goes on at the bridge
@@ -2221,10 +2357,14 @@ function liveInfo() {
   const leadTone = ph === "pen_wait" ? "warn" : ph === "thinking" ? "text" : "muted";
   let text = ph === "tool" ? ev.text || t("ph_tool") : ph === "pen_wait" ? t("pen_wait_line", { who: (ev.pen && ev.pen.holder) || "?", n: (ev.pen && ev.pen.position) || 1 })
     : ph === "pen_held" ? ev.text || t("ph_pen_held") : ph === "stopping" ? t("stopping") + "…" : ph === "starting" ? t("ph_starting") : t("thinking");
+  // An approved plan's turn: the live line says which step it is on ("Step 2/3 · Moving").
+  const r = openRow(), st = ph === "thinking" || ph === "tool" ? (p.step || (r && r.step && r.step[1] > 0 ? r.step : null)) : null;
+  const verb = ph === "tool" ? p.verb || t("ph_tool") : text;
+  if (st) text = t("hs_step", { i: st[0], n: st[1], verb });
   const quiet = ph === "writing" || (ph === "starting" && now - ev.since < 300);
   const hold = ph === "pen_wait" && pen && pen.holder && String(pen.holder.id || "").startsWith("chat:") && pen.holder.label === (ev.pen && ev.pen.holder) ? pen.holder.id.slice(5) : null;
   const right = p.long ? p.right.slice(0, -1) + " · " + t("long_suffix") + "]" : p.right;
-  return { ph, since: ev.since, lead: calm && lead === "⠇" ? "·" : lead, leadTone, text, quiet, shimmer: ph === "thinking" && !calm, hold, right, rightTone: p.long ? "warn" : "faint" };
+  return { ph, since: ev.since, step: st, verb, lead: calm && lead === "⠇" ? "·" : lead, leadTone, text, quiet, shimmer: ph === "thinking" && !calm, hold, right, rightTone: p.long ? "warn" : "faint" };
 }
 function renderLive() {
   renderComposer();
@@ -2278,8 +2418,10 @@ function retryBridge() {
 function wireScreens() {
   $c("gGroups").addEventListener("click", (e) => {
     const mb = e.target.closest(".grmore");
-    if (mb) { const id = mb.dataset.more; disarm(); rowMenu = rowMenu === id ? null : id; renderList(); if (rowMenu) { const f = $c("gGroups").querySelector(".grmenu button"); if (f) f.focus(); } else { const b = $c("gGroups").querySelector(`.grmore[data-more="${id}"]`); if (b) b.focus(); } return; }
+    if (mb) { const id = mb.dataset.more; disarm(); rowModeFor = null; rowMenu = rowMenu === id ? null : id; renderList(); if (rowMenu) { const f = $c("gGroups").querySelector(".grmenu button"); if (f) f.focus(); } else { const b = $c("gGroups").querySelector(`.grmore[data-more="${id}"]`); if (b) b.focus(); } return; }
     const rm = e.target.closest("[data-rm]"); if (rm) { rowMenuAct(rm.dataset.rm, rm); return; }
+    const pm = e.target.closest("[data-md], [data-lv]"); if (pm) { pickMode(pm); return; }
+    const op = e.target.closest(".gopen"); if (op) { openChat(op.dataset.open); return; }
     if (e.target.closest(".grin")) return;
     const o = e.target.closest(".gopt"); if (o) { answerAsk(askRow(), +o.dataset.n); return; }
     const chip = e.target.closest(".gchip"); if (chip) { chatSend({ text: "/" + chip.dataset.skill }); return; }
@@ -2406,6 +2548,7 @@ function renderAgent() {
   rootEl.classList.toggle("noagent", none);
   if (none) renderNoAgent();
   if (had !== none) placeGlow();
+  if (typeof renderMeter === "function") renderMeter();   // Codex has no meter
   if (fsel) { const el = document.querySelector(fsel); if (el && el !== document.activeElement && !el.closest("[hidden]")) el.focus({ preventScroll: true }); }
 }
 function renderNoAgent() {
@@ -2556,6 +2699,12 @@ function sysNote(m) {
   const gray = (x) => `<div class="gnote">${x}</div>`;
   if (m.kind === "rate_limit") return gray(C.esc(t("note_kept")));
   if (m.kind === "lost") return gray(C.esc(t("note_lost")));
+  if (m.kind === "read_only_wrote") {   // N7: a read-only chat changed the file; the bridge stopped the turn
+    const mode = t(m.mode === "plan" ? "mode_plan" : "mode_ask"), r = view === "thread" ? openRow() : null;
+    return stepHtml(ChatsCore.stepLine({ k: "error", text: t("ro_step", { mode }), ms: 0 }, t, 0))
+      + `<div class="gnote err">${C.esc(t("ro_note", { mode, n: m.n | 0 }))}</div>`
+      + (r && modeOf(r) !== "edit" ? `<button type="button" class="nbtn" data-act="allow-edit">${C.esc(t("ro_allow"))}</button>` : "");
+  }
   if (m.kind === "authentication_failed") return gray(C.esc(t("note_auth")) + `<pre class="gcmd">$ claude /login</pre>`);
   if (m.kind !== "died") return "";
   // The bridge sends the exit code (`code`) and the stderr tail (`log`). Old history has neither: the lines
@@ -2575,8 +2724,9 @@ function rowHtml(m, last, ans) {
   const rem = m.from === "claude" && Array.isArray(m.remember) ? remHtml(m) : "";
   const note = m.from === "system" ? sysNote(m) : "";
   const bubble = note ? note : text || m.questions || acts || rem ? `<div class="msg ${m.from}${m.from === "system" && !m.error ? " info" : ""}">${quote}${C.renderText(text)}${m.questions ? qsHtml(m, ans) : ""}${rem}${acts}</div>` : quote;
+  const plan = m.from === "claude" ? planHtml(m) : "";
   const ctx = m.from === "me" && validCtx(m.context) ? `<div class="mctx">${C.esc(ctxLabel(m.context))}</div>` : "";
-  return `<div class="mrow ${m.from}" data-mid="${m.id}">${imgs}${bubble}${ctx}<div class="mfoot"><small class="meta">${hhmm(m.t)}</small>${m.from === "system" ? "" : `<button type="button" class="qbtn" data-q="${m.id}" aria-label="${t("quote")}" title="${t("quote")}">${QUOTE_SVG}</button>`}</div></div>`;
+  return `<div class="mrow ${m.from}" data-mid="${m.id}">${imgs}${bubble}${plan}${ctx}<div class="mfoot"><small class="meta">${hhmm(m.t)}</small>${m.from === "system" ? "" : `<button type="button" class="qbtn" data-q="${m.id}" aria-label="${t("quote")}" title="${t("quote")}">${QUOTE_SVG}</button>`}</div></div>`;
 }
 
 // Follow new text while the list is at the bottom. Only a scroll up by the user stops this.
@@ -2634,7 +2784,151 @@ function threadHtml(last, ans) {
     before[k] = (before[k] || "") + turnStepsHtml(m, m === newest);
     from = j + 1;
   });
-  return ms.map((m, i) => (before[i] || "") + (m.from === "turn" ? turnFooterHtml(m) : rowHtml(m, last, ans))).join("");
+  return ms.map((m, i) => (before[i] || "") + (m.from === "turn" ? changesHtml(m) + turnFooterHtml(m) : rowHtml(m, last, ans))).join("");
+}
+
+// ── plan 3: the plan gate, the changes card ──
+function hasPendingPlan() { return chat.messages.some((m) => m.plan_state === "pending"); }
+function planVersion(m) { return chat.messages.filter((x) => Array.isArray(x.plan) && x.id <= m.id).length; }
+// A plan on a Claude message: pending is the gate (M2), replaced a folded line (M3), approved a line that opens (M4).
+function planHtml(m) {
+  const steps = Array.isArray(m.plan) ? m.plan : [];
+  if (!steps.length) return "";
+  const list = `<ol class="plan-steps">${steps.map((x) => `<li>${C.esc(String(x))}</li>`).join("")}</ol>`;
+  if (m.plan_state === "pending") {
+    const off = running_() || planSent.has(m.id) ? " disabled" : "";
+    return `<div class="plan-gate" data-plan="${m.id}"><div class="plan-head">◆ ${C.esc(t("plan_head"))}</div>${list}<div class="plan-acts">`
+      + `<button type="button" class="nbtn primary" data-act="approve" data-mid="${m.id}"${off}>${C.esc(t("plan_approve"))}</button>`
+      + `<button type="button" class="nbtn" data-act="feedback">${C.esc(t("plan_feedback"))}</button>`
+      + `<button type="button" class="nbtn" data-act="redo" data-mid="${m.id}"${off}>${C.esc(t("plan_redo"))}</button></div></div>`;
+  }
+  if (m.plan_state === "replaced") return stepHtml({ lead: "◆", tone: "muted", verb: t("plan_folded", { v: planVersion(m), n: steps.length }), object: "", right: t("plan_tag_replaced") });
+  if (m.plan_state === "approved") {
+    const open = openPlans.has(m.id);
+    return `<button type="button" class="plan-done" data-plan="${m.id}" aria-expanded="${open}"><span class="gl tone-muted" aria-hidden="true">◆</span><span>${C.esc(t("plan_approved", { n: steps.length }))}</span></button>${open ? list : ""}`;
+  }
+  return "";
+}
+function planAct(b, action) {
+  const mid = +b.dataset.mid;
+  if (b.disabled || planSent.has(mid) || running_()) return;
+  if (!wsSend({ type: "chat-plan", chat: openId, msg: mid, action, lang: uiLang })) { toast(t("noBridge")); return; }
+  planSent.add(mid);
+  renderChat();
+}
+function newestChanges(ms) { return [...ms].reverse().find((m) => m.from === "turn" && m.changes && m.changes.n > 0) || null; }
+// T10: "<page> · N layers +a −b", up to six items (a rename is an old line over a new one), "… M more", select on canvas.
+function changesHtml(m) {
+  const ch = m.changes;
+  if (!ch || !(ch.n > 0)) return "";
+  const items = Array.isArray(ch.items) ? ch.items.filter((x) => x && typeof x === "object") : [], shown = items.slice(0, CHG_SHOW);
+  const count = (k) => items.filter((x) => x.kind === k).length;
+  const page = ctxNow && ctxNow.page && ctxNow.page.name;
+  const name = (x) => C.esc(String((x.kind === "delete" ? x.from : x.to) || x.from || x.to || x.id || ""));
+  const rows = shown.map((x) => x.kind === "rename"
+    ? `<div class="chg-pair"><div class="chg-old">${C.esc(String(x.from == null ? "" : x.from))}</div><div class="chg-new">${C.esc(String(x.to == null ? "" : x.to))}</div></div>`
+    : `<div class="chg-line"><span class="chg-k" aria-hidden="true">${x.kind === "create" ? "+" : x.kind === "delete" ? "−" : "~"}</span>${name(x)}</div>`).join("");
+  const more = ch.n - shown.length;
+  return `<div class="chg-card" data-turn="${m.id}"><div class="chg-head">${page ? C.esc(page) + " · " : ""}${C.esc(t("chg_layers", { n: ch.n }))} <span class="chg-add">+${count("create")}</span> <span class="chg-del">−${count("delete")}</span></div>`
+    + rows + (more > 0 ? `<div class="chg-more">${C.esc(t("chg_more", { n: more }))}</div>` : "")
+    + `<div class="chg-scope">${C.esc(t("chg_page_only"))}</div>`
+    + (items.length ? `<button type="button" class="nbtn" data-act="select" data-turn="${m.id}">${C.esc(t("chg_select"))}</button>` : "") + `</div>`;
+}
+function selectOnCanvas(turn) {
+  const m = chat.messages.find((x) => x.id === turn), ids = m && m.changes && Array.isArray(m.changes.items) ? [...new Set(m.changes.items.map((x) => x && x.id).filter((x) => typeof x === "string"))] : [];
+  if (!ids.length) return;
+  selectAsk = ids.length;
+  toCode({ type: "select", ids });
+}
+cMsgs.addEventListener("click", (e) => {
+  const done = e.target.closest(".plan-done");
+  if (done) { const id = +done.dataset.plan; if (openPlans.has(id)) openPlans.delete(id); else openPlans.add(id); renderChat(); return; }
+  const b = e.target.closest(".nbtn[data-act]");
+  if (!b) return;
+  const act = b.dataset.act;
+  if (act === "approve" || act === "redo") planAct(b, act);
+  else if (act === "feedback") cInput.focus();   // the text goes as a normal message; the bridge replaces the plan
+  else if (act === "allow-edit") setChatMode(openId, { mode: "edit" });
+  else if (act === "select") selectOnCanvas(+b.dataset.turn);
+});
+$c("cChg").onclick = () => {
+  const card = cMsgs.querySelector(`.chg-card[data-turn="${$c("cChg").dataset.turn}"]`);
+  if (!card) return;
+  card.scrollIntoView({ block: "center", behavior: reduced() ? "auto" : "smooth" });
+  card.classList.add("flash"); setTimeout(() => card.classList.remove("flash"), 1200);
+};
+
+// ── plan 3: the mode menu (M1) and the context meter ──
+function modeOf(r) { return r && MODES.indexOf(r.mode) >= 0 ? r.mode : "edit"; }
+// The line under Fast / Deep. Claude: the models the bridge picks. Codex: its default model and the effort the level sets.
+function levelSub(lv) {
+  if (agentProvider() !== "codex") return t(lv === "fast" ? "lv_fast_sub" : "lv_deep_sub");
+  const eff = effName(lv === "fast" ? "low" : "high"), prov = (agent.providers || []).find((x) => x.id === "codex");
+  const model = prov && (prov.models || []).find((m) => m.id === (agent.settings && agent.settings.model));
+  return model ? `${model.name || model.id} · ${eff}` : t("lv_codex_sub", { effort: eff });
+}
+// The choices of one chat: three modes, a rule, two levels, the key hint. Shared by the composer's menu and a list row's.
+function modeItemsHtml(r, id) {
+  const cur = modeOf(r), lv = (r && r.level) || null, did = C.esc(id);
+  const item = (attr, val, title, sub, on) => `<button type="button" class="mmi" role="menuitemradio" aria-checked="${on}" ${attr}="${val}" data-id="${did}"><span class="mmt">${C.esc(title)}</span><span class="mmc" aria-hidden="true">${on ? CHECK : ""}</span><span class="mms">${C.esc(sub)}</span></button>`;
+  return `<div class="mmh">${C.esc(t("mode_label"))}</div>` + MODES.map((m) => item("data-md", m, t("mode_" + m), t("md_" + m + "_sub"), m === cur)).join("")
+    + `<div class="mmsep" role="separator"></div><div class="mmh">${C.esc(t("level_label"))}</div>` + LEVELS.map((l) => item("data-lv", l, t("lv_" + l), levelSub(l), l === lv)).join("")
+    + `<div class="mmk gmono">${C.esc(t("hint_mode"))}</div>`;
+}
+function modeMenuOpen() { return !$c("gModeMenu").hidden; }
+function modeMenu(on) {
+  const m = $c("gModeMenu"), b = $c("gMode");
+  if (on && (b.disabled || plusOpen())) on = false;
+  m.hidden = !on; b.setAttribute("aria-expanded", String(on));
+  if (on) { renderMode(); const f = m.querySelector('[aria-checked="true"]') || m.querySelector(".mmi"); if (f) f.focus(); }
+}
+function renderMode() {
+  const r = view === "thread" ? openRow() : null, b = $c("gMode");
+  b.disabled = !r;
+  const label = t("mode_" + modeOf(r)) + " ⌄";
+  if (b.textContent !== label) b.textContent = label;
+  if (!r && modeMenuOpen()) modeMenu(false);
+  const m = $c("gModeMenu");
+  if (r && modeMenuOpen()) { const html = modeItemsHtml(r, openId); if (m._html !== html) { m.innerHTML = html; m._html = html; } }
+}
+// One change to a chat's mode or level. The row follows at once; the bridge's next list says the same.
+function setChatMode(id, patch) {
+  const r = chats.find((c) => c.id === id);
+  if (!r) return false;
+  const close = () => { modeMenu(false); rowMenu = null; rowModeFor = null; renderList(); };
+  if ("mode" in patch && patch.mode === modeOf(r) && Object.keys(patch).length === 1) { close(); return true; }
+  if (!wsSend(Object.assign({ type: "chat-mode", chat: id }, patch))) { toast(t("noBridge")); return false; }
+  const busy = RUN_STATES.indexOf(r.state) >= 0 || (id === openId && running_());
+  if ("mode" in patch) { if (busy) modeNote.add(id); r.mode = patch.mode; }
+  if ("level" in patch) r.level = patch.level;
+  close();
+  renderMode(); renderComposer(); renderThreadHead();
+  if (view === "thread") renderChat();
+  return true;
+}
+function pickMode(btn) {
+  const id = btn.dataset.id, r = chats.find((c) => c.id === id);
+  if (btn.dataset.md) setChatMode(id, { mode: btn.dataset.md });
+  else setChatMode(id, { level: r && r.level === btn.dataset.lv ? null : btn.dataset.lv });   // the checked level again: back to the general settings
+}
+$c("gMode").onclick = () => modeMenu(!modeMenuOpen());
+$c("gModeMenu").addEventListener("click", (e) => { const b = e.target.closest("[data-md], [data-lv]"); if (b) pickMode(b); });
+document.addEventListener("click", (e) => { if (modeMenuOpen() && !e.target.closest("#gModeMenu, #gMode")) modeMenu(false); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && modeMenuOpen() && !e.defaultPrevented) { e.preventDefault(); modeMenu(false); $c("gMode").focus(); } });
+LANG_HOOKS.push(() => { if (typeof renderMode === "function") renderMode(); });
+// The meter: ten cells and the percent; cells 9 and 10 turn warm from 80. Hidden with no figure, and for Codex.
+function renderMeter() {
+  const el = $c("gMeter"), r = view === "thread" ? openRow() : null;
+  const raw = openCtx !== undefined ? openCtx : r ? r.ctx : null;
+  const v = typeof raw === "number" && isFinite(raw) ? Math.max(0, Math.min(100, Math.round(raw))) : null;
+  let html = "";
+  if (v != null) {
+    const on = Math.round(v / 10);
+    html = `<span class="mcells" aria-hidden="true">${Array.from({ length: 10 }, (_, i) => `<i class="mcell${i < on ? " on" : ""}${v >= 80 && i >= 8 ? " warn" : ""}"></i>`).join("")}</span><span class="mpct">${v}%</span>`;
+  }
+  if (el._html !== html) { el.innerHTML = html; el._html = html; }
+  el.dataset.tone = v != null && v >= 80 ? "warn" : "ok";
+  el.hidden = v == null || agentProvider() === "codex";
 }
 
 function renderChat() {
@@ -2653,6 +2947,10 @@ function renderChat() {
     let card = "";
     try { card = welcomeBody(""); } catch (e) { /* before the welcome texts load */ }
     html = card ? `<div class="hint wempty">${card}</div>` : `<div class="hint">${t("empty")}</div>`;
+  }
+  const rr = openRow();
+  if (rr && modeOf(rr) === "ask" && running_() && pen && pen.holder && pen.holder.id !== "chat:" + openId) {   // M5: a read-only chat does not wait for the pen
+    html += `<div class="mrow system"><div class="gnote">${C.esc(t("ask_parallel", { who: pen.holder.label || pen.holder.id }))}</div></div>`;
   }
   html += noticeHtml() + pendHtml();
   if (box._html !== html) {
@@ -2726,13 +3024,14 @@ function plusOpen() { return !$c("cPlusMenu").hidden; }
 function plusMenu(on) {
   const m = $c("cPlusMenu");
   m.hidden = !on; $c("cPlus").setAttribute("aria-expanded", String(on));
-  if (on) { renderComposer(); const f = m.querySelector("button:not(:disabled)"); if (f) f.focus(); }
+  if (on) { modeMenu(false); renderComposer(); const f = m.querySelector("button:not(:disabled)"); if (f) f.focus(); }
 }
 const CK_ON = (id) => $c(id).classList.contains("on");
 function renderComposer() {
   const thread = view === "thread", run = thread && (chat.busy || !!phaseEv), ask = thread && !run ? openAsk() : null;
-  cInput.placeholder = t(offline() ? "ph_offline" : !thread ? "placeholderNew" : run ? "ph_more" : ask ? "ph_answer" : "placeholder");
-  $c("cHint").textContent = t(run ? "hint_busy" : ask && ask.opts.length ? "hint_ask" : "hint_idle");
+  const planWait = thread && !run && !ask && hasPendingPlan();
+  cInput.placeholder = t(offline() ? "ph_offline" : !thread ? "placeholderNew" : run ? "ph_more" : ask ? "ph_answer" : planWait ? "ph_plan" : "placeholder");
+  $c("cHint").textContent = t(run ? "hint_busy" : ask && ask.opts.length ? "hint_ask" : "hint_idle") + (thread && !run && !(ask && ask.opts.length) ? " · " + t("hint_mode") : "");
   const btn = $c("cSend"), mode = run ? (stopping ? "spin" : "stop") : "send", label = t(run ? (stopping ? "stopping" : "stop") : "send");
   if (btn._mode !== mode) { btn.innerHTML = mode === "stop" ? STOP_SVG : mode === "spin" ? "" : SEND_SVG; btn._mode = mode; }
   btn.className = "send" + (mode === "send" ? "" : " " + mode);
@@ -2741,6 +3040,9 @@ function renderComposer() {
   cx.disabled = !has; cx.classList.toggle("on", has && !ctxOff); cx.setAttribute("aria-checked", String(has && !ctxOff));
   cx.querySelector("span").textContent = t("pl_sel");
   const q = thread && run ? queued[0] : null, qe = $c("gQueued");   // the one that runs next
+  const mn = $c("cModeNote"), mon = thread && run && modeNote.has(openId);   // C: a mode changed mid-turn waits for the next one
+  mn.hidden = !mon; mn.textContent = mon ? t("mode_next") : "";
+  renderMode();
   qe.hidden = !q; qe.textContent = q ? t("queued_chip", { t: clip(q.text.replace(/\s+/g, " ").trim(), 60) }) + (queued.length > 1 ? t("queued_more", { n: queued.length - 1 }) : "") : "";
   renderPeek();
 }
@@ -2765,7 +3067,7 @@ function renderPeek() {
     const r = chats.find((x) => x.id === peekDone.id), n = r && r.state === "queued_pen" ? ((pen && pen.queue) || []).findIndex((e) => e && e.id === "chat:" + r.id) : -1;
     html = `<div class="gpd gmono">${C.esc(t("peek_done", { name: peekDone.name }))}${n >= 0 ? C.esc(t("peek_done_pen", { n: n + 1 })) : ""}</div>`; state = "answered";
   } else if (c) {
-    const a = c.ask, q = a ? a.q : c.sub || "";
+    const a = c.ask, q = a ? a.q : t("sub_plan");   // no question: a plan waits for approval
     html = `<div class="gph"><span>${C.esc(t("peek_head", { name: clip(c.title || t("untitled"), 40) }))}</span></div>`
       + (q ? `<div class="gq">${C.esc(clip(q, 140))}</div>` : "")
       + `<div class="gopts">` + (a && Array.isArray(a.opts) ? a.opts.slice(0, 2) : []).map((o, i) => `<button class="gopt popt" type="button" data-n="${i}"><kbd>${i + 1}</kbd><span>${C.esc(clip(String(o), 40))}</span></button>`).join("")
@@ -2784,7 +3086,7 @@ $c("gPeek").addEventListener("click", (e) => {
 let lastEsc = 0;
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || e.repeat || e.defaultPrevented || e.isComposing || view !== "thread" || uiMode !== "chat" || welcomeOn || onboardOn || chatCovered()) return;
-  if (!$c("gMenu").hidden || titleEdit || plusOpen()) return;
+  if (!$c("gMenu").hidden || titleEdit || plusOpen() || modeMenuOpen()) return;
   if (running_()) {
     const now = Date.now();
     if (now - lastEsc <= 600) { lastEsc = 0; e.preventDefault(); doStop(); } else lastEsc = now;
@@ -2804,7 +3106,7 @@ function answerOpen(a, text) {
   return true;
 }
 function resetThreadState() {
-  qSent.clear(); qLast = null; queued = []; restoreAfterStop(); lastEsc = 0;
+  qSent.clear(); qLast = null; queued = []; planSent.clear(); modeMenu(false); restoreAfterStop(); lastEsc = 0;
   clearTimeout(peekTimer); peekTimer = null; peekDone = null;
   disarm(); rowMenu = null; rowEdit = null; plusMenu(false);
 }
@@ -2857,6 +3159,11 @@ $c("chatbtn").onclick = () => {
 cInput.addEventListener("input", () => { grow(cInput); cmdSel = 0; if (cmdShut !== cInput.value) cmdShut = null; renderCmds(); });
 cInput.addEventListener("keydown", (e) => {
   if (cmdKey(e)) { e.preventDefault(); e.stopPropagation(); return; }
+  if (e.key === "Tab" && e.shiftKey && !e.isComposing && view === "thread" && openRow()) {   // ⇧Tab: Edit -> Plan -> Ask
+    e.preventDefault();
+    setChatMode(openId, { mode: MODES[(MODES.indexOf(modeOf(openRow())) + 1) % MODES.length] });
+    return;
+  }
   if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.isComposing && running_()) { e.preventDefault(); sendAfterStop(); return; }
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); cCompose.requestSubmit(); }
 });

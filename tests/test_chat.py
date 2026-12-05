@@ -2704,6 +2704,12 @@ TURN = {"id": 4, "from": "turn", "steps": [], "ms": 0, "end": "done"}
     ([ME, BAD], _live(), _entry(stopped=True), "error"),                           # beats stopped
     ([ME, BAD], _live(), _entry(done_at=10, seen_at=5), "error"),                  # beats done_unseen
     ([ME, ASK, TURN], _live(), _entry(), "needs_you"),                             # a turn record is no reply
+    ([ME, {**SAY, "plan": ["a", "b"], "plan_state": "pending"}], _live(), _entry(), "needs_you"),      # a plan waits for the designer
+    ([ME, {**SAY, "plan": ["a"], "plan_state": "pending"}, TURN], _live(), _entry(done_at=10, seen_at=5, ok=True), "needs_you"),
+    ([ME, {**SAY, "plan": ["a"], "plan_state": "approved"}], _live(), _entry(), "idle"),
+    ([ME, {**SAY, "plan": ["a"], "plan_state": "replaced"}], _live(), _entry(), "idle"),
+    ([ME, {**SAY, "plan": ["a"], "plan_state": "pending"}, {"id": 5, "from": "me", "text": "tweak"}], _live(), _entry(), "idle"),
+    ([ME, {**SAY, "plan": ["a"], "plan_state": "pending"}], _live(busy=True), _entry(), "running"),   # busy: no needs_you
     ([ME, BAD, TURN], _live(), _entry(), "error"),
     ([ME, ASK], _live(busy=True, holding=True), _entry(), "holding"),              # busy: no needs_you
     ([ME], _live(busy=True, holding=True, slot_wait=True), _entry(), "holding"),   # beats the waits

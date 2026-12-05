@@ -973,6 +973,17 @@ function chatsCoreTests() {
   check("headStatus: tone follows the state", ["needs_you", "error", "running", "done_unseen", "idle"].map((s) => K.headStatus(c("x", s), tr).tone),
         ["warn", "err", "text", "ok", "muted"]);
   check("headStatus: text from I18N keys", K.headStatus(c("x", "holding"), tr).text, tr("hs_holding"));
+  check("headStatus: a pending plan, a read-only chat running, a step", [
+    K.headStatus(Object.assign(c("x", "needs_you"), { plan: true }), tr).text,
+    K.headStatus(Object.assign(c("x", "running"), { mode: "ask" }), tr).text,
+    K.headStatus(c("x", "running"), tr, { step: [2, 3], verb: "Moving" }).text,
+    K.headStatus(c("x", "idle"), tr, { step: [2, 3], verb: "Moving" }).text,
+    K.headStatus(Object.assign(c("x", "needs_you"), { mode: "ask" }), tr).text,
+  ], [tr("hs_plan"), tr("hs_ask"), tr("hs_step", { i: 2, n: 3, verb: "Moving" }), tr("hs_idle"), tr("hs_needs_you")]);
+  check("livePhase carries the step", [K.livePhase({ phase: "tool", text: "Moving x", since: 0, step: [2, 3] }, 1000, 1).step, K.livePhase({ phase: "tool", text: "Moving x", since: 0 }, 1000, 1).step], [[2, 3], null]);
+  const ed = K.stepLine({ k: "edit", text: "Header/*", n: 9 }, tr, 1);
+  check("an edit step: Edit, its summary, +N", [ed.verb, ed.object, ed.right, ed.lead, ed.tone], [tr("step_edit"), "Header/*", "+9", "✓", "ok"]);
+  check("a plan step is worded as a plan", [K.stepLine({ k: "plan", text: "3 steps · approved", ms: 0 }, tr, 0).verb, K.stepLine({ k: "plan", text: "3 steps · approved", ms: 0 }, tr, 0).object], [tr("step_plan"), "3 steps · approved"]);
 
   // the time column: one function, `now` comes in
   const now = new Date(2026, 11, 5, 12, 0, 0).getTime(), fmt = { hhmm: () => "HH:MM", date: () => "DATE" };
@@ -995,7 +1006,10 @@ function chatsCoreTests() {
                   "t_now", "t_yesterday", "sub_holding", "sub_queue", "sub_offline", "sub_terminal", "gl_more", "gl_actions", "gl_search_text", "gl_assign", "band_off", "band_retry", "band_full", "band_outdated", "ph_starting", "ph_tool", "ph_pen_wait", "ph_pen_held",
                   "hs_needs_you", "hs_error", "hs_holding", "hs_running", "hs_queued_pen", "hs_queued_slot", "hs_done_unseen", "hs_stopped", "hs_idle",
                   "band_limit", "band_limit_until", "band_limit_wait", "note_kept", "note_died", "note_died_nocode", "note_log", "note_auth", "note_lost", "chip_rerun", "chip_resend",
-                  "lost_line", "lost_retry", "lost_note", "ntf_done", "ntf_needs", "ntf_error", "mini_open"];
+                  "lost_line", "lost_retry", "lost_note", "ntf_done", "ntf_needs", "ntf_error", "mini_open",
+                  "hs_plan", "hs_ask", "hs_step", "step_edit", "step_plan", "sub_plan", "mode_label", "level_label", "mode_edit", "mode_plan", "mode_ask", "md_edit_sub", "md_plan_sub", "md_ask_sub",
+                  "lv_fast", "lv_deep", "lv_fast_sub", "lv_deep_sub", "lv_codex_sub", "hint_mode", "mode_next", "menu_mode", "ph_plan", "plan_head", "plan_approve", "plan_feedback", "plan_redo",
+                  "plan_folded", "plan_tag_replaced", "plan_approved", "ask_parallel", "ro_step", "ro_note", "ro_allow", "chg_layers", "chg_more", "chg_page_only", "chg_select", "chg_chip", "chg_left"];
     for (const lang of ["uk", "en", "vi"]) check(`I18N ${lang} has the ChatsCore texts`, keys.filter((k) => typeof I[lang][k] !== "string"), []);
   }
 }

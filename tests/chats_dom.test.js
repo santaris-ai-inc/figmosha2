@@ -671,7 +671,7 @@ async function headerAndMenu() {
   const i3 = p.$("#gThread input.gtitle"); i3.value = "   "; p.key("Enter", {}, i3);
   check("an empty name is not sent", p.of("chat-rename").length, 1);
 
-  check("the meter stays hidden", p.$("#gMeter").hidden, true);
+  check("the meter stays hidden without a ctx", p.$("#gMeter").hidden, true);
   check("the menu is hidden at first", p.$("#gMore").hidden === false && p.$("#gMenu").hidden, true);
   p.click(p.$("#gMore"));
   check("More opens a small menu with Rename and Delete, no modal", [p.$("#gMenu").hidden, p.$$("#gMenu button").map(txt), p.$$("[role=dialog]:not([hidden])").length], [false, [p.tr("menu_rename"), p.tr("menu_delete")], 0]);
@@ -788,9 +788,9 @@ async function pillComposer() {
   check("a click elsewhere hides it", p.$("#cPlusMenu").hidden, true);
   p.click(p.$("#cPlus")); p.key("Escape");
   check("Esc hides it and does not stop or answer anything", [p.$("#cPlusMenu").hidden, p.of("chat-stop").length, p.of("chat-send").length], [true, 0, 0]);
-  check("the mode button says the mode and is off until plan 3", [txt(p.$("#gMode")), p.$("#gMode").disabled], [p.tr("mode_edit"), true]);
-  check("the idle hint names neither the mode key nor @, neither is built", [txt(p.$("#cHint")), /⇧|@/.test(txt(p.$("#cHint")))], [p.tr("hint_idle"), false]);
-  for (const l of ["uk", "en", "vi"]) check("no @ or ⇧ in the idle hint, " + l, /⇧|@/.test(p.get(`I18N.${l}.hint_idle`)), false);
+  check("the mode button says the mode and is on in a thread", [txt(p.$("#gMode")).includes(p.tr("mode_edit")), p.$("#gMode").disabled], [true, false]);
+  check("the idle hint names the mode key, not @ (not built)", [txt(p.$("#cHint")), /@/.test(txt(p.$("#cHint")))], [p.tr("hint_idle") + " · " + p.tr("hint_mode"), false]);
+  for (const l of ["uk", "en", "vi"]) check("no @ or ⇧ in the idle hint text itself, " + l, /⇧|@/.test(p.get(`I18N.${l}.hint_idle`)), false);
   check("the idle placeholder", p.$("#cInput").placeholder, p.tr("placeholder"));
   check("the send button is 'send', not stop", [p.$("#cSend").className, p.$("#cSend").getAttribute("aria-label")], ["send", p.tr("send")]);
 
@@ -976,7 +976,7 @@ async function rowMenu() {
   const more = (id) => p.$(`.grmore[data-more="${id}"]`);
   p.click(more(A));
   check("⋯ opens a small menu in the row, and does not open the chat", [p.view(), p.$$(".grmenu").length, p.of("chat-load").length], ["list", 1, 0]);
-  check("the menu has Rename and Delete only", [...p.$$(".grmenu button")].map((b) => b.dataset.rm), ["rename", "delete"]);
+  check("the menu has Rename, Change mode and Delete", [...p.$$(".grmenu button")].map((b) => b.dataset.rm), ["rename", "mode", "delete"]);
   p.click(more(A));
   check("⋯ again closes it", p.$$(".grmenu").length, 0);
   p.click(more(A)); p.key("Escape");
@@ -1093,10 +1093,10 @@ async function fixRound1() {
   check("and a key answers again", p.of("chat-send").length, 2);
 
   p = await thread({ messages: [me(1, "go"), { id: 5, from: "claude", text: "?", t: 1, questions: ["Plain one?"] }] });
-  check("a question with no options does not promise 1-4 keys", txt(p.$("#cHint")), p.tr("hint_idle"));
+  check("a question with no options does not promise 1-4 keys", txt(p.$("#cHint")), p.tr("hint_idle") + " · " + p.tr("hint_mode"));
   p = await asking();
   check("with options it does", txt(p.$("#cHint")), p.tr("hint_ask"));
-  check("the unused CSS is gone", [p.get("document.documentElement.outerHTML").includes(".clip:hover"), p.get("I18N.vi.mode_label")], [false, undefined]);
+  check("the unused CSS is gone", p.get("document.documentElement.outerHTML").includes(".clip:hover"), false);
 }
 
 // ── Task 7: notes by error kind, the lost-bridge line, the mini bar, notify, two Task 6 minors ──
@@ -1449,6 +1449,263 @@ async function finalFixes() {
   check("no script errors", p.errors, []);
 }
 
+// ── plan 3, task 6: mode menu, plan gate, changes card, context meter ──
+const plan3 = (id, state, steps = ["Rename frames", "Fix padding", "Bind colors"]) => ({ id, from: "claude", text: "Here is the plan", t: 1700000000, plan: steps, plan_state: state });
+const menuItems = (p) => p.$$("#gModeMenu [role=menuitemradio]");
+const shiftTab = (p) => p.key("Tab", { shiftKey: true }, p.$("#cInput"));
+const providersEv = (p, settings) => p.push({ kind: "providers", providers: [
+  { id: "claude", name: "Claude Code", models: [{ id: "sonnet", name: "Sonnet", efforts: ["low", "high"] }] },
+  { id: "codex", name: "Codex", models: [{ id: "gpt-9", name: "GPT Nine", efforts: ["low", "medium", "high"] }] }], settings }, A);
+const ren = (i) => ({ id: "9:" + i, kind: "rename", from: "Old/" + i, to: "New/" + i });
+
+async function modeMenu() {
+  let p = await thread({ messages: [me(1, "go")] });
+  p.lastRow({ mode: "edit", level: null, state: "idle" });
+  check("the mode button names the row's mode, and is on", [txt(p.$("#gMode")).includes(p.tr("mode_edit")), p.$("#gMode").disabled], [true, false]);
+  p.lastRow({ mode: "plan" });
+  check("it follows the row's mode", txt(p.$("#gMode")).includes(p.tr("mode_plan")), true);
+  p.lastRow({ mode: "edit" });
+  check("the menu is closed at first", p.$("#gModeMenu").hidden, true);
+  p.click(p.$("#gMode"));
+  check("a click opens it with three modes and two levels", [p.$("#gModeMenu").hidden, menuItems(p).length], [false, 5]);
+  check("the current mode is checked, no level is", menuItems(p).map((el) => el.getAttribute("aria-checked")), ["true", "false", "false", "false", "false"]);
+  check("it shows the mode key hint and the section titles", [txt(p.$("#gModeMenu")).includes(p.tr("hint_mode")), txt(p.$("#gModeMenu")).includes(p.tr("mode_label")), txt(p.$("#gModeMenu")).includes(p.tr("level_label"))], [true, true, true]);
+  check("each mode has a subline", menuItems(p).slice(0, 3).map((el) => txt(el).includes(p.tr("md_" + el.dataset.md + "_sub"))), [true, true, true]);
+  check("Claude levels name Sonnet and Opus", [txt(menuItems(p)[3]).includes("Sonnet"), txt(menuItems(p)[4]).includes("Opus")], [true, true]);
+  p.click(menuItems(p)[1]);
+  check("picking a mode sends chat-mode for this chat only", [p.last("chat-mode"), p.$("#gModeMenu").hidden], [{ type: "chat-mode", chat: A, mode: "plan" }, true]);
+  check("the button follows at once", txt(p.$("#gMode")).includes(p.tr("mode_plan")), true);
+  p.click(p.$("#gMode")); p.click(menuItems(p)[3]);
+  check("picking a level sends the level only", p.last("chat-mode"), { type: "chat-mode", chat: A, level: "fast" });
+  p.lastRow({ mode: "plan", level: "fast" });
+  p.click(p.$("#gMode"));
+  check("the chosen level is checked", menuItems(p).map((el) => el.getAttribute("aria-checked")), ["false", "true", "false", "true", "false"]);
+  p.click(menuItems(p)[3]);
+  check("picking the checked level goes back to the general settings (null)", p.last("chat-mode"), { type: "chat-mode", chat: A, level: null });
+  p.click(p.$("#gMode")); p.key("Escape");
+  check("Esc closes the menu and stops nothing", [p.$("#gModeMenu").hidden, p.of("chat-stop").length], [true, 0]);
+  p.click(p.$("#gMode")); p.click(p.$("#gGroups"));
+  check("a click elsewhere closes it", p.$("#gModeMenu").hidden, true);
+
+  // Shift+Tab cycles edit -> plan -> ask -> edit
+  p = await thread({ messages: [me(1, "go")] });
+  p.lastRow({ mode: "edit" });
+  shiftTab(p);
+  check("shift+tab cycles the mode", p.last("chat-mode").mode, "plan");
+  shiftTab(p); check("then ask", p.last("chat-mode").mode, "ask");
+  shiftTab(p); check("then edit again", p.last("chat-mode").mode, "edit");
+  check("the key hint names it", txt(p.$("#cHint")).includes(p.tr("hint_mode")), true);
+  p.key("Tab", {}, p.$("#cInput"));
+  check("plain Tab changes nothing", p.of("chat-mode").length, 3);
+
+  // a change while busy says it applies from the next turn, until the turn ends
+  p = await thread({ messages: [me(1, "go")], busy: true });
+  p.lastRow({ mode: "edit", state: "running" });
+  check("no note before a change", p.$("#cModeNote").hidden, true);
+  p.click(p.$("#gMode")); p.click(menuItems(p)[2]);
+  check("a mode changed mid-turn shows the next-turn note", [p.$("#cModeNote").hidden, txt(p.$("#cModeNote"))], [false, p.tr("mode_next")]);
+  p.lastRow({ mode: "ask", state: "running" });
+  check("the note stays while the turn runs", p.$("#cModeNote").hidden, false);
+  p.push({ kind: "busy", busy: false }, A);
+  p.lastRow({ mode: "ask", state: "idle" });
+  check("it goes when the turn ends", p.$("#cModeNote").hidden, true);
+
+  // Codex: the sublines name the default model and the effort, or a generic line
+  p = await thread({ messages: [me(1, "go")] });
+  p.lastRow({ mode: "edit" });
+  providersEv(p, { provider: "codex", model: "gpt-9", effort: "medium" });
+  p.click(p.$("#gMode"));
+  check("Codex levels name the model and the effort from the providers list", [txt(menuItems(p)[3]).includes("GPT Nine"), txt(menuItems(p)[3]).includes(p.tr("eff_low")), txt(menuItems(p)[4]).includes(p.tr("eff_high")), /Sonnet|Opus/.test(txt(p.$("#gModeMenu")))], [true, true, true, false]);
+  p.key("Escape");
+  providersEv(p, { provider: "codex", model: "gone", effort: "medium" });
+  p.click(p.$("#gMode"));
+  check("with no model data it is a generic line, no model names", [txt(menuItems(p)[3]).includes(p.tr("lv_codex_sub", { effort: p.tr("eff_low") })), /GPT|Sonnet|Opus/.test(txt(p.$("#gModeMenu")))], [true, false]);
+
+  // the list row's menu
+  p = await open({ chats: [row(A, { mode: "plan" }), row(B, { mode: "edit" })] });
+  p.click(p.$(`.grmore[data-more="${B}"]`));
+  check("the row menu has Change mode", p.$$(".grmenu [data-rm]").map((b) => b.dataset.rm), ["rename", "mode", "delete"]);
+  p.click(p.$('.grmenu [data-rm="mode"]'));
+  check("it opens the same choices for that row", [p.$$(".grmenu [role=menuitemradio]").length, p.$$(".grmenu [role=menuitemradio]").map((el) => el.getAttribute("aria-checked")).slice(0, 3)], [5, ["true", "false", "false"]]);
+  p.click(p.$$(".grmenu [role=menuitemradio]")[2]);
+  check("a pick sends chat-mode for that row, and closes the menu", [p.last("chat-mode"), p.$$(".grmenu").length], [{ type: "chat-mode", chat: B, mode: "ask" }, 0]);
+  check("no script errors", p.errors, []);
+}
+
+async function planGate() {
+  let p = await thread({ messages: [me(1, "plan it"), plan3(2, "pending")] });
+  p.lastRow({ mode: "plan", state: "needs_you", ask: null });
+  check("pending plan shows the gate with its numbered steps", [p.$(".plan-gate") != null, p.$$(".plan-gate li").map(txt)], [true, ["Rename frames", "Fix padding", "Bind colors"]]);
+  check("the gate head says it waits for the designer", txt(p.$(".plan-gate")).includes(p.tr("plan_head")), true);
+  check("three buttons, approve is primary", [p.$$(".plan-gate button").length, p.$(".plan-gate [data-act=approve]").classList.contains("primary")], [3, true]);
+  check("the header says the plan waits", txt(p.$("#gStatus")), p.tr("hs_plan"));
+  check("the composer asks for feedback on the plan", p.$("#cInput").placeholder, p.tr("ph_plan"));
+  p.click(p.$(".plan-gate [data-act=feedback]"));
+  check("feedback only focuses the composer", [p.d.activeElement === p.$("#cInput"), p.of("chat-plan").length, p.of("chat-send").length], [true, 0, 0]);
+  p.type("Skip the padding"); p.submit();
+  check("the text goes as a normal chat message", [p.last("chat-send").text, p.of("chat-plan").length], ["Skip the padding", 0]);
+  p.click(p.$(".plan-gate [data-act=approve]"));
+  const sent = p.last("chat-plan");
+  check("approve sends chat-plan with the plan message id", [sent.chat, sent.msg, sent.action], [A, 2, "approve"]);
+  p.click(p.$(".plan-gate [data-act=approve]")); p.click(p.$(".plan-gate [data-act=redo]"));
+  check("a second click is not sent while the first waits", p.of("chat-plan").length, 1);
+  p.push({ kind: "refused", error: "plan is not pending", for: "chat-plan" }, A);
+  p.click(p.$(".plan-gate [data-act=redo]"));
+  check("a refused plan action unlocks the gate", [p.of("chat-plan").length, p.last("chat-plan").action], [2, "redo"]);
+
+  p = await thread({ messages: [me(1, "plan it"), plan3(2, "pending")], busy: true });
+  check("approve and redo are off while the turn runs", [...p.$$(".plan-gate [data-act=approve], .plan-gate [data-act=redo]")].map((b) => b.disabled), [true, true]);
+  check("feedback stays on", p.$(".plan-gate [data-act=feedback]").disabled, false);
+
+  p = await thread({ messages: [me(1, "plan it"), plan3(2, "replaced"), plan3(4, "pending", ["One", "Two"])] });
+  check("a replaced plan folds to one line and only the new one has the gate", [p.$$(".plan-gate").length, p.$$("#cMsgs .gstep").map(txt).some((s) => s.includes(p.tr("plan_tag_replaced")) && s.includes(p.tr("plan_folded", { v: 1, n: 3 })))], [1, true]);
+  p = await thread({ messages: [me(1, "plan it"), plan3(2, "replaced")] });
+  check("no gate when nothing is pending", p.$(".plan-gate"), null);
+
+  p = await thread({ messages: [me(1, "plan it"), plan3(2, "approved"), me(3, "ok")] });
+  check("approved folds to a line with its step count", [p.$(".plan-gate"), txt(p.$(".plan-done")).includes(p.tr("plan_approved", { n: 3 })), p.$$(".plan-steps").length], [null, true, 0]);
+  p.click(p.$(".plan-done"));
+  check("a click opens the list again, a second folds it", [p.$$(".plan-steps li").length, (p.click(p.$(".plan-done")), p.$$(".plan-steps").length)], [3, 0]);
+
+  // the live line and the header name the step
+  p = await thread({ messages: [me(1, "go"), plan3(2, "approved"), me(3, "ok")], busy: true });
+  p.lastRow({ mode: "plan", state: "running", step: [2, 3] });
+  p.push({ kind: "phase", phase: "tool", text: "Moving frames", since: p.now() - 3000, pen: null, step: [2, 3] }, A);
+  check("the live line says the step and the verb", txt(p.$("#cStep")), p.tr("hs_step", { i: 2, n: 3, verb: "Moving" }));
+  check("so does the header", txt(p.$("#gStatus")), p.tr("hs_step", { i: 2, n: 3, verb: "Moving" }));
+  check("the live line says the steps for thinking too", (p.push({ kind: "phase", phase: "thinking", text: "", since: p.now(), step: [3, 3] }, A), txt(p.$("#cStep")).includes(p.tr("hs_step", { i: 3, n: 3, verb: p.tr("thinking") }))), true);
+
+  // the list and the peek
+  p = await open({ chats: [row(A, { title: "Plan one", state: "needs_you", ask: null, mode: "plan" }), row(B)] });
+  check("a needs_you row with no ask is a pending plan: its words, an Open action, no numbers", [txt(p.$(".gask")).includes(p.tr("sub_plan")), p.$$(".gask .gopt").length, p.$$(".gask .gopen").length], [true, 0, 1]);
+  p.click(p.$(".gask .gopen"));
+  check("Open opens that chat", p.last("chat-load").chat, A);
+  p = await thread({ open: { chats: [row(A, { title: "Mine" }), row(B, { title: "Other plan", state: "needs_you", ask: null })] } });
+  check("the peek of a plan row says so, with Open and no numbers", [txt(p.$("#gPeek")).includes(p.tr("sub_plan")), p.$$("#gPeek .popt").length, p.$$("#gPeek .gopen").length], [true, 0, 1]);
+  check("no script errors", p.errors, []);
+}
+
+async function askModeAndRoWrote() {
+  let p = await thread({ messages: [me(1, "what is this")], busy: true });
+  p.lastRow({ mode: "ask", state: "running" });
+  p.push({ kind: "phase", phase: "tool", text: "Reading", since: p.now() - 1000 }, A);
+  check("the header says the Ask mode needs no pen", txt(p.$("#gStatus")), p.tr("hs_ask"));
+  check("no note while nobody holds the pen", p.$$("#cMsgs .gnote").length, 0);
+  p.push({ kind: "chats", current: A, chats: [row(A, { title: "Mine", mode: "ask", state: "running" }), row(B, { title: BTITLE, state: "holding" })], pen: { holder: { id: "chat:" + B, label: BTITLE }, queue: [] }, running: 2 });
+  check("with another chat holding the pen, a gray note names the holder", [p.$$("#cMsgs .gnote").map(txt).includes(p.tr("ask_parallel", { who: BTITLE }))], [true]);
+
+  p = await thread({ messages: [me(1, "look"), { id: 2, from: "system", text: "raw bridge text", t: 1, kind: "read_only_wrote", n: 4, mode: "ask" }] });
+  p.lastRow({ mode: "ask", state: "error" });
+  check("read_only_wrote draws the stop step and a red note, not the raw text", [p.thread().includes("raw bridge text"), txt(p.$("#cMsgs .gstep .gst")).includes(p.tr("ro_step", { mode: p.tr("mode_ask") })), p.$$("#cMsgs .gnote.err").map(txt)], [false, true, [p.tr("ro_note", { mode: p.tr("mode_ask"), n: 4 })]]);
+  check("the stop step ends with the error word", txt(p.$("#cMsgs .gstep .gw")), p.tr("step_error"));
+  check("read_only_wrote shows Allow editing", p.$("[data-act=allow-edit]") != null, true);
+  p.click(p.$("[data-act=allow-edit]"));
+  check("it asks for the edit mode", p.last("chat-mode"), { type: "chat-mode", chat: A, mode: "edit" });
+  p.lastRow({ mode: "edit", state: "idle" });
+  check("once the chat is back in edit mode the button is gone", p.$("[data-act=allow-edit]"), null);
+  check("no script errors", p.errors, []);
+}
+
+async function changesCard() {
+  const items = [...[1, 2, 3, 4, 5, 6, 7].map(ren), { id: "9:c", kind: "create", from: null, to: "Card/new" }, { id: "9:d", kind: "delete", from: "Card/old", to: null }];
+  const steps = [{ k: "done", text: "Renamed", ms: 1000 }, { k: "edit", text: "Header/*", n: 9 }];
+  const turn = (extra) => turnRec(3, steps, 5000), withCh = (ch) => Object.assign(turn(), { changes: ch });
+  let p = await thread({ messages: [me(1, "go"), cl(2, "done"), withCh({ n: 9, items, page_only: true })] });
+  p.lastRow({ mode: "edit", state: "idle" });
+  check("six pairs, the rest are counted", [p.$$(".chg-pair").length, p.$$(".chg-pair, .chg-line").length], [6, 6]);
+  check("a rename pair shows the old line then the new one", [txt(p.$(".chg-pair .chg-old")), txt(p.$(".chg-pair .chg-new"))], ["Old/1", "New/1"]);
+  check("… M more is n minus what is shown", txt(p.$(".chg-more")).includes(p.tr("chg_more", { n: 3 })), true);
+  check("the title has the true count and +a -b over the stored items", txt(p.$(".chg-head")).includes(p.tr("chg_layers", { n: 9 })) && txt(p.$(".chg-head")).includes("+1") && txt(p.$(".chg-head")).includes("−1"), true);
+  check("the edit step says Edit, its summary and +N", [txt(p.$$("#cMsgs .gstep .gst")[1]), txt(p.$$("#cMsgs .gstep .gw")[1])], [p.tr("step_edit") + " Header/*", "+9"]);
+  check("it says only the open page counts", txt(p.$(".chg-card")).includes(p.tr("chg_page_only")), true);
+  p.pm({ type: "context", context: { page: { id: "1:1", name: "Home" }, sel: [] } }); await wait();
+  check("the open page's name leads the title", txt(p.$(".chg-head")).startsWith("Home"), true);
+  p.pm({ type: "context", context: null }); await wait();
+  check("unknown page: the title simply has no page part", txt(p.$(".chg-head")).startsWith(p.tr("chg_layers", { n: 9 })), true);
+  p.click(p.$("[data-act=select]"));
+  check("select on canvas posts the ids", [p.code("select").length, p.code("select")[0].ids.length], [1, 9]);
+  p.pm({ type: "selected", n: 5 });
+  check("fewer found: the toast says N/M", txt(p.$("#cToast")), p.tr("chg_left", { n: 5, m: 9 }));
+  p.$("#cToast").textContent = "";
+  p.click(p.$("[data-act=select]")); p.pm({ type: "selected", n: 9 });
+  check("all found: no toast", txt(p.$("#cToast")), "");
+  p.pm({ type: "selected", n: 1 });
+  check("a selected that nobody asked for is no toast", txt(p.$("#cToast")), "");
+
+  check("the chip counts the newest turn with changes", [p.$("#cChg").hidden, txt(p.$("#cChg"))], [false, p.tr("chg_chip", { n: 9 })]);
+  let hit = null; p.w.Element.prototype.scrollIntoView = function () { hit = this; };
+  p.click(p.$("#cChg"));
+  check("a click scrolls to that card", hit && hit.classList.contains("chg-card"), true);
+  p.lastRow({ mode: "edit", state: "running" }); p.push({ kind: "busy", busy: true }, A);
+  check("no chip while the turn runs", p.$("#cChg").hidden, true);
+
+  p = await thread({ messages: [me(1, "go"), cl(2, "done"), withCh({ n: 0, items: [], page_only: true })] });
+  check("no changes: no card, no chip", [p.$(".chg-card"), p.$("#cChg").hidden], [null, true]);
+  p = await thread({ messages: [me(1, "go"), cl(2, "a"), withCh({ n: 2, items: [ren(1), ren(2)], page_only: true }), me(4, "again"), cl(5, "b"), turnRec(6, [], 1000)] });
+  check("the chip belongs to the newest turn that changed something", [p.$$(".chg-card").length, txt(p.$("#cChg"))], [1, p.tr("chg_chip", { n: 2 })]);
+  p = await thread({ messages: [me(1, "go"), cl(2, "done"), withCh({ n: 1, items: [{ id: "9:1", kind: "rename", from: "<img src=x onerror=1>", to: "<b>x</b>" }], page_only: true })] });
+  check("names from the file are escaped", [p.$$("#cMsgs img").length, p.$$("#cMsgs .chg-card b").length], [0, 0]);
+  check("no script errors", p.errors, []);
+}
+
+async function contextMeter() {
+  let p = await thread({ messages: [me(1, "go")] });
+  p.lastRow({ mode: "edit" });
+  check("meter hidden without ctx", p.$("#gMeter").hidden, true);
+  p.lastRow({ mode: "edit", ctx: 12 });
+  check("a ctx shows the meter: ten cells and the number", [p.$("#gMeter").hidden, p.$$("#gMeter .mcell").length, txt(p.$("#gMeter .mpct"))], [false, 10, "12%"]);
+  check("no warning under 80", p.$$("#gMeter .mcell.warn").length, 0);
+  p.lastRow({ mode: "edit", ctx: 79 }); check("79 is not a warning", p.$$("#gMeter .mcell.warn").length, 0);
+  p.lastRow({ mode: "edit", ctx: 80 }); check("80 tones cells 9 and 10", p.$$("#gMeter .mcell").map((c, i) => c.classList.contains("warn") ? i + 1 : 0).filter(Boolean), [9, 10]);
+  p.lastRow({ mode: "edit", ctx: 85 }); check("meter warns at 85%", p.$("#gMeter").dataset.tone, "warn");
+  p.push({ kind: "ctx", pct: 30 }, A);
+  check("a ctx event moves the open chat's meter", [txt(p.$("#gMeter .mpct")), p.$("#gMeter").dataset.tone], ["30%", "ok"]);
+  p.push({ kind: "ctx", pct: 30 }, B);
+  check("another chat's event does not", txt(p.$("#gMeter .mpct")), "30%");
+  p.push({ kind: "history", busy: false, activity: [], messages: [me(1, "go")], ctx: 55 }, A);
+  check("history carries it too", txt(p.$("#gMeter .mpct")), "55%");
+  providersEv(p, { provider: "codex", model: "gpt-9", effort: "low" });
+  check("a Codex provider hides it, the stored ctx stays", [p.$("#gMeter").hidden, p.$$("#gMeter .mcell").length], [true, 10]);
+  providersEv(p, { provider: "claude", model: "sonnet", effort: "low" });
+  check("and Claude brings it back", p.$("#gMeter").hidden, false);
+  p.lastRow({ mode: "edit", ctx: null }); p.push({ kind: "history", busy: false, activity: [], messages: [me(1, "go")], ctx: null }, A);
+  check("ctx null hides it", p.$("#gMeter").hidden, true);
+  check("no script errors", p.errors, []);
+}
+
+async function heldOffline() {
+  // (a) leaving a chat with a held text, opening it again offline: the text is back in the composer
+  let p = await thread({ messages: [me(1, "go")] });
+  p.ws().readyState = 3;
+  p.type("held words"); p.submit();
+  check("typed offline: held, the composer is cleared", [p.get("offlineQ.length"), p.$("#cInput").value], [1, ""]);
+  p.click(p.$("#gBack"));
+  p.click(p.row(A));
+  check("opened again while still offline: the held text is back in the composer", [p.$("#cInput").value, p.get("offlineQ.length")], ["held words", 0]);
+
+  // (c) an entry goes only after the send worked
+  p = await thread({ messages: [me(1, "go")] });
+  p.ws().readyState = 3;
+  p.type("keep me"); p.submit();
+  p.ws().readyState = 1;
+  const real = p.ws().send;
+  p.ws().send = () => { throw new Error("socket broke"); };
+  p.push({ kind: "history", busy: false, activity: [], messages: [me(1, "go")] }, A);
+  check("a failed send keeps the held entry", [p.get("offlineQ.length"), p.of("chat-send").length], [1, 0]);
+  p.ws().send = real;
+  p.push({ kind: "history", busy: false, activity: [], messages: [me(1, "go")] }, A);
+  check("the next flush sends it and then drops it", [p.get("offlineQ.length"), p.of("chat-send").map((m) => m.text)], [0, ["keep me"]]);
+
+  // (b) a chat deleted while its text was held
+  p = await thread({ messages: [me(1, "go")] });
+  p.ws().readyState = 3;
+  p.type("for a ghost"); p.submit();
+  p.ws().readyState = 1;
+  p.list([row(B)]);
+  check("held text of a deleted chat is dropped", p.get("offlineQ.length"), 0);
+  check("no script errors", p.errors, []);
+}
+
 async function outside() {
   const p = await open({ mode: "bar" });
   p.push(p.say("while closed"), B);
@@ -1458,7 +1715,7 @@ async function outside() {
 
 (async () => {
   for (const [name, fn] of [["startup", startup], ["navigation", navigation], ["listEvents", listEvents], ["search", search],
-                            ["explicitChat", explicitChat], ["newChat", newChat], ["sendsFromOutside", sendsFromOutside], ["firstRun", firstRun], ["doubleNew", doubleNew], ["listNormal", listNormal], ["holdingAndQueue", holdingAndQueue], ["terminalHolder", terminalHolder], ["skeleton", skeleton], ["emptyAndChips", emptyAndChips], ["findIt", findIt], ["bands", bands], ["foldEarlier", foldEarlier], ["hostileTitle", hostileTitle], ["composerDispatch", composerDispatch], ["restoreOnlyOnTheList", restoreOnlyOnTheList], ["answerKeyHandler", answerKeyHandler], ["liveLine", liveLine], ["reducedMotion", reducedMotion], ["darkMode", darkMode], ["turnRecords", turnRecords], ["doneFooter", doneFooter], ["headerAndMenu", headerAndMenu], ["deletedElsewhere", deletedElsewhere], ["confirmDelete", confirmDelete], ["hostileThread", hostileThread], ["sharedTick", sharedTick], ["foldedMinors", foldedMinors], ["pillComposer", pillComposer], ["questionCards", questionCards], ["confirmCards", confirmCards], ["peekOfAnotherChat", peekOfAnotherChat], ["escEscAndQueued", escEscAndQueued], ["rowMenu", rowMenu], ["startingTimerNeedsASince", startingTimerNeedsASince], ["fixRound1", fixRound1], ["errorNotes", errorNotes], ["lostBridgeMidTurn", lostBridgeMidTurn], ["miniBar", miniBar], ["navBeforeBoot", navBeforeBoot], ["notifyEvents", notifyEvents], ["taskSixMinors", taskSixMinors], ["finalFixes", finalFixes], ["outside", outside]]) {
+                            ["explicitChat", explicitChat], ["newChat", newChat], ["sendsFromOutside", sendsFromOutside], ["firstRun", firstRun], ["doubleNew", doubleNew], ["listNormal", listNormal], ["holdingAndQueue", holdingAndQueue], ["terminalHolder", terminalHolder], ["skeleton", skeleton], ["emptyAndChips", emptyAndChips], ["findIt", findIt], ["bands", bands], ["foldEarlier", foldEarlier], ["hostileTitle", hostileTitle], ["composerDispatch", composerDispatch], ["restoreOnlyOnTheList", restoreOnlyOnTheList], ["answerKeyHandler", answerKeyHandler], ["liveLine", liveLine], ["reducedMotion", reducedMotion], ["darkMode", darkMode], ["turnRecords", turnRecords], ["doneFooter", doneFooter], ["headerAndMenu", headerAndMenu], ["deletedElsewhere", deletedElsewhere], ["confirmDelete", confirmDelete], ["hostileThread", hostileThread], ["sharedTick", sharedTick], ["foldedMinors", foldedMinors], ["pillComposer", pillComposer], ["questionCards", questionCards], ["confirmCards", confirmCards], ["peekOfAnotherChat", peekOfAnotherChat], ["escEscAndQueued", escEscAndQueued], ["rowMenu", rowMenu], ["startingTimerNeedsASince", startingTimerNeedsASince], ["fixRound1", fixRound1], ["errorNotes", errorNotes], ["lostBridgeMidTurn", lostBridgeMidTurn], ["miniBar", miniBar], ["navBeforeBoot", navBeforeBoot], ["notifyEvents", notifyEvents], ["taskSixMinors", taskSixMinors], ["finalFixes", finalFixes], ["modeMenu", modeMenu], ["planGate", planGate], ["askModeAndRoWrote", askModeAndRoWrote], ["changesCard", changesCard], ["contextMeter", contextMeter], ["heldOffline", heldOffline], ["outside", outside]]) {
     console.log("\n" + name);
     try { await fn(); } catch (e) { failed++; console.log(" FAIL " + name + " threw: " + (e && e.stack || e)); }
   }
