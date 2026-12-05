@@ -35,7 +35,7 @@ const wait = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 // The harness is the one of chat_dom.test.js, cut down (no cross imports, one file per area).
 // fake: timers of 150 ms or more are held (p.fire(ms) runs them) and Date.now is a clock the test moves (p.advance).
 const NOW = new Date(2026, 11, 5, 12, 0, 0).getTime();
-async function open({ chats = [row(A), row(B)], last, mode = "chat", lastFirst = false, fake = false } = {}) {
+async function open({ chats = [row(A), row(B)], last, mode = "chat", lastFirst = false, fake = false, reduce = false } = {}) {
   const sent = [], posted = [], sockets = [], errors = [], held = [], clock = { t: NOW };
   const vc = new VirtualConsole();
   vc.on("jsdomError", (e) => errors.push(e.message));
@@ -50,6 +50,7 @@ async function open({ chats = [row(A), row(B)], last, mode = "chat", lastFirst =
       w.WebSocket.CONNECTING = 0; w.WebSocket.OPEN = 1; w.WebSocket.CLOSING = 2; w.WebSocket.CLOSED = 3;
       w.parent.postMessage = (m) => posted.push(m.pluginMessage);
       w.ResizeObserver = class { observe() {} };
+      w.matchMedia = (q) => ({ matches: /reduce/.test(q) && reduce, media: q, addEventListener() {}, removeEventListener() {} });
       w.Element.prototype.scrollIntoView = function () {};
       if (fake) {
         const real = w.setTimeout.bind(w), realClear = w.clearTimeout.bind(w);
@@ -491,6 +492,185 @@ async function answerKeyHandler() {
   check("the handler is one named function", p.get("typeof onAnswerKey"), "function");
 }
 
+// ── the thread screen: header, steps, live line, turn footer (T1-T12) ──
+const BTITLE = "Audit autolayout";
+const tone = (el) => (/tone-(\w+)/.exec(el.className) || [])[1];
+async function thread(o = {}) {
+  const p = await open(Object.assign({ fake: true, chats: [row(A, { title: "Mine" }), row(B, { title: BTITLE })] }, o.open));
+  p.click(p.row(A));
+  p.push({ kind: "history", busy: !!o.busy, activity: o.activity || [], messages: o.messages || [] }, A);
+  p.lastRow = (extra) => p.list([row(A, Object.assign({ title: "Mine" }, extra)), row(B, { title: BTITLE })]);
+  return p;
+}
+const phase = (p, ph, text = "", ago = 0, pen = null) => p.push({ kind: "phase", phase: ph, text, since: p.now() - ago, pen }, A);
+const live = (p) => ({ shown: !p.$("#cTyping").hidden, quiet: p.$("#cTyping").classList.contains("quiet"), text: txt(p.$("#cStep")), right: txt(p.$("#cTime")), tone: tone(p.$("#cTime")) });
+const turnRec = (id, steps, ms, end = "done") => ({ id, from: "turn", text: "", t: 1700000000, steps, ms, end });
+const me = (id, text) => ({ id, from: "me", text, t: 1700000000 });
+const cl = (id, text) => ({ id, from: "claude", text, t: 1700000000 });
+
+async function liveLine() {
+  let p = await thread({ busy: true });
+  phase(p, "thinking", "", 12000);
+  check("thinking: the line shows, the clock runs from since", [live(p).shown, live(p).right], [true, p.get("ChatsCore.clock(12000)")]);
+  check("thinking: the word, shimmering", [live(p).text, p.$("#cStep").classList.contains("shimmer")], [p.tr("thinking"), true]);
+  p.advance(5000); p.get("renderLive()");
+  check("the clock follows time", live(p).right, p.get("ChatsCore.clock(17000)"));
+  phase(p, "tool", "Moving frames", 3000);
+  check("tool: the activity text", [live(p).text, p.$("#cStep").classList.contains("shimmer")], ["Moving frames", false]);
+  phase(p, "starting", "", 100);
+  check("starting: quiet before 300 ms", live(p).quiet, true);
+  p.advance(400); p.get("renderLive()");
+  check("starting: gray text after 300 ms", [live(p).quiet, live(p).text], [false, p.tr("ph_starting")]);
+  p.push({ kind: "delta", text: "Hello " }, A);
+  phase(p, "writing", "", 500);
+  check("writing: the line is quiet, the text flows with a cursor in the thread", [live(p).quiet, !!p.$("#cMsgs .msg.stream"), live(p).text], [true, true, ""]);
+  check("writing: Stop is still there", [!!p.$("#cStop"), p.$("#cStop").disabled], [true, false]);
+  phase(p, "stopping", "", 500);
+  check("stopping: the word with an ellipsis", live(p).text, p.tr("stopping") + "…");
+  p = await thread({ busy: true });
+  phase(p, "thinking", "", 11 * 60000);
+  check("a long run: the clock is warn and says so", [live(p).tone, live(p).right.includes(p.tr("long_suffix")), live(p).right.startsWith("[11m00")], ["warn", true, true]);
+  phase(p, "thinking", "", 60000);
+  check("a normal run is not warn", [live(p).tone, live(p).right.includes(p.tr("long_suffix"))], ["faint", false]);
+  p.push({ kind: "busy", busy: false }, A);
+  check("done: the line is gone", live(p).shown, false);
+  check("no script errors", p.errors, []);
+
+  p = await thread({ busy: true });
+  p.push({ kind: "chats", current: A, chats: [row(A, { state: "queued_pen" }), row(B, { title: BTITLE, state: "holding" })], pen: { holder: { id: "chat:" + B, label: BTITLE }, queue: [{ id: "chat:" + A, label: "Mine" }] }, running: 2 });
+  phase(p, "pen_wait", "", 4000, { holder: BTITLE, position: 1 });
+  const l = live(p);
+  check("pen_wait: orange, names the holder and the place", [l.text.includes(BTITLE), l.text.includes("1"), p.$("#cLead").textContent, tone(p.$("#cLead"))], [true, true, "◷", "warn"]);
+  p.click(p.$("#cTyping .gsee"));
+  check("See opens the holder's chat", [p.view(), p.last("chat-load").chat], ["thread", B]);
+
+  p = await thread({ busy: true });
+  p.push({ kind: "chats", current: A, chats: [row(A, { state: "queued_pen" })], pen: { holder: { id: "agent:designer", label: "designer" }, queue: [{ id: "chat:" + A }] }, running: 1 });
+  phase(p, "pen_wait", "", 1000, { holder: "designer", position: 1 });
+  check("a terminal holder has no See", p.$$("#cTyping .gsee").length, 0);
+  p.lastRow({ state: "holding" });
+  check("pen_held: the header says working, holds the pen", p.$("#gStatus").textContent, p.tr("hs_holding"));
+}
+
+async function reducedMotion() {
+  let p = await thread({ busy: true });
+  phase(p, "tool", "Working", 1000);
+  check("tool: the lead is the braille spinner, animated by CSS", [!!p.$("#cLead .spin"), p.$("#cLead").textContent.includes("⠇")], [true, true]);
+  p = await thread({ busy: true, open: { reduce: true } });
+  phase(p, "thinking", "", 1000);
+  check("reduced motion: no shimmer", p.$("#cStep").classList.contains("shimmer"), false);
+  p = await thread({ busy: true });
+  phase(p, "thinking", "", 1000);
+  check("not reduced: thinking shimmers", p.$("#cStep").classList.contains("shimmer"), true);
+  p = await thread({ busy: true, open: { reduce: true } });
+  phase(p, "tool", "Working", 1000);
+  check("reduced motion: the spinner is a static dot too", [txt(p.$("#cLead")), p.$$("#cLead .spin").length], ["·", 0]);
+}
+
+async function turnRecords() {
+  const steps = [{ k: "thought", text: "Reading the frames", ms: 2000 }, { k: "done", text: "Moved 3 frames", ms: 5000 }];
+  let p = await thread({ messages: [me(1, "go"), cl(2, "All moved"), turnRec(3, steps, 72000)] });
+  check("a turn record draws its steps", p.$$("#cMsgs .gstep").length, 2);
+  check("steps are between the message and the answer", [!!(p.$("#cMsgs .mrow.me").compareDocumentPosition(p.$("#cMsgs .gstep")) & 4), !!(p.$("#cMsgs .gstep").compareDocumentPosition(p.$("#cMsgs .mrow.claude")) & 4)], [true, true]);
+  check("each step has its right side from ChatsCore", [txt(p.$$("#cMsgs .gstep .gw")[0]), txt(p.$$("#cMsgs .gstep .gw")[1])], ["[2s]", "[5s]"]);
+  check("the footer shows the turn's own time", txt(p.$("#cMsgs .gfoot")), "[" + p.tr("turn") + ": 1m12]");
+  check("the record is not a message", p.$$("#cMsgs .mrow[data-mid]").length, 2);
+
+  const four = ["a", "b", "c", "d"].map((x) => ({ k: "done", text: "Step " + x, ms: 1000 }));
+  const odd = [{ k: "error", text: "Failed", ms: 0 }, { k: "stopped", text: "Stopped", ms: 0 }];
+  p = await thread({ messages: [me(1, "one"), cl(2, "r1"), turnRec(3, four, 4000), me(4, "two"), cl(5, "r2"), turnRec(6, four, 4000, "stopped")] });
+  check("an older turn with 4 steps folds into a count", [p.$$("#cMsgs .gfold").length, txt(p.$(".gfold")).includes(p.tr("steps_n", { n: 4 }))], [1, true]);
+  check("the latest turn stays open", p.$$("#cMsgs .gstep").length, 4);
+  p.click(p.$(".gfold"));
+  check("a click opens the folded steps", p.$$("#cMsgs .gstep").length, 8);
+  p.click(p.$(".gfold"));
+  check("and a second click folds them again", p.$$("#cMsgs .gstep").length, 4);
+
+  p = await thread({ messages: [me(1, "go"), turnRec(2, odd, 3000, "error")] });
+  check("error and stopped steps show their glyph and word", [p.$$("#cMsgs .gstep .gl").map(txt), p.$$("#cMsgs .gstep .gw").map(txt)], [["✕", "■"], [p.tr("step_error"), p.tr("step_stopped")]]);
+
+  p = await thread({ messages: [me(1, "go"), cl(2, "a"), turnRec(3, [], 1000), me(4, "again"), cl(5, "b"), turnRec(6, [], 3000)] });
+  check("two turns are separated by footers", p.$$("#cMsgs .gfoot").length, 2);
+  check("no script errors", p.errors, []);
+}
+
+async function doneFooter() {
+  const steps = [{ k: "done", text: "Moved 3 frames", ms: 5000 }];
+  const msgs = [me(1, "go"), cl(2, "ok"), turnRec(3, steps, 5000)];
+  let p = await thread({ messages: msgs });
+  p.lastRow({ state: "idle", undo: null });
+  check("done: a Continue chip above the composer", txt(p.$("#cChip")), p.tr("resume"));
+  check("an unknown undo shows no note", p.$("#cNote").hidden, true);
+  p.click(p.$("#cChip"));
+  check("the chip sends its text to this chat", p.last("chat-send"), { type: "chat-send", chat: A, text: p.tr("resume") });
+  p.lastRow({ undo: "mine" });
+  check("T10: this chat's own write: the undo note", [p.$("#cNote").hidden, txt(p.$("#cNote"))], [false, p.tr("undo_mine")]);
+  p.lastRow({ undo: { after: BTITLE } });
+  check("T11: a later writer is named, in orange", [txt(p.$("#cNote")), p.$("#cNote").classList.contains("warn")], [p.tr("undo_after", { who: BTITLE }), true]);
+  p.lastRow({ undo: { after: "terminal" } });
+  check("T11: a terminal is named by its word", txt(p.$("#cNote")).includes(p.tr("sub_terminal")), true);
+  p.push({ kind: "busy", busy: true }, A);
+  check("while it works there is no chip and no note", [p.$("#cChip").hidden, p.$("#cNote").hidden], [true, true]);
+  p.push({ kind: "busy", busy: false }, A);
+
+  p = await thread({ messages: [me(1, "go"), turnRec(2, [{ k: "stopped", text: "Stopped", ms: 0 }], 2000, "stopped")] });
+  check("T12: stopped keeps the chip", [p.$("#cChip").hidden, txt(p.$("#cChip"))], [false, p.tr("resume")]);
+  p = await thread({ messages: [me(1, "hello")] });
+  check("a chat with no turn has no chip", p.$("#cChip").hidden, true);
+  p.click(p.$("#gBack"));
+  check("the list has no chip or note", [p.$("#cChip").hidden, p.$("#cNote").hidden], [true, true]);
+}
+
+async function headerAndMenu() {
+  let p = await thread({});
+  check("no other chat needs the designer: no dot", p.$("#gBack").classList.contains("dot"), false);
+  p.list([row(A, { title: "Mine" }), row(B, { title: BTITLE, state: "needs_you" })]);
+  check("another chat needs you: the back button has a dot", p.$("#gBack").classList.contains("dot"), true);
+  p.list([row(A, { title: "Mine", state: "needs_you" }), row(B)]);
+  check("this chat needing you is not another chat", p.$("#gBack").classList.contains("dot"), false);
+
+  p.click(p.$("#gTitle"));
+  const inp = p.$("#gThread input.gtitle");
+  check("a click on the title edits it in place", [!!inp, inp && inp.value], [true, "Mine"]);
+  inp.value = "New name"; p.key("Escape", {}, inp);
+  check("Esc cancels, nothing is sent", [p.$$("#gThread input.gtitle").length, p.of("chat-rename").length, txt(p.$("#gTitle"))], [0, 0, "Mine"]);
+  p.click(p.$("#gTitle"));
+  const i2 = p.$("#gThread input.gtitle"); i2.value = "  New name "; p.key("Enter", {}, i2);
+  check("Enter saves the trimmed name", [p.last("chat-rename"), p.$$("#gThread input.gtitle").length], [{ type: "chat-rename", chat: A, title: "New name" }, 0]);
+  p.click(p.$("#gTitle"));
+  const i3 = p.$("#gThread input.gtitle"); i3.value = "   "; p.key("Enter", {}, i3);
+  check("an empty name is not sent", p.of("chat-rename").length, 1);
+
+  check("the meter stays hidden", p.$("#gMeter").hidden, true);
+  check("the menu is hidden at first", p.$("#gMore").hidden === false && p.$("#gMenu").hidden, true);
+  p.click(p.$("#gMore"));
+  check("More opens a small menu with Rename and Delete, no modal", [p.$("#gMenu").hidden, p.$$("#gMenu button").map(txt), p.$$("[role=dialog]:not([hidden])").length], [false, [p.tr("menu_rename"), p.tr("menu_delete")], 0]);
+  p.click(p.$('#gMenu [data-m="rename"]'));
+  check("Rename uses the title edit and closes the menu", [!!p.$("#gThread input.gtitle"), p.$("#gMenu").hidden], [true, true]);
+  p.key("Escape", {}, p.$("#gThread input.gtitle"));
+  p.click(p.$("#gMore")); p.click(p.$("#gMore"));
+  check("More again closes the menu", p.$("#gMenu").hidden, true);
+  p.click(p.$("#gMore"));
+  p.click(p.$('#gMenu [data-m="delete"]'));
+  check("Delete sends chat-delete and returns to the list", [p.last("chat-delete"), p.view()], [{ type: "chat-delete", chat: A }, "list"]);
+  check("no script errors", p.errors, []);
+}
+
+async function deletedElsewhere() {
+  let p = await thread({});
+  p.push({ kind: "chats", current: B, chats: [row(B)], pen: null, running: 0 });
+  check("an open chat that vanished from the list: back, with the toast", [p.view(), txt(p.$("#cToast")), p.$("#cToast").classList.contains("on")], ["list", p.tr("chat_gone"), true]);
+
+  p = await open({ chats: [row(B)] });
+  p.click(p.$("#gNew"));
+  p.push({ kind: "opened", chat: Z }, Z);
+  p.push({ kind: "chats", current: B, chats: [row(B)], pen: null, running: 0 });
+  check("a stale list right after opened does not bounce the new chat", p.view(), "thread");
+  p.push({ kind: "chats", current: Z, chats: [row(B), row(Z)], pen: null, running: 0 });
+  p.push({ kind: "chats", current: B, chats: [row(B)], pen: null, running: 0 });
+  check("once it appeared, its disappearance does", p.view(), "list");
+}
+
 async function outside() {
   const p = await open({ mode: "bar" });
   p.push(p.say("while closed"), B);
@@ -500,7 +680,7 @@ async function outside() {
 
 (async () => {
   for (const [name, fn] of [["startup", startup], ["navigation", navigation], ["listEvents", listEvents], ["search", search],
-                            ["explicitChat", explicitChat], ["newChat", newChat], ["sendsFromOutside", sendsFromOutside], ["firstRun", firstRun], ["doubleNew", doubleNew], ["listNormal", listNormal], ["holdingAndQueue", holdingAndQueue], ["terminalHolder", terminalHolder], ["skeleton", skeleton], ["emptyAndChips", emptyAndChips], ["findIt", findIt], ["bands", bands], ["foldEarlier", foldEarlier], ["hostileTitle", hostileTitle], ["composerDispatch", composerDispatch], ["restoreOnlyOnTheList", restoreOnlyOnTheList], ["answerKeyHandler", answerKeyHandler], ["outside", outside]]) {
+                            ["explicitChat", explicitChat], ["newChat", newChat], ["sendsFromOutside", sendsFromOutside], ["firstRun", firstRun], ["doubleNew", doubleNew], ["listNormal", listNormal], ["holdingAndQueue", holdingAndQueue], ["terminalHolder", terminalHolder], ["skeleton", skeleton], ["emptyAndChips", emptyAndChips], ["findIt", findIt], ["bands", bands], ["foldEarlier", foldEarlier], ["hostileTitle", hostileTitle], ["composerDispatch", composerDispatch], ["restoreOnlyOnTheList", restoreOnlyOnTheList], ["answerKeyHandler", answerKeyHandler], ["liveLine", liveLine], ["reducedMotion", reducedMotion], ["turnRecords", turnRecords], ["doneFooter", doneFooter], ["headerAndMenu", headerAndMenu], ["deletedElsewhere", deletedElsewhere], ["outside", outside]]) {
     console.log("\n" + name);
     try { await fn(); } catch (e) { failed++; console.log(" FAIL " + name + " threw: " + (e && e.stack || e)); }
   }

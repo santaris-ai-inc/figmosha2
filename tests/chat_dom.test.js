@@ -403,12 +403,12 @@ async function busyStreamStop() {
   await wait();
   check("busy: typing line is shown", p.$("#cTyping").hidden, false);
   truthy("busy: glow is on", p.$("#cGlow").classList.contains("on"));
-  check("busy without steps says thinking", p.$("#cStep").textContent, p.tr("thinking") + "…");
-  truthy("busy: the seconds run", new RegExp("^" + p.tr("sec", { n: "\\d+" }) + "$").test(p.$("#cTime").textContent));
+  check("busy without steps says thinking", p.$("#cStep").textContent, p.tr("thinking"));
+  truthy("busy: the clock runs", /^\[\d+s\]$/.test(p.$("#cTime").textContent));
 
   p.push({ kind: "activity", t: 1795280002, text: "Читаю сторінку" });
   await wait();
-  check("the last step is shown", p.$("#cStep").textContent, "Читаю сторінку…");
+  check("the last step is shown", p.$("#cStep").textContent, "Читаю сторінку");
 
   p.push({ kind: "delta", text: "Фрейм 1: " });
   p.push({ kind: "delta", text: "1080x1350" });
@@ -435,11 +435,11 @@ async function busyStreamStop() {
 
   p.push({ kind: "busy", busy: true });
   await wait();
-  check("next turn: stop button works again", [p.$("#cStop").disabled, p.$("#cStep").textContent], [false, p.tr("thinking") + "…"]);
+  check("next turn: stop button works again", [p.$("#cStop").disabled, p.$("#cStep").textContent], [false, p.tr("thinking")]);
   p.close();
 
   const r = await open({ busy: true, activity: [{ t: Math.floor(Date.now() / 1000) - 75, text: "Малюю" }] });
-  check("opened mid-task: shows the step and real time", [r.$("#cStep").textContent, r.$("#cTime").textContent], ["Малюю…", r.tr("min", { n: 1 })]);
+  check("opened mid-task: shows the step and real time", [r.$("#cStep").textContent, /^\[1m\d\d\]$/.test(r.$("#cTime").textContent)], ["Малюю", true]);
   r.close();
 }
 
@@ -474,7 +474,7 @@ async function errorStates() {
   s.ws().send = () => { throw new Error("closed"); };
   s.$("#cStop").click();
   check("stop that fails to send: a toast says so", s.toast(), s.tr("notStopped"));
-  check("stop that fails to send: the button works again", [s.$("#cStop").disabled, s.$("#cStep").textContent], [false, s.tr("thinking") + "…"]);
+  check("stop that fails to send: the button works again", [s.$("#cStop").disabled, s.$("#cStep").textContent], [false, s.tr("thinking")]);
   s.close();
 
   // Stop pressed, then the socket dropped before the bridge got it: still busy after reconnect.
@@ -1241,7 +1241,7 @@ async function streaming() {
   const s = p.$("#cMsgs .msg.stream");
   check("the stream is drawn with markdown", [s.querySelector("b").textContent, s.querySelector("code").textContent], ["код", "x"]);
   check("the stream sits last, as Claude's row", p.d.querySelector("#cMsgs").lastElementChild.className, "mrow claude");
-  check("stream without steps says writing", p.$("#cStep").textContent, p.tr("writing") + "…");
+  check("stream without steps: the live line goes quiet, the text flows in the thread", [p.$("#cStep").textContent, p.$("#cTyping").classList.contains("quiet")], ["", true]);
 
   // My message during the stream keeps the stream going.
   p.push({ kind: "message", message: msg(2, "me", "ще одне") });
@@ -1295,8 +1295,8 @@ async function typingState() {
   // The time counts in minutes after 60 seconds; the last of several steps is shown.
   const now = Math.floor(Date.now() / 1000);
   const r = await open({ busy: true, activity: [{ t: now - 130, text: "Крок 1" }, { t: now - 10, text: "Крок 2" }] });
-  check("time from the first step, in minutes", r.$("#cTime").textContent, r.tr("min", { n: 2 }));
-  check("the last step is shown", r.$("#cStep").textContent, "Крок 2…");
+  check("time from the first step, in minutes", /^\[2m\d\d\]$/.test(r.$("#cTime").textContent), true);
+  check("the last step is shown", r.$("#cStep").textContent, "Крок 2");
   r.close();
 }
 
