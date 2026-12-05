@@ -20,6 +20,7 @@ catch (e) {
 const HTML = fs.readFileSync(path.join(__dirname, "..", "plugin", "ui.html"), "utf8");
 const DOC = "dTest";
 const A = "c1aaaaaaa", B = "c2bbbbbbb", Z = "c3ccccccc";
+const BADCHAT = "no such chat";
 const row = (id, o = {}) => Object.assign({ id, title: "Chat " + id.slice(1, 3), updated: 1700000000, state: "idle", phase: null, undo: null }, o);
 
 let failed = 0;
@@ -558,7 +559,7 @@ async function liveLine() {
 async function reducedMotion() {
   let p = await thread({ busy: true });
   phase(p, "tool", "Working", 1000);
-  check("tool: the lead is the braille spinner, animated by CSS", [!!p.$("#cLead .spin"), p.$("#cLead").textContent.includes("⠇")], [true, true]);
+  check("tool: the lead is the braille spinner, animated by CSS", [!!p.$("#cLead .braille"), p.$("#cLead").textContent.includes("⠇")], [true, true]);
   p = await thread({ busy: true, open: { reduce: true } });
   phase(p, "thinking", "", 1000);
   check("reduced motion: no shimmer", p.$("#cStep").classList.contains("shimmer"), false);
@@ -567,7 +568,7 @@ async function reducedMotion() {
   check("not reduced: thinking shimmers", p.$("#cStep").classList.contains("shimmer"), true);
   p = await thread({ busy: true, open: { reduce: true } });
   phase(p, "tool", "Working", 1000);
-  check("reduced motion: the spinner is a static dot too", [txt(p.$("#cLead")), p.$$("#cLead .spin").length], ["·", 0]);
+  check("reduced motion: the spinner is a static dot too", [txt(p.$("#cLead")), p.$$("#cLead .braille").length], ["·", 0]);
 }
 
 async function darkMode() {
@@ -587,7 +588,7 @@ async function darkMode() {
 }
 
 async function turnRecords() {
-  const steps = [{ k: "thought", text: "Reading the frames", ms: 2000 }, { k: "done", text: "Moved 3 frames", ms: 5000 }];
+  const steps = [{ k: "thought", text: "", ms: 2000 }, { k: "done", text: "Moved 3 frames", ms: 5000 }];
   let p = await thread({ messages: [me(1, "go"), cl(2, "All moved"), turnRec(3, steps, 72000)] });
   check("a turn record draws its steps", p.$$("#cMsgs .gstep").length, 2);
   check("steps are between the message and the answer", [!!(p.$("#cMsgs .mrow.me").compareDocumentPosition(p.$("#cMsgs .gstep")) & 4), !!(p.$("#cMsgs .gstep").compareDocumentPosition(p.$("#cMsgs .mrow.claude")) & 4)], [true, true]);
@@ -596,7 +597,7 @@ async function turnRecords() {
   check("the record is not a message", p.$$("#cMsgs .mrow[data-mid]").length, 2);
 
   const four = ["a", "b", "c", "d"].map((x) => ({ k: "done", text: "Step " + x, ms: 1000 }));
-  const odd = [{ k: "error", text: "Failed", ms: 0 }, { k: "stopped", text: "Stopped", ms: 0 }];
+  const odd = [{ k: "error", text: "Failed", ms: 0 }, { k: "stopped", text: "", ms: 0 }];
   p = await thread({ messages: [me(1, "one"), cl(2, "r1"), turnRec(3, four, 4000), me(4, "two"), cl(5, "r2"), turnRec(6, four, 4000, "stopped")] });
   check("an older turn with 4 steps folds into a count", [p.$$("#cMsgs .gfold").length, txt(p.$(".gfold")).includes(p.tr("steps_n", { n: 4 }))], [1, true]);
   check("the latest turn stays open", p.$$("#cMsgs .gstep").length, 4);
@@ -607,6 +608,16 @@ async function turnRecords() {
 
   p = await thread({ messages: [me(1, "go"), turnRec(2, odd, 3000, "error")] });
   check("error and stopped steps show their glyph and word", [p.$$("#cMsgs .gstep .gl").map(txt), p.$$("#cMsgs .gstep .gw").map(txt)], [["✕", "■"], [p.tr("step_error"), p.tr("step_stopped")]]);
+  check("the stopped step says after how many steps", txt(p.$$("#cMsgs .gstep .gst")[1]), p.tr("step_stopped_n", { n: 1 }));
+
+  p = await thread({ messages: [me(1, "go"), turnRec(2, [{ k: "thought", text: "", ms: 2000 }, { k: "pen", text: "Audit autolayout", ms: 14000 }], 20000)] });
+  check("thought and pen steps from the bridge are worded", p.$$("#cMsgs .gstep .gst").map(txt), [p.tr("step_thought"), p.tr("step_pen") + " 14s · " + p.tr("step_pen_who", { who: "Audit autolayout" })]);
+
+  // A queued message is stored at once: me A, me B, reply A, turn 1, reply B, turn 2.
+  const one = [{ k: "done", text: "Did A", ms: 1000 }], two = [{ k: "done", text: "Did B", ms: 1000 }];
+  p = await thread({ messages: [me(1, "A"), me(2, "B"), cl(3, "reply A"), turnRec(4, one, 1000), cl(5, "reply B"), turnRec(6, two, 1000)] });
+  const order = [...p.$$("#cMsgs .mrow, #cMsgs .gfoot")].map((e) => e.classList.contains("steps") ? "steps:" + txt(e.querySelector(".gst")) : e.classList.contains("gfoot") ? "foot" : e.classList.contains("me") ? "me" : txt(e).includes("reply A") ? "replyA" : "replyB");
+  check("queued messages keep each turn's steps above its own reply", order.join(","), "me,me,steps:Did A,replyA,foot,steps:Did B,replyB,foot");
 
   p = await thread({ messages: [me(1, "go"), cl(2, "a"), turnRec(3, [], 1000), me(4, "again"), cl(5, "b"), turnRec(6, [], 3000)] });
   check("two turns are separated by footers", p.$$("#cMsgs .gfoot").length, 2);
@@ -632,7 +643,7 @@ async function doneFooter() {
   check("while it works there is no chip and no note", [p.$("#cChip").hidden, p.$("#cNote").hidden], [true, true]);
   p.push({ kind: "busy", busy: false }, A);
 
-  p = await thread({ messages: [me(1, "go"), turnRec(2, [{ k: "stopped", text: "Stopped", ms: 0 }], 2000, "stopped")] });
+  p = await thread({ messages: [me(1, "go"), turnRec(2, [{ k: "stopped", text: "", ms: 0 }], 2000, "stopped")] });
   check("T12: stopped keeps the chip", [p.$("#cChip").hidden, txt(p.$("#cChip"))], [false, p.tr("resume")]);
   p = await thread({ messages: [me(1, "hello")] });
   check("a chat with no turn has no chip", p.$("#cChip").hidden, true);
@@ -1314,6 +1325,130 @@ async function taskSixMinors() {
   check("a phase event that says idle ends stopping", [p.get("stopping"), p.of("chat-stop").length], [false, 1]);
 }
 
+// The final review of plan 2: what the bridge's real data and a lost connection showed.
+async function finalFixes() {
+  // One @keyframes per name: a second `spin` made the bar's busy icon slide instead of turn.
+  let p = await open();
+  const css = p.$$("style").map((e) => e.textContent).join("\n");
+  const names = [...css.matchAll(/@keyframes\s+([\w-]+)/g)].map((m) => m[1]);
+  check("no keyframes name is defined twice", names.filter((n, i) => names.indexOf(n) !== i), []);
+  const used = [...css.matchAll(/animation:\s*([\w-]+)/g)].map((m) => m[1]).filter((n) => !/^(none|inherit|initial)$/.test(n));
+  check("every animation names a defined keyframes", used.filter((n) => !names.includes(n)), []);
+
+  // Offline: the composer's text is held and sent once, to its own chat, when the bridge is back and the chat loaded.
+  const hist = () => ({ kind: "history", busy: false, activity: [], messages: [me(1, "go")] });
+  p = await thread({ messages: [me(1, "go")] });
+  p.ws().close();
+  p.type("later"); p.submit();
+  check("offline: nothing is sent, the field is empty, the toast says it is held", [p.of("chat-send").length, p.$("#cInput").value, txt(p.$("#cToast"))], [0, "", p.tr("heldOffline")]);
+  p.fire(2000); await wait(20);
+  check("reconnected: the chat reloads, and the text waits for it", [p.last("chat-load").chat, p.of("chat-send").length], [A, 0]);
+  p.push(hist(), A);
+  check("loaded: the text goes to the chat it was typed for, once", p.of("chat-send").map((m) => [m.chat, m.text]), [[A, "later"]]);
+  p.push(hist(), A);
+  check("a second history does not send it again", p.of("chat-send").length, 1);
+
+  p = await thread({ messages: [me(1, "go")] });
+  p.ws().close();
+  p.type("for A"); p.submit();
+  p.click(p.$("#gBack")); p.click(p.row(B));
+  p.fire(2000); await wait(20);
+  p.push(hist(), B);
+  check("offline then another chat: the text is kept, not sent there", p.of("chat-send").length, 0);
+  p.click(p.$("#gBack")); p.click(p.row(A));
+  p.push(hist(), A);
+  check("opening its own chat sends it there", p.of("chat-send").map((m) => [m.chat, m.text]), [[A, "for A"]]);
+
+  p = await open({ fake: true });
+  p.ws().close();
+  check("the list composer shows the offline placeholder too", p.$("#cInput").placeholder, p.tr("ph_offline"));
+  p.type("new work"); p.submit();
+  p.fire(2000); await wait(20);
+  check("from the list: a new chat is asked for after the reconnect, once", p.of("chat-new").length, 1);
+  p.push({ kind: "opened", chat: Z }, Z);
+  check("and the text goes to that chat", p.of("chat-send").map((m) => [m.chat, m.text]), [[Z, "new work"]]);
+
+  // Keys act on the chat only when it is in front: settings, the workflow screen and the context editor cover it.
+  for (const cover of ["settings-open", "wf-open", "ctxed-open"]) {
+    p = await asking();
+    p.d.documentElement.classList.add(cover);
+    p.key("1"); p.key("Escape");
+    check(cover + ": a number key and Esc send nothing", p.of("chat-send").length, 0);
+    p.d.documentElement.classList.remove(cover);
+    p.key("1");
+    check(cover + " closed: the number key answers again", p.of("chat-send").length, 1);
+  }
+  p = await thread({ busy: true, messages: [me(1, "go")] });
+  phase(p, "thinking", "", 1000);
+  p.d.documentElement.classList.add("settings-open");
+  p.key("Escape"); p.key("Escape");
+  check("Esc Esc behind settings stops nothing", p.of("chat-stop").length, 0);
+
+  // A chat that waits for the pen, opened (or reloaded) after the phase event: the bridge's history carries it.
+  const waiting = { phase: "pen_wait", text: "", since: NOW - 5000, pen: { holder: "Audit", position: 2 } };
+  const penEv = (queue) => ({ kind: "chats", current: A, chats: [row(A, { title: "Mine", state: "queued_pen", phase: "pen_wait" }), row(B, { title: "Audit", state: "holding" })], pen: { holder: { id: "chat:" + B, label: "Audit" }, queue }, running: 2 });
+  p = await thread({ busy: true, messages: [me(1, "go")] });
+  p.push(Object.assign({ kind: "history", busy: true, activity: [], messages: [me(1, "go")] }, { phase: waiting }), A);
+  check("history with a phase: the wait names the holder and the place", live(p).text, p.tr("pen_wait_line", { who: "Audit", n: 2 }));
+  p.push(penEv([{ id: "chat:" + A, label: "Mine" }]), undefined);
+  check("and the See link opens the holder", [p.$$("#cStep .gsee").length, p.$("#cStep .gsee").dataset.chat], [1, B]);
+
+  p = await thread({ busy: true, messages: [me(1, "go")] });
+  p.push(penEv([{ id: "chat:" + B, label: "Audit" }, { id: "chat:" + A, label: "Mine" }]), undefined);
+  p.push({ kind: "history", busy: true, activity: [], messages: [me(1, "go")] }, A);
+  check("history without a phase: the holder and place come from the file's pen", [live(p).text.startsWith(p.tr("pen_wait_line", { who: "Audit", n: 2 })), p.$$("#cStep .gsee").length], [true, 1]);
+
+  // A refusal names its request: only a send, or a new chat, gives text back.
+  p = await thread({ messages: [me(1, "go")] });
+  p.type("hello"); p.submit();
+  check("sent: the composer is empty", p.$("#cInput").value, "");
+  p.push({ kind: "refused", error: BADCHAT, for: "chat-seen" }, A);
+  p.push({ kind: "refused", error: BADCHAT, for: "chat-stop" }, B);
+  check("a refused seen or stop: no toast, the composer stays empty", [p.$("#cToast").classList.contains("on"), p.$("#cInput").value], [false, ""]);
+  p = await asking();
+  p.key("1");
+  p.push({ kind: "refused", error: BADCHAT, for: "chat-seen" }, A);
+  check("a refused seen does not unlock the answer", p.get("[...qSent].join()"), "5-0");
+  p.push({ kind: "refused", error: "x", for: "chat-send" }, B);
+  check("a refused send of another chat touches nothing here", [p.get("[...qSent].join()"), p.$("#cInput").value], ["5-0", ""]);
+  p.push({ kind: "refused", error: "x", for: "chat-send" }, A);
+  check("a refused send of this chat gives the answer back", p.get("[...qSent].join()"), "");
+  p = await open({ fake: true });
+  p.type("fresh"); p.submit();
+  p.push({ kind: "refused", error: "x", for: "chat-new" });
+  check("a refused chat-new gives the text back", [p.$("#cInput").value, txt(p.$("#cToast"))], ["fresh", p.tr("notSent")]);
+
+  // A save that finishes in another chat still names the chat that asked.
+  p = await thread({ messages: [{ id: 5, from: "claude", text: "ok", t: 1, remember: ["a fact"] }] });
+  p.click(p.$('#cMsgs [data-rem="mine"]'));
+  p.click(p.$("#gBack")); p.click(p.row(B));
+  p.ws().onmessage({ data: JSON.stringify({ type: "project-user", context: "", saved: true }) });
+  check("the remember answer goes to the chat that asked", p.last("chat-remember"), { type: "chat-remember", chat: A, mid: 5, i: 0, how: "mine" });
+
+  // The bar is not looking: a finished chat stays unseen until the window opens.
+  p = await open({ mode: "bar", last: A });
+  check("the bar opens its last chat without marking it seen", [p.last("chat-load").chat, p.of("chat-seen").length], [A, 0]);
+  p.pm({ type: "ui-mode", mode: "chat" }); await wait();
+  check("opening the window as a chat marks the open chat seen", p.of("chat-seen").map((m) => m.chat), [A]);
+
+  // A title edited in place survives the pushes of the bridge.
+  p = await open({ fake: true });
+  p.get(`startRowEdit("${A}")`);
+  const input = p.$(".grin");
+  typeIn(p, input, "My new name");
+  p.list([row(A, { sub: "reading", updated: 1700000100 }), row(B)]);
+  check("a list push keeps the field, its value and the focus", [p.$(".grin") === input, input.value, p.d.activeElement === input], [true, "My new name", true]);
+  p.key("Enter", {}, input);
+  check("Enter saves it", p.last("chat-rename"), { type: "chat-rename", chat: A, title: "My new name" });
+
+  // Search finds a chat opened from a thread, with no list in between.
+  p = await open({ fake: true });
+  p.click(p.row(A));
+  p.push({ kind: "history", busy: false, activity: [], messages: [me(1, "a needle here")] }, A);
+  check("the opened chat is searchable at once", p.get(`hasText("${A}", "needle")`), true);
+  check("no script errors", p.errors, []);
+}
+
 async function outside() {
   const p = await open({ mode: "bar" });
   p.push(p.say("while closed"), B);
@@ -1323,7 +1458,7 @@ async function outside() {
 
 (async () => {
   for (const [name, fn] of [["startup", startup], ["navigation", navigation], ["listEvents", listEvents], ["search", search],
-                            ["explicitChat", explicitChat], ["newChat", newChat], ["sendsFromOutside", sendsFromOutside], ["firstRun", firstRun], ["doubleNew", doubleNew], ["listNormal", listNormal], ["holdingAndQueue", holdingAndQueue], ["terminalHolder", terminalHolder], ["skeleton", skeleton], ["emptyAndChips", emptyAndChips], ["findIt", findIt], ["bands", bands], ["foldEarlier", foldEarlier], ["hostileTitle", hostileTitle], ["composerDispatch", composerDispatch], ["restoreOnlyOnTheList", restoreOnlyOnTheList], ["answerKeyHandler", answerKeyHandler], ["liveLine", liveLine], ["reducedMotion", reducedMotion], ["darkMode", darkMode], ["turnRecords", turnRecords], ["doneFooter", doneFooter], ["headerAndMenu", headerAndMenu], ["deletedElsewhere", deletedElsewhere], ["confirmDelete", confirmDelete], ["hostileThread", hostileThread], ["sharedTick", sharedTick], ["foldedMinors", foldedMinors], ["pillComposer", pillComposer], ["questionCards", questionCards], ["confirmCards", confirmCards], ["peekOfAnotherChat", peekOfAnotherChat], ["escEscAndQueued", escEscAndQueued], ["rowMenu", rowMenu], ["startingTimerNeedsASince", startingTimerNeedsASince], ["fixRound1", fixRound1], ["errorNotes", errorNotes], ["lostBridgeMidTurn", lostBridgeMidTurn], ["miniBar", miniBar], ["navBeforeBoot", navBeforeBoot], ["notifyEvents", notifyEvents], ["taskSixMinors", taskSixMinors], ["outside", outside]]) {
+                            ["explicitChat", explicitChat], ["newChat", newChat], ["sendsFromOutside", sendsFromOutside], ["firstRun", firstRun], ["doubleNew", doubleNew], ["listNormal", listNormal], ["holdingAndQueue", holdingAndQueue], ["terminalHolder", terminalHolder], ["skeleton", skeleton], ["emptyAndChips", emptyAndChips], ["findIt", findIt], ["bands", bands], ["foldEarlier", foldEarlier], ["hostileTitle", hostileTitle], ["composerDispatch", composerDispatch], ["restoreOnlyOnTheList", restoreOnlyOnTheList], ["answerKeyHandler", answerKeyHandler], ["liveLine", liveLine], ["reducedMotion", reducedMotion], ["darkMode", darkMode], ["turnRecords", turnRecords], ["doneFooter", doneFooter], ["headerAndMenu", headerAndMenu], ["deletedElsewhere", deletedElsewhere], ["confirmDelete", confirmDelete], ["hostileThread", hostileThread], ["sharedTick", sharedTick], ["foldedMinors", foldedMinors], ["pillComposer", pillComposer], ["questionCards", questionCards], ["confirmCards", confirmCards], ["peekOfAnotherChat", peekOfAnotherChat], ["escEscAndQueued", escEscAndQueued], ["rowMenu", rowMenu], ["startingTimerNeedsASince", startingTimerNeedsASince], ["fixRound1", fixRound1], ["errorNotes", errorNotes], ["lostBridgeMidTurn", lostBridgeMidTurn], ["miniBar", miniBar], ["navBeforeBoot", navBeforeBoot], ["notifyEvents", notifyEvents], ["taskSixMinors", taskSixMinors], ["finalFixes", finalFixes], ["outside", outside]]) {
     console.log("\n" + name);
     try { await fn(); } catch (e) { failed++; console.log(" FAIL " + name + " threw: " + (e && e.stack || e)); }
   }

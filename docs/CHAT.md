@@ -136,11 +136,11 @@ else 400.
 
 | route | body / query | answer |
 |---|---|---|
-| `GET /chat?doc=&chat=` | | `{ok, doc, chat, messages, busy, activity, session, commands, lang, providers, settings, models}` |
+| `GET /chat?doc=&chat=` | | `{ok, doc, chat, messages, busy, activity, phase, session, commands, lang, providers, settings, models}` (`phase` is the current phase event, null when no turn runs) |
 | `GET /chat/settings` | | `{ok, providers, settings, models}` |
 | `POST /chat/settings` | `{provider?, model?, effort?}` | the same shape; 400 with `error` on a bad value. Every tab gets a `settings` event |
 | `POST /chat/recheck` | | look for the agents again; the same shape; every tab gets a `settings` event |
-| `GET /chat/list?doc=` | | `{ok, current, chats}`, `chats` being the rows of the `chats` event (`{id, title, updated, state, phase, undo, sub, ask}`, see Live events), in the file's order |
+| `GET /chat/list?doc=` | | `{ok, current, chats}`, `chats` being the rows of the `chats` event (`{id, title, updated, state, phase, undo, sub, ask, err?}`, see Live events; `err` only on a row in `error`), in the file's order |
 | `POST /chat/new` | `{doc, title?}` | `{ok, chat, current, chats}`; the new chat becomes current |
 | `POST /chat/rename` | `{doc, chat, title}` | `{ok, current, chats}` |
 | `POST /chat/delete` | `{doc, chat}` | stops a busy chat first, removes its history and session; `{ok, current, chats}` |
@@ -275,7 +275,7 @@ The rows below are the cases and their tests.
 | Socket drops mid-turn, then reconnects | Stop gives toast Немає зв'язку з мостом; on return the chat reloads and busy follows history | `errorStates` |
 | Stop pressed, socket dropped before it arrived | after reconnect Stop can be pressed again | `errorStates` |
 | Stop cannot be sent | toast Не вийшло зупинити; Stop works again | `errorStates` |
-| Bridge down at plugin start | send and Stop: toast Немає зв'язку з мостом; text stays | `errorStates`, `sending` |
+| Bridge down at plugin start | Stop: toast Немає зв'язку з мостом. The composer's plain text is held by the plugin (toast `heldOffline`) and sent once the bridge is back and that chat is loaded; answers, buttons and photos keep their toast and stay on screen | `errorStates`, `sending` |
 | Send throws on the socket | toast Не вийшло надіслати; text stays | `errorStates` |
 | Send refused by the bridge | toast Не вийшло надіслати; text comes back | `sending` |
 | Broken data on the socket | nothing; no script error | `errorStates` |
@@ -331,7 +331,7 @@ Socket messages for chats, all with an optional `chat` (missing = the current ch
 
 | message | fields | answer |
 |---|---|---|
-| `chat-load` | `chat?, lang?` | a `history` event of that chat; it becomes the file's current chat |
+| `chat-load` | `chat?, lang?` | a `history` event of that chat (with its current `phase`: the bridge pushes a phase only when it changes, so a window that opens mid-wait would not know the holder); it becomes the file's current chat |
 | `chat-send` | `chat?, text, ...` | as `/chat/send`; an error is a `refused` event |
 | `chat-stop` | `chat?` | stops that chat's turn |
 | `chat-remember` | `chat?, mid, i, how` | marks a suggested fact |
@@ -341,7 +341,10 @@ Socket messages for chats, all with an optional `chat` (missing = the current ch
 | `chat-delete` | `chat` | `chats` event |
 | `chat-seen` | `chat` | `chats` event |
 
-A bad `chat` id is a `refused` event with the error above.
+A bad `chat` id is a `refused` event with the error above. A `refused` event carries `for`, the type of the
+request it answers (`chat-send`, `chat-seen`...), and its envelope carries the `chat` when the request had one. The
+window gives text back, and toasts, only for `chat-send` and `chat-new`; a refused `chat-seen` of a chat deleted a
+moment ago changes nothing on screen.
 
 ### `chats`
 
@@ -369,7 +372,7 @@ that order; the last four are the agent's own stage). `text` is the tool's activ
 `tool` and `pen_held`, else empty. `since` is the epoch ms when the phase code began (it does
 not move when only the text changes). `pen` is `{holder, position}` (the holder's label and the
 1-based place in line) for `pen_wait`, else null. It is pushed only when the code, the text or
-the pen line changed.
+the pen line changed; the `history` event carries the current one for a busy chat.
 
 ### The pen
 
@@ -435,7 +438,12 @@ The T states follow `phase` and the end of the turn:
 | T8, T9 | stopping, a long run | a spinner until the process ends; an orange clock and a key hint |
 | T10 | done | the step rows, the reply, the turn footer, Continue and the note `⌘Z undoes this whole turn` |
 | T11 | done, another chat edited later | the note names that chat: `⌘Z` undoes its edits first |
-| T12 | stopped | `Stopped after N steps`, Continue |
+| T12 | stopped | `Stopped after N steps` (N = the steps before it), Continue |
+
+A turn record's steps are `{k, text, ms}`. `done` and `error` carry their own words in `text`. The others
+carry none, so the plugin words them from its own table: `thought` (no text; `Thought [2s]`), `pen` (`text` is the
+label of the chat or terminal that held the pen; `Got the pen after 14s · waited for Audit`) and `stopped` (no text;
+`Stopped after N steps`).
 
 There is no Undo button: the plugin API has no undo command, only `figma.commitUndo()`, which
 closes one undo step. So the plugin says what `⌘Z` will undo, and the designer presses it in Figma.
@@ -642,7 +650,7 @@ The very first run of a USER (any file) shows the onboarding `#onboard`
 
 1. What Figmosha with Claude does: an inline SVG illustration (chat panel and
    canvas, tokens only, its own pattern id `oDots`) and three rows with Solar icons.
-2. Language: `[data-lang]` radios Українська / English.
+2. Language: `[data-lang]` radios Українська / English / Tiếng Việt.
 3. Theme: `[data-theme]` radios system / light / dark.
 4. Scale: `[data-scale]` radios 90% / 100% / 110% / 125%.
 

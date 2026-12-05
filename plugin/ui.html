@@ -252,12 +252,12 @@
   .gsee { padding:0 2px; border:0; background:transparent; color:var(--text); font:inherit; text-decoration:underline; text-underline-offset:2px; cursor:pointer; }
   .shimmer { background:linear-gradient(90deg, var(--muted) 35%, var(--text) 50%, var(--muted) 65%) 0 0 / 250% 100%; -webkit-background-clip:text; background-clip:text; color:transparent; animation:shimmer 1.6s linear infinite; }
   @keyframes shimmer { to { background-position:-150% 0; } }
-  .spin { display:inline-block; width:1ch; overflow:hidden; white-space:nowrap; vertical-align:bottom; }
-  .spin i { display:inline-block; font-style:normal; animation:spin .8s steps(10) infinite; }
-  @keyframes spin { to { transform:translateX(-10ch); } }
+  .braille { display:inline-block; width:1ch; overflow:hidden; white-space:nowrap; vertical-align:bottom; }
+  .braille i { display:inline-block; font-style:normal; animation:braille .8s steps(10) infinite; }
+  @keyframes braille { to { transform:translateX(-10ch); } }
   @keyframes cursor { 50% { opacity:0; } }
   .msgs.scrolled { -webkit-mask-image:linear-gradient(to bottom, transparent, var(--text) 40px); mask-image:linear-gradient(to bottom, transparent, var(--text) 40px); }
-  @media (prefers-reduced-motion:reduce) { .shimmer, .spin i { animation:none; } }
+  @media (prefers-reduced-motion:reduce) { .shimmer, .braille i { animation:none; } }
   .gband { flex:none; display:flex; gap:6px; padding:5px 12px; font-size:12px; color:var(--muted); background:var(--sunken); }
   .gsearch { flex:none; margin:6px 8px 0; padding:6px 10px; border:1px solid var(--line); border-radius:var(--r-md); background:var(--surface); color:var(--text); font:inherit; font-size:13px; }
   .gscroll { flex:1; overflow-y:auto; padding:6px 8px 12px; overscroll-behavior:contain; scrollbar-width:none; }
@@ -1026,12 +1026,23 @@ var ChatsCore = (function () {
   }
 
   var STEP_LEAD = { thought: ["◆", "muted"], done: ["✓", "ok"], pen: ["◆", "muted"], error: ["✕", "err"], stopped: ["■", "muted"] };
-  function stepLine(step, tr) {
-    var l = STEP_LEAD[step.k] || STEP_LEAD.done, p = splitText(step.text), right;
-    if (step.k === "error") right = tr("step_error");
-    else if (step.k === "stopped") right = tr("step_stopped");
-    else right = step.ms > 0 ? clock(step.ms) : tr("step_done");
-    return { lead: l[0], verb: p.verb, object: p.object, right: right, tone: l[1] };
+  // idx: how many steps came before this one (the stopped line says "after N steps").
+  // The bridge's `thought` and `stopped` steps carry no text, and a `pen` step's text is the holder's label.
+  function stepLine(step, tr, idx) {
+    var l = STEP_LEAD[step.k] || STEP_LEAD.done, right, verb, object;
+    var clk = step.ms > 0 ? clock(step.ms) : "";
+    if (step.k === "thought") { verb = tr("step_thought"); object = ""; right = clk || tr("step_done"); }
+    else if (step.k === "pen") {
+      verb = tr("step_pen");
+      object = (clk ? clk.slice(1, -1) : "") + (step.text ? " · " + tr("step_pen_who", { who: step.text }) : "");
+      right = tr("step_done");
+    }
+    else if (step.k === "stopped") { verb = tr("step_stopped_n", { n: idx || 0 }); object = ""; right = tr("step_stopped"); }
+    else {
+      var p = splitText(step.text); verb = p.verb; object = p.object;
+      right = step.k === "error" ? tr("step_error") : clk || tr("step_done");
+    }
+    return { lead: l[0], verb: verb, object: object, right: right, tone: l[1] };
   }
 
   var PHASE_LEAD = { pen_wait: ["◷", "warn"], pen_held: ["◆", "muted"] };
@@ -1108,7 +1119,7 @@ const I18N = {
   uk: {
     placeholderNew: "Напиши, що зробити: це відкриє новий чат", untitled: "Без назви", listNew: "Новий чат", listSearch: "Пошук чатів", listSearchPh: "Знайти чат", listBack: "До списку чатів", listMore: "Ще", listEmptyH: "Що робити з цим файлом?", listEmptyP: "Напиши нижче: відкриється новий чат", listNone: "Нічого не знайдено", grp_needs_you: "Чекають на тебе", grp_error: "Помилки", grp_working: "Працюють", grp_queued_slot: "У черзі", grp_done: "Готово", grp_earlier: "Раніше",
     t_now: "щойно", t_yesterday: "Вчора", sub_holding: "тримає перо", sub_queue: "чекає на перо · {n}-й", sub_offline: "міст не відповідає", sub_terminal: "термінал", gl_more: "… ще {n} · Дивитись усі", gl_actions: "Дії", gl_search_text: "Шукати в тексті чатів", gl_assign: "Нове завдання: “{q}”", band_off: "міст не відповідає · те, що ти пишеш, лишається", band_retry: "Спробувати ще", band_full: "{n}/3 чатів працюють · новий чат чекатиме", band_outdated: "є нова версія плагіна · запусти плагін знову", ph_starting: "Починаю", ph_tool: "Працюю у Figma", ph_pen_wait: "Чекаю на перо", ph_pen_held: "Тримаю перо",
-    step_done: "[готово]", step_error: "[помилка]", step_stopped: "[стоп]", long_suffix: "довше, ніж зазвичай",
+    step_thought: "Думав", step_pen: "Отримав перо через", step_pen_who: "чекав на {who}", step_stopped_n: "Зупинено після {n} кроків", step_done: "[готово]", step_error: "[помилка]", step_stopped: "[стоп]", long_suffix: "довше, ніж зазвичай",
     turn: "хід", steps_n: "{n} кроків", pen_wait_line: "Чекаю на перо · {who} править · {n}-й", see: "Дивитись", resume: "Продовжити", undo_mine: "⌘Z скасує весь цей хід", undo_after: "{who} змінював після цього ходу · ⌘Z спершу скасує його правки", chat_gone: "Цей чат видалено деінде", menu_rename: "Перейменувати", menu_delete: "Видалити чат", menu_delete_sure: "Точно видалити?",  title_label: "Назва чату",
     sum_chats: "{n} чатів", sum_working: "{n} працюють", sum_needs: "{n} чекають на тебе",
     mini_needs: "{n} чекають на тебе", mini_err: "{title}: помилка", mini_work: "{title} · {n} працюють", mini_done: "{n} готово", mini_ready: "готово до роботи", mini_connecting: "підключаюсь…", mini_outdated: "перезапусти плагін", mini_offline: "міст не відповідає",
@@ -1126,7 +1137,7 @@ const I18N = {
     message: "Повідомлення", send: "Надіслати", back: "Назад до чату", scale: "Масштаб інтерфейсу",
     theme: "Тема", themeSystem: "Як у Figma", themeLight: "Світла", themeDark: "Темна", lang: "Мова",
     you: "Ти", system: "Система", photo: "Фото",
-    noBridge: "Немає зв'язку з мостом", notSent: "Не вийшло надіслати", noPhoto: "Не вийшло відкрити фото",
+    noBridge: "Немає зв'язку з мостом", heldOffline: "Збережено, надішлеться після з'єднання", notSent: "Не вийшло надіслати", noPhoto: "Не вийшло відкрити фото",
     notStopped: "Не вийшло зупинити", gone: "Цього повідомлення вже немає",
     answers: "Відповіді {d} з {n}", yourAnswer: "Твоя відповідь", answerTo: "Відповідь на питання {i}",
     sendAnswer: "Надіслати відповідь",
@@ -1168,7 +1179,7 @@ const I18N = {
   en: {
     placeholderNew: "Tell Claude what to do: this opens a new chat", untitled: "Untitled", listNew: "New chat", listSearch: "Search chats", listSearchPh: "Find a chat", listBack: "Back to the chats", listMore: "More", listEmptyH: "What to do with this file?", listEmptyP: "Type below: a new chat opens", listNone: "Nothing found", grp_needs_you: "Waiting for you", grp_error: "Errors", grp_working: "Working", grp_queued_slot: "Queued", grp_done: "Done", grp_earlier: "Earlier",
     t_now: "now", t_yesterday: "Yesterday", sub_holding: "holding the pen", sub_queue: "waiting for the pen · #{n}", sub_offline: "bridge disconnected", sub_terminal: "terminal", gl_more: "… {n} more chats · See all", gl_actions: "Actions", gl_search_text: "Search inside chats", gl_assign: "New task: “{q}”", band_off: "bridge disconnected · what you type is kept", band_retry: "Retry", band_full: "{n}/3 chats running · a new chat waits its turn", band_outdated: "new plugin version · run the plugin again", ph_starting: "Starting", ph_tool: "Working in Figma", ph_pen_wait: "Waiting for the pen", ph_pen_held: "Holding the pen",
-    step_done: "[done]", step_error: "[error]", step_stopped: "[stopped]", long_suffix: "longer than usual",
+    step_thought: "Thought", step_pen: "Got the pen after", step_pen_who: "waited for {who}", step_stopped_n: "Stopped after {n} steps", step_done: "[done]", step_error: "[error]", step_stopped: "[stopped]", long_suffix: "longer than usual",
     turn: "turn", steps_n: "{n} steps", pen_wait_line: "Waiting for the pen · {who} is editing · #{n}", see: "See", resume: "Continue", undo_mine: "⌘Z undoes this whole turn", undo_after: "{who} edited after this turn · ⌘Z undoes that chat's first", chat_gone: "This chat was deleted elsewhere", menu_rename: "Rename", menu_delete: "Delete chat", menu_delete_sure: "Really delete?",  title_label: "Chat title",
     sum_chats: "{n} chats", sum_working: "{n} working", sum_needs: "{n} need you",
     mini_needs: "{n} need you", mini_err: "{title} failed", mini_work: "{title} · {n} working", mini_done: "{n} done", mini_ready: "ready", mini_connecting: "connecting…", mini_outdated: "re-run plugin", mini_offline: "bridge disconnected",
@@ -1186,7 +1197,7 @@ const I18N = {
     message: "Message", send: "Send", back: "Back to the chat", scale: "Interface scale",
     theme: "Theme", themeSystem: "Like Figma", themeLight: "Light", themeDark: "Dark", lang: "Language",
     you: "You", system: "System", photo: "Photo",
-    noBridge: "No link to the bridge", notSent: "Could not send", noPhoto: "Could not open the photo",
+    noBridge: "No link to the bridge", heldOffline: "Held, it sends when the bridge is back", notSent: "Could not send", noPhoto: "Could not open the photo",
     notStopped: "Could not stop", gone: "This message is gone",
     answers: "Answers {d} of {n}", yourAnswer: "Your answer", answerTo: "Answer to question {i}",
     sendAnswer: "Send the answer",
@@ -1228,7 +1239,7 @@ const I18N = {
   vi: {
     placeholderNew: "Nói cho Claude biết cần làm gì: sẽ mở một chat mới", untitled: "Chưa đặt tên", listNew: "Chat mới", listSearch: "Tìm chat", listSearchPh: "Tìm một chat", listBack: "Về danh sách chat", listMore: "Thêm", listEmptyH: "Làm gì với file này?", listEmptyP: "Gõ ở ô bên dưới: sẽ mở chat mới", listNone: "Không tìm thấy gì", grp_needs_you: "Đang chờ bạn", grp_error: "Lỗi", grp_working: "Đang chạy", grp_queued_slot: "Đang xếp hàng", grp_done: "Xong", grp_earlier: "Trước đó",
     t_now: "vừa xong", t_yesterday: "Hôm qua", sub_holding: "giữ bút", sub_queue: "chờ bút · thứ {n}", sub_offline: "mất kết nối", sub_terminal: "terminal", gl_more: "… {n} chat nữa · Xem tất cả", gl_actions: "Hành động", gl_search_text: "Tìm trong nội dung chat", gl_assign: "Giao việc mới: “{q}”", band_off: "mất kết nối bridge · tin bạn gõ vẫn giữ", band_retry: "Thử lại", band_full: "{n}/3 chat đang chạy · chat mới sẽ chờ lượt", band_outdated: "có bản plugin mới · chạy lại plugin", ph_starting: "Đang bắt đầu", ph_tool: "Đang làm trong Figma", ph_pen_wait: "Đang chờ bút", ph_pen_held: "Đang giữ bút",
-    step_done: "[xong]", step_error: "[lỗi]", step_stopped: "[dừng]", long_suffix: "lâu hơn thường lệ",
+    step_thought: "Đã nghĩ", step_pen: "Nhận bút sau", step_pen_who: "chờ {who}", step_stopped_n: "Đã dừng sau {n} bước", step_done: "[xong]", step_error: "[lỗi]", step_stopped: "[dừng]", long_suffix: "lâu hơn thường lệ",
     turn: "lượt", steps_n: "{n} bước", pen_wait_line: "Chờ bút · {who} đang sửa · thứ {n}", see: "Xem", resume: "Làm tiếp", undo_mine: "⌘Z hoàn tác cả lượt này", undo_after: "{who} đã sửa sau lượt này · ⌘Z sẽ hoàn tác của chat đó trước", chat_gone: "Chat này đã bị xoá ở nơi khác", menu_rename: "Đổi tên", menu_delete: "Xoá chat", menu_delete_sure: "Xoá thật?",  title_label: "Tên chat",
     sum_chats: "{n} chat", sum_working: "{n} đang làm", sum_needs: "{n} cần bạn",
     mini_needs: "{n} chat cần bạn", mini_err: "{title} lỗi", mini_work: "{title} · {n} đang làm", mini_done: "{n} chat xong", mini_ready: "sẵn sàng", mini_connecting: "đang kết nối…", mini_outdated: "chạy lại plugin", mini_offline: "mất kết nối bridge",
@@ -1246,7 +1257,7 @@ const I18N = {
     message: "Tin nhắn", send: "Gửi", back: "Quay lại cuộc trò chuyện", scale: "Tỷ lệ giao diện",
     theme: "Giao diện", themeSystem: "Theo Figma", themeLight: "Sáng", themeDark: "Tối", lang: "Ngôn ngữ",
     you: "Bạn", system: "Hệ thống", photo: "Ảnh",
-    noBridge: "Mất liên kết với bridge", notSent: "Không gửi được", noPhoto: "Không mở được ảnh",
+    noBridge: "Mất liên kết với bridge", heldOffline: "Đã giữ, sẽ gửi khi nối lại", notSent: "Không gửi được", noPhoto: "Không mở được ảnh",
     notStopped: "Không dừng được", gone: "Tin nhắn này không còn nữa",
     answers: "Đã trả lời {d} trên {n}", yourAnswer: "Câu trả lời của bạn", answerTo: "Trả lời câu hỏi {i}",
     sendAnswer: "Gửi câu trả lời",
@@ -1663,10 +1674,25 @@ function renderCtx() {
   if (on) box.querySelector("span").textContent = ctxLabel(ctxNow);
 }
 function setCtx(c) { ctxNow = validCtx(c); ctxOff = false; renderCtx(); }
-function chatSend(body, withCtx) {
-  if (!ws || ws.readyState !== WebSocket.OPEN) { toast(t("noBridge")); return false; }
+// What was typed while the bridge was away (docs/CHAT.md, Offline): {chat, body}. chat is the chat it was
+// typed for, null for a new one. It goes out when the bridge is back and that chat is loaded.
+let offlineQ = [];
+function flushOffline(id) {
+  const go = offlineQ.filter((q) => q.chat === id);
+  if (!go.length) return;
+  offlineQ = offlineQ.filter((q) => q.chat !== id);
+  go.forEach((q) => { if (id) rawSend(q.body); else startChat(q.body); lastSent = q.body; });
+}
+// hold: the composer's own plain text is kept while the bridge is away; an answer, a button or a photo
+// keeps its toast and its place on screen (the designer sends it again).
+function chatSend(body, withCtx, hold) {
+  const down = !ws || ws.readyState !== WebSocket.OPEN;
   // A slash command goes without the selection, except a workflow run, which needs it.
   if (ctxNow && !ctxOff && (withCtx || !/^\/\S/.test(body.text || ""))) body = Object.assign({}, body, { context: ctxNow });
+  if (down) {
+    if (!hold || body.answer || (body.images && body.images.length)) { toast(t("noBridge")); return false; }
+    offlineQ.push({ chat: openId || null, body }); toast(t("heldOffline")); return true;
+  }
   // No chat open (the list, the settings, the welcome): the text starts a chat of its own.
   if (!openId) return startChat(body);
   return rawSend(body);
@@ -1721,6 +1747,7 @@ function chatHello() {
   wsSend({ type: "chat-list" });      // the bridge answers with the list and the agent settings
   if (!booted) toCode({ type: "chat-last-get" });
   chatLoad();
+  flushOffline(null);
 }
 
 let toastTimer = null;
@@ -1734,11 +1761,18 @@ function toast(text) {
 function chatEvent(ev, chatId) {
   if (!ev) return;
   if (ev.kind === "refused") {
-    toast(t("notSent"));
-    // A refused answer can be tried again: only the last one sent, and only when it was this chat's.
-    if ((!chatId || chatId === openId) && qLast) { qSent.delete(qLast); qLast = null; renderChat(); renderComposer(); }
-    newSince = 0; clearTimeout(newTimer);
-    if (!restoreHeld() && lastSent && !cInput.value) { cInput.value = lastSent.text || ""; grow(cInput); }
+    // `for` names the request. Only a send, or a new chat, is a text the designer loses; a refused seen,
+    // stop or load (of a chat deleted a moment ago) changes nothing here.
+    if (ev.for === "chat-new") {
+      toast(t("notSent"));
+      newSince = 0; clearTimeout(newTimer); restoreHeld();
+    } else if (!ev.for || ev.for === "chat-send") {
+      toast(t("notSent"));
+      const mine = !chatId || chatId === openId;
+      // A refused answer can be tried again: only the last one sent, and only when it was this chat's.
+      if (mine && qLast) { qSent.delete(qLast); qLast = null; renderChat(); renderComposer(); }
+      if (mine && lastSent && !cInput.value) { cInput.value = lastSent.text || ""; grow(cInput); }
+    }
     return;
   }
   if (ev.kind === "settings" || ev.kind === "providers") {
@@ -1765,10 +1799,16 @@ function chatEvent(ev, chatId) {
     if (agentProvider() === "codex") chat = Object.assign({}, chat, { commands: was.commands });  // keep the Claude list
   }
   trackQueue(ev, was);
+  if (ev.kind === "history") { loaded[openId] = chat.messages; flushOffline(openId); }   // search finds it even when the thread was never left
   if (ev.kind === "busy" && !ev.busy && afterStop) flushAfterStop();
   if (chat.busy && !was.busy) { busySince = ev.kind === "history" && chat.activity.length ? chat.activity[0].t * 1000 : Date.now(); }
   if (!chat.busy || ev.kind === "history") stopping = false;  // fresh history: a stop may not have arrived
-  if (ev.kind === "history") { const r = chats.find((c) => c.id === openId); phaseEv = chat.busy ? { phase: (r && r.phase) || "thinking", text: "", since: busySince } : null; }
+  // The bridge's history carries the current phase (it sends a phase only when it changes). Without it the
+  // row's phase stands in; a pen wait then gets its holder and place from the file's pen (liveInfo).
+  if (ev.kind === "history") {
+    const r = chats.find((c) => c.id === openId);
+    phaseEv = !chat.busy ? null : ev.phase && ev.phase.phase ? Object.assign({ kind: "phase" }, ev.phase) : { phase: (r && r.phase) || "thinking", text: "", since: busySince };
+  }
   else if (!chat.busy) phaseEv = null;
   // A turn that ends while the designer watches it is seen.
   if (ev.kind === "busy" && !ev.busy && uiMode === "chat") wsSend({ type: "chat-seen", chat: openId });
@@ -1857,7 +1897,7 @@ function openChat(id) {
   chat = C.initialState(); stopping = false; unread = false;
   cMsgs._seen = false; cMsgs._html = "";
   wsSend({ type: "chat-load", chat: id, lang: uiLang });
-  wsSend({ type: "chat-seen", chat: id });
+  if (uiMode === "chat") wsSend({ type: "chat-seen", chat: id });   // a bar is not looking: seen waits for setMode
   toCode({ type: "chat-view", chat: id });
   render();
   renderView();
@@ -1905,7 +1945,10 @@ function answerAsk(c, n) {
   return true;
 }
 // The number keys answer: one handler for the list, the thread's question card and the peek. Not while typing.
+// Settings, the workflow screen and the context editor cover the chat: its keys must not act behind them.
+const chatCovered = () => ["settings-open", "wf-open", "ctxed-open"].some((c) => rootEl.classList.contains(c));
 function onAnswerKey(e) {
+  if (chatCovered()) return false;
   if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || e.isComposing) return false;
   const n = ["1", "2", "3", "4"].indexOf(e.key);
   if (n < 0 || uiMode !== "chat" || welcomeOn || onboardOn) return false;
@@ -2008,7 +2051,9 @@ function renderList() {
         + (fold ? `<button class="gmore gmono" type="button" data-act="more">${C.esc(t("gl_more", { n: g.items.length - EARLIER_MAX }))}</button>` : "");
     }).join("");
   }
-  if (box._html !== html) {
+  // A title being edited in place keeps its field: a push from the bridge must not rebuild it (the caret,
+  // the IME). box._html stays old, so the list catches up as soon as the edit ends.
+  if (box._html !== html && !(rowEdit && box.querySelector(".grin"))) {
     listRendering = true; box.innerHTML = html; box._html = html; listRendering = false;
     // A two-step delete in progress moves onto the fresh button; an edited title gets its field back.
     if (sureBtn && !sureBtn.isConnected && sureBtn.dataset.rm) {
@@ -2145,13 +2190,17 @@ function renderThreadFoot() {
   note.classList.toggle("warn", !!(u && u.after));
 }
 let startTimer = null;
-const SPIN = '<span class="spin"><i>⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏</i></span>';
+const SPIN = '<span class="braille"><i>⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏</i></span>';
 // What the live line shows now: the bridge's phase, or (no phase event yet) one worked out from the chat.
 function liveInfo() {
   if (view !== "thread" || !openId || (!chat.busy && !phaseEv)) return null;
   const cur = chat.activity[chat.activity.length - 1], now = Date.now();
   const ev = phaseEv ? Object.assign({}, phaseEv) : { phase: "thinking", text: "", since: busySince };
   if (typeof ev.since !== "number") ev.since = busySince;
+  if (ev.phase === "pen_wait" && !ev.pen) {
+    const at = pen && pen.queue ? pen.queue.findIndex((e) => e.id === "chat:" + openId) : -1;
+    if (at >= 0) ev.pen = { holder: pen.holder && pen.holder.label, position: at + 1 };
+  }
   if (offline()) {   // N10: the turn goes on at the bridge; this line says the window lost it
     const n = reconnectAt > 0 ? Math.max(1, Math.ceil((reconnectAt - now) / 1000)) : 0;
     return { ph: "lost", since: ev.since, lead: "✕", leadTone: "err", text: t("lost_line", { host: SERVER.replace(/^wss?:\/\//, "").replace(/\/.*$/, "") }), quiet: false, shimmer: false, hold: null, right: n ? t("lost_retry", { n }) : "", rightTone: "err" };
@@ -2561,7 +2610,7 @@ function turnFooterHtml(m) {
 }
 // The steps of a turn. From 4 steps an older turn folds into "✓ N steps" (a click opens it).
 function turnStepsHtml(m, isNewest) {
-  const steps = (m.steps || []).map((x) => stepHtml(ChatsCore.stepLine(x, t)));
+  const steps = (m.steps || []).map((x, i) => stepHtml(ChatsCore.stepLine(x, t, i)));
   if (!steps.length) return "";
   const fold = !isNewest && steps.length >= FOLD_AT, open = openTurns.has(m.id);
   const head = fold ? `<button type="button" class="gfold" data-turn="${m.id}" aria-expanded="${open}"><span class="gl tone-ok" aria-hidden="true">✓</span><span>${C.esc(t("steps_n", { n: steps.length }))}</span></button>` : "";
@@ -2571,11 +2620,15 @@ const FOLD_AT = 4, openTurns = new Set();   // openTurns: ids of folded turns th
 // The messages with each turn record drawn as its steps (before the first reply of that turn) and its footer.
 function threadHtml(last, ans) {
   const ms = chat.messages, newest = ms.filter((m) => m.from === "turn").pop(), before = {};
+  // A turn's steps sit before the first reply of that turn: the first message that is not the designer's
+  // after the previous record. A queued message is stored at once, so "me" can come before the older reply.
+  let from = 0;
   ms.forEach((m, j) => {
     if (m.from !== "turn") return;
-    let k = j;
-    while (k > 0 && ms[k - 1].from !== "me") k--;
+    let k = from;
+    while (k < j && ms[k].from === "me") k++;
     before[k] = (before[k] || "") + turnStepsHtml(m, m === newest);
+    from = j + 1;
   });
   return ms.map((m, i) => (before[i] || "") + (m.from === "turn" ? turnFooterHtml(m) : rowHtml(m, last, ans))).join("");
 }
@@ -2618,6 +2671,7 @@ function setMode(mode) {
   if (uiMode !== "chat") openSettings(false);
   if (uiMode === "chat") unread = false;
   render();
+  if (uiMode === "chat" && view === "thread" && openId) wsSend({ type: "chat-seen", chat: openId });   // now it is looked at
   if (uiMode === "chat") { cMsgs._seen = false; cMsgs._html = ""; renderView(); renderChat(); (onboardOn ? $c("onNext") : cInput).focus(); }
   if (uiMode === "chat" && pendingNav && booted) { const n = pendingNav; pendingNav = null; goTo(n); }
 }
@@ -2673,7 +2727,7 @@ function plusMenu(on) {
 const CK_ON = (id) => $c(id).classList.contains("on");
 function renderComposer() {
   const thread = view === "thread", run = thread && (chat.busy || !!phaseEv), ask = thread && !run ? openAsk() : null;
-  cInput.placeholder = t(!thread ? "placeholderNew" : offline() ? "ph_offline" : run ? "ph_more" : ask ? "ph_answer" : "placeholder");
+  cInput.placeholder = t(offline() ? "ph_offline" : !thread ? "placeholderNew" : run ? "ph_more" : ask ? "ph_answer" : "placeholder");
   $c("cHint").textContent = t(run ? "hint_busy" : ask && ask.opts.length ? "hint_ask" : "hint_idle");
   const btn = $c("cSend"), mode = run ? (stopping ? "spin" : "stop") : "send", label = t(run ? (stopping ? "stopping" : "stop") : "send");
   if (btn._mode !== mode) { btn.innerHTML = mode === "stop" ? STOP_SVG : mode === "spin" ? "" : SEND_SVG; btn._mode = mode; }
@@ -2725,7 +2779,7 @@ $c("gPeek").addEventListener("click", (e) => {
 // Esc Esc (two within 600 ms) stops a running turn; Esc alone on an open question lets Claude choose.
 let lastEsc = 0;
 document.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape" || e.repeat || e.defaultPrevented || e.isComposing || view !== "thread" || uiMode !== "chat" || welcomeOn || onboardOn) return;
+  if (e.key !== "Escape" || e.repeat || e.defaultPrevented || e.isComposing || view !== "thread" || uiMode !== "chat" || welcomeOn || onboardOn || chatCovered()) return;
   if (!$c("gMenu").hidden || titleEdit || plusOpen()) return;
   if (running_()) {
     const now = Date.now();
@@ -2851,7 +2905,7 @@ cCompose.addEventListener("submit", (e) => {
   e.preventDefault();
   const body = takeBody();
   if (!body) return;
-  if (!chatSend(body)) return;   // from the list it starts a new chat first
+  if (!chatSend(body, false, true)) return;   // from the list it starts a new chat first
   lastSent = body;
   clearComposer();
   if (welcomeOn && closeWelcome()) cInput.focus();  // the first message from the welcome screen
@@ -3092,16 +3146,16 @@ cMsgs.addEventListener("click", (e) => {
   // The card says saved only once the save went through (remWait, see project-saved and project-user).
   if (how === "proj") {
     if (!project) { toast(t("ctxNoFile")); return; }
-    remWait = { mid, i, how };
+    remWait = { mid, i, how, chat: openId };
     parent.postMessage({ pluginMessage: { type: "project-save", patch: { context: appendRemembered(project.context, line) } } }, "*");
   } else if (how === "mine") {
-    remWait = { mid, i, how };
+    remWait = { mid, i, how, chat: openId };
     try { ws.send(JSON.stringify({ type: "project-user-remember", line })); } catch (err) { remWait = null; toast(t("notSent")); }
-  } else remDone({ mid, i, how });
+  } else remDone({ mid, i, how, chat: openId });
 });
 let remWait = null;
 function remDone(r) {
-  try { ws.send(JSON.stringify({ type: "chat-remember", chat: openId, mid: r.mid, i: r.i, how: r.how })); } catch (err) { toast(t("notSent")); }
+  try { ws.send(JSON.stringify({ type: "chat-remember", chat: r.chat || openId, mid: r.mid, i: r.i, how: r.how })); } catch (err) { toast(t("notSent")); }
 }
 // A changed project waiting for this designer: a card at the end of the chat.
 function pendHtml() {

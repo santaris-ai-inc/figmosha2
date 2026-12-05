@@ -30,11 +30,10 @@
 //     - A send is never doubled: Enter then a click gives one chat-send and one
 //       welcome-done; the chat field is empty after it, the text is not in two
 //       places. A "refused" reply brings the text back into #cInput once.
-//     - Bridge offline: nothing is sent, the text stays (in the welcome field
-//       while it is open, or in #cInput when it closed), and the noBridge
-//       toast is shown where the user can see it (#cToast sits in #chat, which
-//       is display:none while the welcome is open). After the bridge comes up
-//       the same text sends once and welcome-done is posted once in total.
+//     - Bridge offline: nothing is sent, the text is held by the plugin (the field
+//       is empty) and a toast says so where the user can see it (#cToast sits in
+//       #chat, which is display:none while the welcome is open). After the bridge
+//       comes up the text goes to a new chat once, and welcome-done is posted once.
 //     - Claude busy (history busy:true, a turn from another window): a send
 //       from the welcome is not blocked, as in the chat (the bridge queues it).
 //     - The paperclip opens the file picker; a picked photo shows in the
@@ -494,20 +493,16 @@ async function offline() {
   p.key("Enter", p.field());
   await wait(60);
   check("offline: nothing is sent", p.chatSends().length, 0);
-  const open_ = shown(p, p.box());
-  const keeps = open_ ? p.field().value : p.$("#cInput").value;
-  check("offline: the text is kept (welcome field if open, else the chat field)", keeps, "Без мосту");
-  check("offline: welcome-done matches the screen (0 while open, 1 when closed)", p.done().length, open_ ? 0 : 1);
-  const tips = [...p.d.querySelectorAll("body *")].filter((e) => e.children.length === 0 && e.textContent.trim() === NB);
-  truthy("offline: the noBridge note is shown where the user sees it", tips.some((e) => shown(p, e)),
-    "found in " + tips.map((e) => "#" + (e.id || e.className) + (shown(p, e) ? "" : " (hidden)")).join(", "));
+  check("offline: the text is held by the plugin, not left in a field", [p.$("#cInput").value, (p.field() && p.field().value) || ""], ["", ""]);
+  check("offline: welcome-done once", p.done().length, 1);
+  const tips = [...p.d.querySelectorAll("body *")].filter((e) => e.children.length === 0 && e.textContent.trim() === p.w.eval("t")("heldOffline"));
+  truthy("offline: the held note is shown where the user sees it", tips.some((e) => shown(p, e)));
   check("offline: no doubled ids", dupIds(p), []);
-  // The bridge comes up: the same text sends once.
+  // The bridge comes up: the held text asks for a new chat once, and the text goes to it when it opens.
   await p.goOnline();
-  const f = shown(p, p.box()) ? p.field() : p.$("#cInput");
-  p.key("Enter", f);
-  await until(() => p.chatSends().length);
-  check("online again: the text sends once", p.chatSends().map((m) => m.text), ["Без мосту"]);
+  check("online again: a new chat is asked for once, without a second Enter", p.sent.filter((m) => m.type === "chat-new").length, 1);
+  p.bridge({ kind: "opened", chat: "c1aaaaaaa" }); await wait();
+  check("online again: the text sends once, to that chat", p.chatSends().map((m) => [m.text, m.chat]), [["Без мосту", "c1aaaaaaa"]]);
   check("online again: welcome-done once in total", p.done().length, 1);
   check("online again: the welcome is closed", shown(p, p.box()), false);
   check("online again: the chat field is empty", p.$("#cInput").value, "");

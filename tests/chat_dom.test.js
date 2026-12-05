@@ -230,8 +230,8 @@ async function sending() {
   off.type("без мосту");
   off.enter();
   check("no bridge: nothing is sent", off.chatSends().length, 0);
-  check("no bridge: a toast says so", off.toast(), off.tr("noBridge"));
-  check("no bridge: the text stays", off.input.value, "без мосту");
+  check("no bridge: a toast says it is held", off.toast(), off.tr("heldOffline"));
+  check("no bridge: the text is held, not left in the field", off.input.value, "");
   off.close();
 }
 
@@ -504,7 +504,7 @@ async function errorStates() {
   n.ws().readyState = 0;
   n.type("є хто");
   n.enter();
-  check("bridge not up yet: send gives a toast", n.toast(), n.tr("noBridge"));
+  check("bridge not up yet: send says it is held", n.toast(), n.tr("heldOffline"));
   n.$("#cStop").hidden = false;
   n.$("#cStop").click();
   check("bridge not up yet: stop gives a toast", n.toast(), n.tr("noBridge"));
@@ -1519,7 +1519,7 @@ async function toasts() {
   const p = await open();
   p.ws().readyState = 3;
   p.type("a"); p.enter();
-  check("a toast is shown", p.toast(), p.tr("noBridge"));
+  check("a toast is shown", p.toast(), p.tr("heldOffline"));
   await slow(1500);
   p.$("#cStop").hidden = false;
   p.ws().readyState = 1;

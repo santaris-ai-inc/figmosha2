@@ -164,7 +164,8 @@ async function notifyTests() {
   const n = p.calls.notified[0];
   check("the bar notifies with the text, 4 seconds and one button", [n && n.text, n && n.o.timeout, n && typeof n.o.button.text, n && typeof n.o.button.action], ["x", 4000, "string", "function"]);
   p.calls.posted.length = 0;
-  await n.o.button.action();
+  const ret = n.o.button.action();
+  check("the button action is a plain function: no Promise for Figma to wait on", ret, undefined);
   await tick();
   check("the button opens the chat window", p.calls.resize[p.calls.resize.length - 1], CHAT);
   const posted = p.calls.posted.filter((m) => m.type === "ui-mode" || m.type === "open-chat");
@@ -810,9 +811,17 @@ function chatsCoreTests() {
   check("step splits verb and object", K.stepLine({ k: "done", text: "Read naming rules", ms: 0 }, tr).verb, "Read");
   check("step object is the rest", K.stepLine({ k: "done", text: "Read naming rules", ms: 0 }, tr).object, "naming rules");
   check("done step without time says done", K.stepLine({ k: "done", text: "Read x", ms: 0 }, tr).right, tr("step_done"));
-  check("thought step without time says done", K.stepLine({ k: "thought", text: "Thought x", ms: 0 }, tr).right, tr("step_done"));
+  // The bridge's own shapes (chat.py _rec_activity / _rec_pen / _rec_finish): thought and stopped carry no text,
+  // a pen step's text is the label of the chat that held the pen.
+  const th = K.stepLine({ k: "thought", text: "", ms: 2300 }, tr);
+  check("thought step says thought, with its time", [th.verb, th.object, th.right], [tr("step_thought"), "", "[2s]"]);
+  check("thought step without time says done", K.stepLine({ k: "thought", text: "", ms: 0 }, tr).right, tr("step_done"));
+  const pw = K.stepLine({ k: "pen", text: "Audit autolayout", ms: 14000 }, tr);
+  check("pen step says the wait and the holder", [pw.verb, pw.object, pw.right], [tr("step_pen"), "14s · " + tr("step_pen_who", { who: "Audit autolayout" }), tr("step_done")]);
+  check("pen step without a holder has no holder text", K.stepLine({ k: "pen", text: "", ms: 14000 }, tr).object, "14s");
   check("error step says error", K.stepLine({ k: "error", text: "Failed x", ms: 0 }, tr).right, tr("step_error"));
-  check("stopped step says stopped", K.stepLine({ k: "stopped", text: "Stopped x", ms: 3000 }, tr).right, tr("step_stopped"));
+  const sp = K.stepLine({ k: "stopped", text: "", ms: 0 }, tr, 3);
+  check("stopped step says after how many steps", [sp.verb, sp.right], [tr("step_stopped_n", { n: 3 }), tr("step_stopped")]);
   check("step with time shows the clock", K.stepLine({ k: "done", text: "Read x", ms: 4000 }, tr).right, "[4s]");
   check("step leads and tones", ["thought", "done", "pen", "error", "stopped"].map((k) => { const s = K.stepLine({ k, text: "A b", ms: 1 }, tr); return [s.lead, s.tone]; }),
         [["◆", "muted"], ["✓", "ok"], ["◆", "muted"], ["✕", "err"], ["■", "muted"]]);
