@@ -1534,7 +1534,7 @@ async function modeMenu() {
 
 async function planGate() {
   let p = await thread({ messages: [me(1, "plan it"), plan3(2, "pending")] });
-  p.lastRow({ mode: "plan", state: "needs_you", ask: null });
+  p.lastRow({ mode: "plan", state: "needs_you", ask: null, plan: true });
   check("pending plan shows the gate with its numbered steps", [p.$(".plan-gate") != null, p.$$(".plan-gate li").map(txt)], [true, ["Rename frames", "Fix padding", "Bind colors"]]);
   check("the gate head says it waits for the designer", txt(p.$(".plan-gate")).includes(p.tr("plan_head")), true);
   check("three buttons, approve is primary", [p.$$(".plan-gate button").length, p.$(".plan-gate [data-act=approve]").classList.contains("primary")], [3, true]);
@@ -1576,12 +1576,17 @@ async function planGate() {
   check("the live line says the steps for thinking too", (p.push({ kind: "phase", phase: "thinking", text: "", since: p.now(), step: [3, 3] }, A), txt(p.$("#cStep")).includes(p.tr("hs_step", { i: 3, n: 3, verb: p.tr("thinking") }))), true);
 
   // the list and the peek
-  p = await open({ chats: [row(A, { title: "Plan one", state: "needs_you", ask: null, mode: "plan" }), row(B)] });
+  p = await open({ chats: [row(A, { title: "Plan one", state: "needs_you", ask: null, plan: true, mode: "plan" }), row(B)] });
   check("a needs_you row with no ask is a pending plan: its words, an Open action, no numbers", [txt(p.$(".gask")).includes(p.tr("sub_plan")), p.$$(".gask .gopt").length, p.$$(".gask .gopen").length], [true, 0, 1]);
   p.click(p.$(".gask .gopen"));
   check("Open opens that chat", p.last("chat-load").chat, A);
-  p = await thread({ open: { chats: [row(A, { title: "Mine" }), row(B, { title: "Other plan", state: "needs_you", ask: null })] } });
+  p = await thread({ open: { chats: [row(A, { title: "Mine" }), row(B, { title: "Other plan", state: "needs_you", ask: null, plan: true })] } });
   check("the peek of a plan row says so, with Open and no numbers", [txt(p.$("#gPeek")).includes(p.tr("sub_plan")), p.$$("#gPeek .popt").length, p.$$("#gPeek .gopen").length], [true, 0, 1]);
+  // a needs_you row with no question and no plan (an undecided fact) keeps its old look
+  p = await open({ chats: [row(A, { title: "Fact one", state: "needs_you", ask: null, plan: false, sub: "Brand blue is #123" }), row(B)] });
+  check("a fact row has no plan label and no Open card, its sub stays", [p.$(".gask"), txt(p.row(A)).includes(p.tr("sub_plan")), txt(p.row(A)).includes("Brand blue is #123")], [null, false, true]);
+  p = await thread({ open: { chats: [row(A, { title: "Mine" }), row(B, { title: "Fact", state: "needs_you", ask: null, plan: false, sub: "A fact" })] } });
+  check("and no plan in the peek", txt(p.$("#gPeek")).includes(p.tr("sub_plan")), false);
   check("no script errors", p.errors, []);
 }
 

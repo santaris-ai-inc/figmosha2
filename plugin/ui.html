@@ -2046,7 +2046,7 @@ const offline = () => state === "err" || lost;
 // The sub line of a row (mono): what it is doing, waiting for, or asking.
 function subOf(c, gl) {
   if (offline() && gl.ch === "⠇") return t("sub_offline");
-  if (c.state === "needs_you" && !c.ask) return t("sub_plan");   // a needs_you row with no question waits for a plan to be approved
+  if (c.state === "needs_you" && !c.ask && c.plan) return t("sub_plan");   // the bridge marks a row with a plan waiting for approval
   if (c.state === "holding") { const b = ChatsCore.bar(c.step && { i: c.step[0], n: c.step[1] }); return (b ? b + " " : "") + t("sub_holding"); }
   if (c.state === "queued_pen") {
     const n = ((pen && pen.queue) || []).findIndex((e) => e && e.id === "chat:" + c.id);
@@ -2058,9 +2058,10 @@ function subOf(c, gl) {
 // The first needs_you row shows its question open, with up to two numbered answers.
 const askRow = () => { const g = ChatsCore.group(chats).find((x) => x.key === "needs_you"); const c = g && g.items[0]; return c && c.ask ? c : null; };
 const askKey = (c) => `${c.id}:${c.ask.msg}:${c.ask.i}`;
-// The first needs_you row shows what it needs: its question, or (no question) a plan waiting for approval.
-const needsRow = () => { const g = ChatsCore.group(chats).find((x) => x.key === "needs_you"); return (g && g.items[0]) || null; };
+// The first needs_you row with a question or a plan waiting for approval (row.plan) shows it open.
+const needsRow = () => { const g = ChatsCore.group(chats).find((x) => x.key === "needs_you"); return (g && g.items.find((c) => c.ask || c.plan)) || null; };
 function askHtml(c) {
+  if (!c.ask && !c.plan) return "";
   if (!c.ask) return `<div class="gask"><div class="gq">${C.esc(t("sub_plan"))}</div><button class="gopen" type="button" data-open="${C.esc(c.id)}">${C.esc(t("peek_open"))}</button></div>`;
   const a = c.ask, done = answered.has(askKey(c));
   return `<div class="gask"><div class="gq">${C.esc(clip(a.q, 140))}</div><div class="gopts">`
@@ -3067,7 +3068,7 @@ function renderPeek() {
     const r = chats.find((x) => x.id === peekDone.id), n = r && r.state === "queued_pen" ? ((pen && pen.queue) || []).findIndex((e) => e && e.id === "chat:" + r.id) : -1;
     html = `<div class="gpd gmono">${C.esc(t("peek_done", { name: peekDone.name }))}${n >= 0 ? C.esc(t("peek_done_pen", { n: n + 1 })) : ""}</div>`; state = "answered";
   } else if (c) {
-    const a = c.ask, q = a ? a.q : t("sub_plan");   // no question: a plan waits for approval
+    const a = c.ask, q = a ? a.q : c.plan ? t("sub_plan") : c.sub || "";
     html = `<div class="gph"><span>${C.esc(t("peek_head", { name: clip(c.title || t("untitled"), 40) }))}</span></div>`
       + (q ? `<div class="gq">${C.esc(clip(q, 140))}</div>` : "")
       + `<div class="gopts">` + (a && Array.isArray(a.opts) ? a.opts.slice(0, 2) : []).map((o, i) => `<button class="gopt popt" type="button" data-n="${i}"><kbd>${i + 1}</kbd><span>${C.esc(clip(String(o), 40))}</span></button>`).join("")

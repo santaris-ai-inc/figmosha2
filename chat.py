@@ -2599,6 +2599,7 @@ def chats_event(doc):
                "state": state, "phase": code,
                "undo": _undo_of(doc, s, writes), "sub": sub, "ask": ask,
                "mode": chats.mode_of(e), "level": chats.level_of(e),
+               "plan": any(m.get("plan_state") == "pending" for m in msgs),
                "ctx": s.ctx if s else chats.ctx_of(e),
                "step": list(s.step) if s and s.step and code else None}
         err = _row_err(state, msgs)

@@ -3380,6 +3380,17 @@ def test_needs_you_from_a_fact_only_has_a_sub_and_no_ask(chat_env):
     assert r["sub"] == "Brand blue is #123456" and r["ask"] is None
 
 
+def test_row_plan_flag_follows_the_pending_plan(chat_env):
+    plan = {"plan": ["a", "b"]}
+    msgs = [_msg(1, "me", "go")]
+    assert _row_with("dR6", msgs + [_msg(2, "claude", "Plan", **plan, plan_state="pending")])["plan"] is True
+    assert _row_with("dR6", msgs + [_msg(2, "claude", "Plan", **plan, plan_state="approved")])["plan"] is False
+    assert _row_with("dR6", msgs + [_msg(2, "claude", "Plan", **plan, plan_state="replaced")])["plan"] is False
+    r = _row_with("dR6", msgs + [_msg(2, "claude", "Done.", remember=["Brand blue"])])
+    assert r["state"] == "needs_you" and r["plan"] is False        # a fact needs you, not a plan
+    assert _row_with("dR6", msgs + [_msg(2, "claude", "ok")])["plan"] is False
+
+
 def test_sub_of_error_and_done_rows_is_one_short_line(chat_env):
     r = _row_with("dR5", [_msg(1, "me", "go"), _msg(2, "system", "Server is down\nretry later", error=True)])
     assert r["state"] == "error" and r["sub"] == "Server is down" and r["ask"] is None
