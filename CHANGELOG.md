@@ -51,6 +51,13 @@ code it started with, so new helpers won't exist until you do. If
 - **One undo step per turn.** After a turn that held the pen the bridge sends `commit-undo`,
   and the plugin calls `figma.commitUndo()`, so one Cmd+Z takes back one turn.
 
+### Fixed
+
+- **An approved plan stays approved.** Approving switches the chat to Edit mode (also from Ask), so an answer, "continue", a rerun or a queued message after it can write instead of getting a read-only 403.
+- **A read-only violation no longer blames the wrong chat or drops your queue.** No violation is reported while a write exec on the same file ran in the last 5 seconds; a stop for a violation keeps the queued messages, and the turn's record counts the same layers as the note, so you can select them before pressing ⌘Z.
+- **The bridge no longer keeps every finished exec in memory** (the recent-exec list is pruned after each exec).
+- **English layer counts** read "1 layer" and "N layers"; a chat with a plan waiting for approval is always marked as needing you; the changes card shows a rename with an unknown old name as one line; "Allow editing" shows only on the newest read-only note.
+
 ### Changed
 
 - **Chat UI v4.** The plugin chat has the v4 look: two screens (the list and the thread), a pill

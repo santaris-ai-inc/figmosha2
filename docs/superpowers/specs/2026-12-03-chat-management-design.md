@@ -267,7 +267,7 @@ Từ trên xuống:
 
 Một dòng agent gồm ký hiệu mono, tên (một dòng, cắt …), dòng phụ mono và thời gian bên phải
 (`now`, `3m`, `10:24`, `Hôm qua`). Di chuột hiện ⋯: Đổi tên, Đổi chế độ, Xoá.
-Quyết định khi làm: Xoá phải bấm hai lần (nút đổi thành "Xoá thật?" ngay tại chỗ, không có hộp thoại); Đổi chế độ chưa có vì chế độ chưa làm.
+Quyết định khi làm: Xoá phải bấm hai lần (nút đổi thành "Xoá thật?" ngay tại chỗ, không có hộp thoại); Đổi chế độ đã có: menu ⋯ chọn Sửa, Kế hoạch hoặc Hỏi.
 
 Chat cần bạn đứng đầu tiên và mở sẵn câu hỏi, kèm hai phương án đánh số. Bấm 1/2 để trả lời ngay,
 Enter để mở chat.
@@ -309,7 +309,7 @@ Enter để mở chat.
     "Góp ý cho kế hoạch…", "Gõ trước, gửi khi nối lại…", "Hạn mức mở lại lúc 14:00…".
   - Nút gửi thành ■ Dừng khi đang chạy, thành vòng quay khi đang dừng.
 - **Dòng gợi ý phím** (mono) dưới ô nhập, đổi theo pha:
-  - rảnh: "Enter gửi" (khi nào có ⇧Tab đổi chế độ và @ layer thì mới thêm vào dòng này; hiện chưa có hai thứ đó);
+  - rảnh: "Enter gửi" (khi rảnh trong một chat, dòng thêm "⇧Tab đổi chế độ" vì ⇧Tab đã có; @ layer thì hiện chưa có nên chưa thêm);
   - đang chạy: "Enter xếp tin · Esc Esc dừng";
   - đang hỏi: "1–4 chọn · Enter gửi · Esc bỏ qua".
 - **Nhắn thêm khi đang chạy**: Enter xếp tin, không ngắt lượt. Tin xếp hiện trên ô nhập với ↳ (bấm để
@@ -444,7 +444,6 @@ Hướng giao diện:
 - Thay đổi gắn với exec qua `rids` trong cửa sổ 1 s, trên đồng hồ của sandbox plugin.
 
 Còn mở:
-
 
 - Tên chat tự đặt: lấy 5–6 chữ đầu của tin đầu, hay để agent đặt.
 - Có giữ lệnh `/clear` (làm thành "chat mới") hay bỏ.

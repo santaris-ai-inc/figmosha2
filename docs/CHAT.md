@@ -146,7 +146,7 @@ else 400.
 | `POST /chat/delete` | `{doc, chat}` | stops a busy chat first, removes its history and session; `{ok, current, chats}` |
 | `POST /chat/seen` | `{doc, chat}` | sets `seen_at`; `{ok, current, chats}` |
 | `POST /chat/mode` | `{doc, chat, mode?, level?}` | `{ok, current, chats}`; 400 on a bad `mode` (`edit`, `plan`, `ask`) or `level` (`null`, `fast`, `deep`). See Modes |
-| `POST /chat/plan` | `{doc, chat, msg, action}` | `action` is `approve` or `redo`; `{ok, id, chats}`; 400 on a bad request, 409 `plan is not pending`. See Plans |
+| `POST /chat/plan` | `{doc, chat, msg, action}` | `action` is `approve` or `redo`; `{ok, id, current, chats}`; 400 on a bad request, 409 `plan is not pending`. See Plans |
 | `POST /chat/send` | `{doc, chat?, text, images?, quote?, answer?, lang?, context?}` | `{ok, id}`; 400 if no text and no image |
 | `POST /chat/stop` | `{doc, chat?}` | `{ok}`; harmless when idle |
 | `GET /chat/uploads/<file>` | | the saved image; no path escape |
@@ -353,7 +353,7 @@ moment ago changes nothing on screen.
 
 ### `chats`
 
-`chats` is `[{id, title, updated, state, phase, undo}]` in the file's order. `current` is the
+`chats` is `[{id, title, updated, state, phase, undo, sub, ask, mode, level, plan, ctx, step, err?}]` in the file's order (`err` only on a row in `error`; the fields are described below and in Modes, plans, changes and context use). `current` is the
 current chat id. `pen` is the file's pen without its write log: `{holder, queue}`, with
 `holder` = `{id, label}` or null and `queue` = `[{id, label}]`. `running` is how many chats have
 a turn on that is not waiting for a run slot. (`GET /chat/list` returns the same rows.)
@@ -361,8 +361,8 @@ a turn on that is not waiting for a run slot. (`GET /chat/list` returns the same
 `state` is one code per chat. A busy chat takes the first of: `holding` (it holds the pen),
 `queued_pen` (it waits for the pen), `queued_slot` (it waits for a run slot; at most
 `MAX_RUNNING` = 3 turns run at once in a file), `running`. An idle chat takes the first of:
-`needs_you` (the last agent message has a question or an undecided fact to remember, and you
-have not written since), `error` (the last message is an error), `done_unseen` (a turn finished
+`needs_you` (the last agent message has a question or an undecided fact to remember, or any agent
+message since you wrote has a plan waiting for approval, and you have not written since), `error` (the last message is an error), `done_unseen` (a turn finished
 after `seen_at`, not stopped, not failed), `stopped`, `idle`.
 
 `undo` is `"mine"` when the chat's last turn wrote and nobody wrote after it, `{after: label}`
@@ -430,8 +430,10 @@ and bullets are dropped). The message is stored with `plan: [str]` and `plan_sta
 
 `chat-plan {chat, msg, action}` (or `POST /chat/plan`) with `action` `approve` or `redo` acts on the
 chat's newest pending plan. A `msg` that is not that plan, or a busy chat, is a 409 `plan is not
-pending`. An approval stores a `me` message with `plan_of` and starts the one turn that may write; that
-turn's record gets a `plan` step. A plan block outside an unapproved Plan turn is hidden and makes no gate.
+pending`. An approval switches the chat to Edit mode (stored, as `POST /chat/mode` does, before the turn
+starts, so approving also works from Ask), stores a `me` message with `plan_of` and starts the turn that
+executes the plan; that turn's record gets a `plan` step. From then on the chat is a plain Edit chat:
+later turns (an answer, "continue", a rerun, a queued message) may write. A plan block outside an unapproved Plan turn is hidden and makes no gate.
 
 The agent is asked to write `▸ i/N` before each step of an approved plan. The line is removed from the
 text, and the step shows as `step: [i, N]` in the `phase` event, in `history`'s phase and in the row's
@@ -441,7 +443,8 @@ text, and the step shows as `step: [i, N]` in the `phase` event, in `history`'s 
 
 The plugin listens to `nodechange` on the open page only. Each change carries a kind (`create`,
 `delete`, `rename`, `edit`), the node id and the old and new name; names come from a cache of up to
-20 000 nodes (rebuilt when an exec carries `snap`, and when the page changes). The plugin sends the
+20 000 nodes (rebuilt when an exec carries `snap`, and cleared when the page changes, so a rename
+there can arrive with `from: null`; the changes card shows it as the new name alone). The plugin sends the
 bridge `{type: "changes", rids, items, n}`. `rids` are the execs running now or ended within 1 s, on
 the sandbox clock, and `n` is the true count (`items` is cut down).
 
@@ -450,8 +453,12 @@ record then carries `changes: {n, items, page_only: true}` (at most 50 items; `p
 other pages are not watched) and an `edit` step. A chat's first write of each hold of the pen
 asks for `snap`.
 
-A change whose rids hold only reads of a chat that may not write is a violation: that turn is stopped
-and the chat gets a `read_only_wrote` system message. Other plugin and bridge messages:
+A change whose rids hold only reads of a chat that may not write is a violation, unless a write exec
+(not `--parallel`) on the same file is running or ended within the last 5 seconds: then the change may
+be its own and nobody is blamed (the designer's own edits inside that window are still misattributed).
+A violation stops that turn like Esc, but the designer's queued messages stay and run next. The chat gets
+a `read_only_wrote` system message, and the turn's record carries the same changes (`changes.n` is the
+message's `n`, with an `edit` step), so they can be selected before ⌘Z. Other plugin and bridge messages:
 `{type: "select", ids}` selects those nodes on the canvas (the plugin answers `{type: "selected", n}`).
 
 ### Context use
