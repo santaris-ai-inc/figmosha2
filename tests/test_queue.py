@@ -811,3 +811,36 @@ def test_ask_to_edit_mid_turn_still_refuses_until_the_next_turn(real_chat):
             assert p.seen_codes == ["three"]
         await c.close()
     run(go())
+
+
+# ─── changes: the plugin rebuilds its name cache once per hold of the pen ────
+def snaps(p):
+    return [m.get("snap") is True for m in p.received if m.get("type") == "exec"]
+
+
+def test_first_write_after_the_pen_sends_snap():
+    async def go():
+        c = await make_client()
+        async with GatedPlugin(c) as p:
+            await hello(p, "A", "doc-a")
+            for i in range(2):
+                job = asyncio.create_task(post(c, code=f"c{i}", agent=CHAT1))
+                await until(lambda: len(p.held) == 1, what="exec")
+                await p.release()
+                assert (await job).status == 200
+            assert snaps(p) == [True, False]                  # the second exec of the same hold: no snap
+            pen_of("doc-a").release(CHAT1)                    # the turn ended; the next hold starts over
+            job = asyncio.create_task(post(c, code="c2", agent=CHAT1))
+            await until(lambda: len(p.held) == 1, what="exec")
+            await p.release()
+            await job
+            assert snaps(p) == [True, False, True]
+            pen_of("doc-a").release(CHAT1)
+            for kw in ({"agent": "terminal-x"}, {"agent": CHAT2, "parallel": True}):
+                job = asyncio.create_task(post(c, code="t", **kw))
+                await until(lambda: len(p.held) == 1, what="exec")
+                await p.release()
+                await job
+            assert snaps(p)[3:] == [False, False]             # a terminal and a read never ask for it
+        await c.close()
+    run(go())

@@ -250,6 +250,9 @@ TEXTS = {
         "quoted": "[Цитата з чату]\n{q}\n\n",
         "plan_go": "Затверджую план. Виконуй за планом.",
         "plan_redo": "Напиши інший план.",
+        "layers_one": "{n} шар", "layers_few": "{n} шари", "layers_many": "{n} шарів",
+        "mode_ask": "Питання", "mode_plan": "План",
+        "read_only_wrote": "Цей чат у режимі «{mode}» і мав лише читати, але змінив шарів: {n}. Я його зупинив.",
     },
     "en": {
         "reply": "Reply in English.",
@@ -283,6 +286,9 @@ TEXTS = {
         "quoted": "[Quote from the chat]\n{q}\n\n",
         "plan_go": "Plan approved. Follow the plan.",
         "plan_redo": "Write a different plan.",
+        "layers_one": "{n} layer", "layers_few": "{n} layers", "layers_many": "{n} layers",
+        "mode_ask": "Ask", "mode_plan": "Plan",
+        "read_only_wrote": "This chat is in {mode} mode and may only read, but it changed {n} layers. I stopped it.",
     },
     "vi": {
         "reply": "Reply in Vietnamese.",
@@ -316,6 +322,9 @@ TEXTS = {
         "quoted": "[Trích từ chat]\n{q}\n\n",
         "plan_go": "Duyệt kế hoạch. Làm theo kế hoạch.",
         "plan_redo": "Viết lại kế hoạch khác.",
+        "layers_one": "{n} layer", "layers_few": "{n} layer", "layers_many": "{n} layer",
+        "mode_ask": "Hỏi", "mode_plan": "Kế hoạch",
+        "read_only_wrote": "Cuộc trò chuyện này ở chế độ {mode} và chỉ được đọc, nhưng đã đổi {n} layer. Mình đã dừng nó.",
     },
 }
 
@@ -338,6 +347,41 @@ def plan_done(lang, n):
 def tr(lang, key, **kw):
     """A bridge text in the chat language (uk when unknown)."""
     return TEXTS.get(lang, TEXTS["uk"])[key].format(**kw)
+
+
+def _layers(lang, n):
+    one = n % 10 == 1 and n % 100 != 11
+    few = 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14
+    return tr(lang, "layers_one" if one else "layers_few" if few else "layers_many", n=n)
+
+
+def edit_summary(lang, items, n):
+    """The `edit` step's text: the name prefixes (the part before the last "/") the changes share, when
+    they are at most two and every change has one, else "N layers". A capped list proves nothing: N layers."""
+    prefixes = []
+    for it in items:
+        name = (it.get("from") if it.get("kind") == "delete" else it.get("to")) or ""
+        if "/" not in name:
+            return _layers(lang, n)
+        pre = name.rsplit("/", 1)[0]
+        if pre not in prefixes:
+            prefixes.append(pre)
+    if not items or len(items) < n or len(prefixes) > 2:
+        return _layers(lang, n)
+    return " · ".join(p + "/*" for p in prefixes)
+
+
+def _clean_item(it):
+    """One change from the plugin, as stored: known fields only, short strings."""
+    if not isinstance(it, dict) or it.get("kind") not in CHANGE_KINDS or not isinstance(it.get("id"), str):
+        return None
+    out = {"id": it["id"][:40], "kind": it["kind"]}
+    for k in ("from", "to"):
+        v = it.get(k)
+        out[k] = v[:120] if isinstance(v, str) else None
+    if it["kind"] == "edit" and isinstance(it.get("props"), list):
+        out["props"] = [str(x)[:40] for x in it["props"][:20]]
+    return out
 
 
 def reset():
@@ -469,6 +513,8 @@ GENERIC_ERROR_EN = "Claude Code returned an error."
 GENERIC_ERROR_VI = "Claude Code trả về lỗi."
 LOST_SESSION = "No conversation found"
 TURN_STEPS = 40         # steps a turn record keeps
+CHANGE_ITEMS = 50       # changes a turn record lists; its count `n` goes on past this
+CHANGE_KINDS = ("rename", "create", "delete", "edit")
 
 
 def error_text(kind, raw, lang="uk"):
@@ -1067,6 +1113,8 @@ class Session:
         self.step = None            # [i, N]: the approved plan's step the agent last said it started
         self.step_tail = ""         # a held back partial streamed line that may be a step marker
         self.turn_t0 = 0.0          # epoch s the last turn began: pen writes since then are its own
+        self.changes = None         # the running turn's changes {n, items}; None between turns
+        self.violated = False       # a read-only chat that wrote was already reported in this turn
         h = _read_json(self._history_file(), {})
         h = h if isinstance(h, dict) else {}
         msgs = h.get("messages") if isinstance(h.get("messages"), list) else []
@@ -1255,6 +1303,18 @@ class Session:
     def _rec_start(self):
         self.rec = {"t0": int(time.time() * 1000), "steps": [], "open": None, "tools": False,
                     "pen_at": None, "pen_who": None}
+        self.changes, self.violated = {"n": 0, "items": []}, False
+
+    def add_changes(self, items, n):
+        """Changes the bridge credited to this turn's exec. `n` is the true count, the list is capped."""
+        c = self.changes
+        if self.rec is None or c is None:
+            return
+        c["n"] += n
+        for it in items:
+            if len(c["items"]) >= CHANGE_ITEMS:
+                break
+            c["items"].append(it)
 
     def _rec_add(self, step):
         r = self.rec
@@ -1310,10 +1370,17 @@ class Session:
         end = "stopped" if self.stopping else "error" if error else "done"
         last = ({"k": "stopped", "text": "", "ms": 0} if end == "stopped"
                 else {"k": "error", "text": error.splitlines()[0], "ms": 0} if end == "error" else None)
+        ch, self.changes = self.changes or {"n": 0, "items": []}, None
+        tail = []
+        if ch["n"]:
+            tail.append({"k": "edit", "text": edit_summary(self.lang, ch["items"], ch["n"]), "n": ch["n"]})
         if last is not None:
-            del r["steps"][TURN_STEPS - 1:]     # the terminal step always fits: an earlier one makes room
-            r["steps"].append(last)
-        return {"steps": r["steps"], "ms": max(0, now - r["t0"]), "end": end}
+            tail.append(last)
+        if tail:     # the edit step and the terminal step always fit: earlier steps make room
+            del r["steps"][TURN_STEPS - len(tail):]
+            r["steps"].extend(tail)
+        return {"steps": r["steps"], "ms": max(0, now - r["t0"]), "end": end,
+                "changes": {"n": ch["n"], "items": ch["items"], "page_only": True}}
 
     async def set_stage(self, stage, text=""):
         """The agent's own events: first sign of life, a tool call, writing the reply."""
@@ -2564,6 +2631,37 @@ def can_write(agent):
     if mode == "ask" or (mode == "plan" and not s.plan_ok):
         return False, mode
     return True, None
+
+
+def _session_of(agent):
+    own = doc_of_agent(agent) if agent else None
+    return SESSIONS.get((own, agent.split(":", 1)[1])) if own else None
+
+
+def on_changes(doc, agent, items, n=None):
+    """Changes the plugin saw that this chat's exec made: counted in its running turn (none running: dropped).
+    `doc` is the chat's own file. `n` is the true count when `items` was capped by the plugin."""
+    s = SESSIONS.get((doc, agent.split(":", 1)[1])) if agent and ":" in agent else None
+    if s is None:
+        return
+    clean = [c for c in map(_clean_item, items) if c]
+    s.add_changes(clean, max(n or 0, len(clean)))
+
+
+async def violation(doc, cid, n):
+    """A chat that may only read (Ask, or Plan before approval) wrote anyway: tell the designer at once
+    and stop the turn the way Stop does, so the pen goes back. Once per turn; not when no turn runs."""
+    s = SESSIONS.get((doc, cid))
+    if s is None or s.rec is None or s.violated or s.stopping:
+        return
+    mode = s.turn_mode
+    if not (mode == "ask" or (mode == "plan" and not s.plan_ok)):
+        return
+    s.violated = True
+    await s.add("system", s.t("read_only_wrote", n=n, mode=s.t("mode_" + mode)),
+                kind="read_only_wrote", n=n, mode=mode)
+    await _send_chats(doc)         # at once, not with the next coalesced list
+    await s.stop()
 
 
 def turn_on(doc, cid):

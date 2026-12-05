@@ -3721,3 +3721,211 @@ def test_plan_ok_resets_after_a_stop_or_an_error(chat_env, monkeypatch, how):
             assert seen == [True] and chat.SESSIONS[("dP16", cid)].plan_ok is False
             assert chat.can_write("chat:" + cid) == (False, "plan")
     run(go())
+
+
+# ─── a turn's changes, and a read-only chat that writes ───────────────────
+
+def exec_rids(t):
+    return [m["id"] for m in t.raw if m.get("type") == "exec"]
+
+
+async def tab_changes(t, rids, items=None, n=None):
+    """The plugin reports changes (items default to three renames under Settings/Row)."""
+    items = items if items is not None else [
+        {"id": f"1:{i}", "kind": "rename", "from": f"Frame {i}", "to": f"Settings/Row/Item {i}"} for i in range(3)]
+    m = {"type": "changes", "rids": rids, "items": items}
+    if n is not None:
+        m["n"] = n
+    await t.ws.send_str(json.dumps(m))
+    await asyncio.sleep(0.05)
+
+
+async def held_turn(c, t, chat_env, monkeypatch, doc, word="EXECHOLD: 1", mode=None):
+    """A chat whose turn has run one exec and is held; returns (chat id, the exec's rid)."""
+    point_fake_at(c, monkeypatch)
+    cid = await new_chat(c, doc)
+    if mode:
+        await post(c, "/chat/mode", doc=doc, chat=cid, mode=mode)
+    await post(c, "/chat/send", doc=doc, chat=cid, text=word)
+    await until(lambda: exec_rids(t), what="the chat's exec reached the plugin")
+    await until(lambda: states(t).get(cid) in ("holding", "running"), what="held")
+    return cid, exec_rids(t)[-1]
+
+
+async def turn_record(c, doc, cid):
+    await chat_idle(c, doc, cid, 1)
+    r = await c.get("/chat", params={"doc": doc, "chat": cid}, headers=PLUGIN)
+    return [m for m in (await r.json())["messages"] if m["from"] == "turn"][-1]
+
+
+def test_turn_record_counts_the_changes(chat_env, monkeypatch):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "docC01", answer=True) as t:
+                try:
+                    cid, rid = await held_turn(c, t, chat_env, monkeypatch, "docC01")
+                    await tab_changes(t, [rid])
+                    await tab_changes(t, [])                          # the designer's own edit
+                    await tab_changes(t, [rid, "unknown-rid"], items=[
+                        {"id": "2:1", "kind": "create", "from": None, "to": "Section/Card"}])
+                    release(chat_env)
+                    m = await turn_record(c, "docC01", cid)
+                    assert m["changes"]["n"] == 4 and len(m["changes"]["items"]) == 4
+                    assert m["changes"]["page_only"] is True
+                    edit = [s for s in m["steps"] if s["k"] == "edit"]
+                    assert len(edit) == 1 and edit[0]["n"] == 4
+                    assert edit[0]["text"] == "Settings/Row/* · Section/*"
+                    assert m["steps"][-1]["k"] != "edit" or m["end"] == "done"
+                finally:
+                    release(chat_env)
+    run_for(go())
+
+
+def test_changes_from_the_designer_are_ignored(chat_env, monkeypatch):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "docC02", answer=True) as t:
+                try:
+                    cid, rid = await held_turn(c, t, chat_env, monkeypatch, "docC02")
+                    await tab_changes(t, [])
+                    release(chat_env)
+                    m = await turn_record(c, "docC02", cid)
+                    assert m["changes"] == {"n": 0, "items": [], "page_only": True}
+                    assert not [s for s in m["steps"] if s["k"] == "edit"]
+                finally:
+                    release(chat_env)
+    run_for(go())
+
+
+def test_count_keeps_going_past_the_items_cap(chat_env, monkeypatch):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "docC03", answer=True) as t:
+                try:
+                    cid, rid = await held_turn(c, t, chat_env, monkeypatch, "docC03")
+                    many = [{"id": f"3:{i}", "kind": "edit", "from": "A", "to": "A", "props": ["fills"]} for i in range(60)]
+                    await tab_changes(t, [rid], items=many)
+                    await tab_changes(t, [rid], items=many[:5], n=1000)        # the plugin capped this one itself
+                    release(chat_env)
+                    m = await turn_record(c, "docC03", cid)
+                    assert m["changes"]["n"] == 1060 and len(m["changes"]["items"]) == chat.CHANGE_ITEMS
+                    assert [s for s in m["steps"] if s["k"] == "edit"][0]["text"] == chat.tr("uk", "layers_many", n=1060)
+                finally:
+                    release(chat_env)
+    run_for(go())
+
+
+def test_changes_after_the_turn_are_dropped(chat_env, monkeypatch):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "docC04", answer=True) as t:
+                try:
+                    cid, rid = await held_turn(c, t, chat_env, monkeypatch, "docC04")
+                    release(chat_env)
+                    await turn_record(c, "docC04", cid)
+                    await tab_changes(t, [rid])
+                    assert cur("docC04").changes is None
+                finally:
+                    release(chat_env)
+    run_for(go())
+
+
+async def ask_turn(c, t, chat_env, monkeypatch, doc, mode="ask"):
+    return await held_turn(c, t, chat_env, monkeypatch, doc, word="PEXECHOLD: 1", mode=mode)
+
+
+def test_ask_chat_that_writes_is_stopped(chat_env, monkeypatch):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "docC05", answer=True) as t:
+                try:
+                    cid, rid = await ask_turn(c, t, chat_env, monkeypatch, "docC05")
+                    await tab_changes(t, [rid])
+                    await tab_changes(t, [rid])                       # a second burst: no second report
+                    await until(lambda: not cur("docC05").busy, what="the turn was stopped")
+                    h = await history(c, "docC05", turns=True)
+                    sys_ = [m for m in h["messages"] if m["from"] == "system"]
+                    assert [(m["kind"], m["n"], m["mode"]) for m in sys_] == [("read_only_wrote", 3, "ask")]
+                    assert sys_[0]["text"] == chat.tr("uk", "read_only_wrote", n=3, mode=chat.tr("uk", "mode_ask"))
+                    assert h["messages"][-1]["end"] == "stopped"
+                    assert bridge.pen.get("doc:docC05").state()["holder"] is None
+                    assert any(e["kind"] == "message" and e["message"].get("kind") == "read_only_wrote" for e in t.events)
+                finally:
+                    release(chat_env)
+    run_for(go())
+
+
+def test_unapproved_plan_chat_that_writes_is_stopped(chat_env, monkeypatch):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "docC06", answer=True) as t:
+                try:
+                    cid, rid = await ask_turn(c, t, chat_env, monkeypatch, "docC06", mode="plan")
+                    await tab_changes(t, [rid])
+                    await until(lambda: not cur("docC06").busy, what="the turn was stopped")
+                    sys_ = [m for m in (await history(c, "docC06"))["messages"] if m["from"] == "system"]
+                    assert [(m["kind"], m["mode"]) for m in sys_] == [("read_only_wrote", "plan")]
+                finally:
+                    release(chat_env)
+    run_for(go())
+
+
+def test_no_violation_without_an_ask_exec(chat_env, monkeypatch):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "docC07", answer=True) as t:
+                try:
+                    cid, rid = await ask_turn(c, t, chat_env, monkeypatch, "docC07")
+                    await tab_changes(t, [])                          # the designer edits while an Ask chat reads
+                    await tab_changes(t, ["no-such-exec"])
+                    assert cur("docC07").busy
+                    release(chat_env)
+                    h = await history(c, "docC07")
+                    await chat_idle(c, "docC07", cid, 1)
+                    assert not [m for m in (await history(c, "docC07"))["messages"] if m["from"] == "system"]
+                finally:
+                    release(chat_env)
+    run_for(go())
+
+
+def test_edit_chat_reading_in_parallel_is_not_a_violation(chat_env, monkeypatch):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "docC08", answer=True) as t:
+                try:
+                    cid, rid = await ask_turn(c, t, chat_env, monkeypatch, "docC08", mode="edit")
+                    await tab_changes(t, [rid])
+                    assert cur("docC08").busy
+                    release(chat_env)
+                    await chat_idle(c, "docC08", cid, 1)
+                    assert not [m for m in (await history(c, "docC08"))["messages"] if m["from"] == "system"]
+                finally:
+                    release(chat_env)
+    run_for(go())
+
+
+def test_a_write_exec_in_the_burst_means_no_violation(chat_env, monkeypatch):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "docC09", answer=True) as t:
+                try:
+                    cid, rid = await ask_turn(c, t, chat_env, monkeypatch, "docC09")
+                    # another chat's write exec (a terminal's) is in the burst: the change may be its own
+                    await tab_changes(t, [rid, "w"])
+                    bridge.RECENT["w"] = {"agent": None, "parallel": False, "conn": next(iter(bridge.PLUGINS)), "t0": 0, "end": 1e18}
+                    await tab_changes(t, [rid, "w"])
+                    assert cur("docC09").busy
+                finally:
+                    release(chat_env)
+    run_for(go())
+
+
+def test_edit_summary_names_at_most_two_prefixes():
+    items = lambda *names: [{"kind": "rename", "from": "x", "to": n} for n in names]
+    s = lambda it, n=None: chat.edit_summary("uk", it, n if n is not None else len(it))
+    assert s(items("A/B/1", "A/B/2", "C/3")) == "A/B/* · C/*"
+    assert s(items("A/1", "B/2", "C/3")) == chat.tr("uk", "layers_few", n=3)
+    assert s(items("A/1", "plain")) == chat.tr("uk", "layers_few", n=2)
+    assert s([{"kind": "delete", "from": "Old/Row", "to": None}]) == "Old/*"
+    assert s(items("A/1"), 60) == chat.tr("uk", "layers_many", n=60)        # items were capped: no claim about prefixes
+    assert chat.tr("en", "layers_one", n=1) == "1 layer" and chat.tr("vi", "layers_many", n=7) == "7 layer"

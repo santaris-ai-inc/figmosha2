@@ -36,7 +36,11 @@ import pen
 import project
 
 
-PENDING: dict = {}        # rid -> {"future", "logs", "t0", "conn"}
+PENDING: dict = {}        # rid -> {"future", "logs", "t0", "conn", "agent", "parallel"}
+RECENT: dict = {}         # rid -> {"agent", "parallel", "conn", "t0", "end"}: execs that ended a moment ago,
+RECENT_KEEP = 5.0         # seconds. The plugin credits a change to an exec for 1 s after it ended.
+SNAPS: dict = {}          # (pen key, chat agent) -> (grant time, conn) of the hold whose exec got `snap`
+_BG: set = set()          # fire-and-forget tasks, kept so they are not collected half way
 PLUGINS: dict = {}        # conn_id -> {"ws", "fileKey", "name", "docSig"}
 SLOT_PROBE_TIMEOUT = 1.0  # how long an incumbent connection has to answer a ping
 LOCKS: dict = {}          # conn_id -> asyncio.Lock — one exec at a time per file
@@ -650,6 +654,12 @@ async def plugin_ws_handler(request: web.Request):
                 except Exception as e:   # must not drop the plugin socket
                     print(f"[project] {mtype} failed: {e!r}")
                 continue
+            if mtype == "changes":
+                try:
+                    await _on_changes(conn_id, m)
+                except Exception as e:   # must not drop the plugin socket
+                    print(f"[changes] failed: {e!r}")
+                continue
             if mtype == "pong":
                 # Answer to a liveness probe: this slot is defended, so a new
                 # connection for the same file will not take it over.
@@ -835,7 +845,7 @@ async def exec_handler(request: web.Request) -> web.Response:
 
     # Reads are safe to fan out; anything that mutates must take the file's lock.
     if parallel:
-        return await _dispatch(target_ws, conn_id, code, timeout, force)
+        return await _dispatch(target_ws, conn_id, code, timeout, force, agent=agent, parallel=True)
 
     key = _doc_key(conn_id)
     p = pen.get(pen_key(conn_id))
@@ -988,9 +998,18 @@ async def _run_locked(request, key, agent, target_ws, conn_id, code, timeout,
             return web.json_response({"ok": False, "error": "caller disconnected"},
                                      status=499)
         q["running"] = {"agent": agent, "since": time.time()}
+        # A chat's first write of a hold of the pen has the plugin rebuild its name cache, so a rename
+        # can say what the layer was called. Another hold, or another window, starts over.
+        grant = ((p.holder or {}).get("since"), conn_id)
+        snap = bool(agent and CHAT_AGENT.match(agent) and SNAPS.get((p.key, agent)) != grant)
+
+        def sent():
+            p.wrote(who)
+            if snap:
+                SNAPS[(p.key, agent)] = grant
         return await _dispatch(target_ws, conn_id, code, timeout, force,
-                               meta={"queued_ms": queued_ms},
-                               on_sent=lambda: p.wrote(who))
+                               meta={"queued_ms": queued_ms}, on_sent=sent,
+                               agent=agent, snap=snap)
     finally:
         q["running"] = None
         lock.release()
@@ -1040,6 +1059,46 @@ async def _acquire(lock, timeout) -> bool:
     return False
 
 
+def _exec_info(rid):
+    """An exec the plugin names in `changes`: running, or ended within RECENT_KEEP seconds."""
+    now = time.monotonic()
+    for r in [r for r, e in RECENT.items() if now - e["end"] > RECENT_KEEP]:
+        del RECENT[r]
+    return PENDING.get(rid) or RECENT.get(rid)
+
+
+async def _on_changes(conn_id, m):
+    """The plugin reports what changed on its open page, with the rids of the execs that may own it.
+    A write exec of a chat gets them (the newest one when a pen hand-off left several). A change with
+    only reads of a chat that may not write behind it is a violation: that turn is stopped."""
+    rids = [r for r in (m.get("rids") if isinstance(m.get("rids"), list) else []) if isinstance(r, str)][:50]
+    items = [i for i in (m.get("items") if isinstance(m.get("items"), list) else []) if isinstance(i, dict)]
+    n = m.get("n")
+    n = n if type(n) is int and n >= len(items) else len(items)
+    if not rids or not n:
+        return
+    known = [(r, _exec_info(r)) for r in rids]
+    writes = [e for _, e in known if e and not e.get("parallel")]
+    chats_ = sorted((e for e in writes if CHAT_AGENT.match(e.get("agent") or "")), key=lambda e: e["t0"])
+    if chats_:
+        agent = chats_[-1]["agent"]
+        own = chat.doc_of_agent(agent)
+        if own:
+            chat.on_changes(own, agent, items, n)
+    if writes or any(e is None for _, e in known):     # a write exec may own these changes, or one we do not know
+        return
+    for _, e in known:
+        agent = e.get("agent") or ""
+        if not CHAT_AGENT.match(agent):
+            continue
+        own = chat.doc_of_agent(agent)
+        if own and chat.can_write(agent)[0] is False and chat.turn_on(own, agent.split(":", 1)[1]):
+            task = asyncio.get_running_loop().create_task(chat.violation(own, agent.split(":", 1)[1], n))
+            _BG.add(task)
+            task.add_done_callback(_BG.discard)
+            return
+
+
 async def _send_abort(target_ws, rid):
     try:
         await target_ws.send_str(json.dumps({"id": rid, "type": "abort"}))
@@ -1070,7 +1129,7 @@ def _abandon(rid, conn_id, timeout, target_ws):
 
 
 async def _dispatch(target_ws, conn_id, code, timeout, force, meta=None,
-                    on_sent=None) -> web.Response:
+                    on_sent=None, agent=None, parallel=False, snap=False) -> web.Response:
     """Send one exec to a plugin and await its reply. Caller holds the lock."""
     # Per document, not per connection: a timed-out script in one tab still
     # runs in the document a caller routed through another tab would write to.
@@ -1088,7 +1147,8 @@ async def _dispatch(target_ws, conn_id, code, timeout, force, meta=None,
 
     rid = str(uuid.uuid4())
     fut: asyncio.Future = asyncio.get_running_loop().create_future()
-    PENDING[rid] = {"future": fut, "logs": [], "t0": time.time(), "conn": conn_id}
+    PENDING[rid] = {"future": fut, "logs": [], "t0": time.time(), "conn": conn_id,
+                    "agent": agent, "parallel": parallel}
 
     try:
         try:
@@ -1102,8 +1162,10 @@ async def _dispatch(target_ws, conn_id, code, timeout, force, meta=None,
             # letting the next caller in alongside it (seen on Linux, where the
             # write awaits the socket). So the send always completes, and a caller
             # cancelled here is treated like any caller that left mid-run.
-            send = asyncio.ensure_future(target_ws.send_str(json.dumps(
-                {"id": rid, "type": "exec", "code": code, "timeout": timeout})))
+            msg = {"id": rid, "type": "exec", "code": code, "timeout": timeout}
+            if snap:        # the plugin rebuilds its name cache first (see code.js, snapNames)
+                msg["snap"] = True
+            send = asyncio.ensure_future(target_ws.send_str(json.dumps(msg)))
             try:
                 await asyncio.shield(send)
             except asyncio.CancelledError:
@@ -1152,7 +1214,10 @@ async def _dispatch(target_ws, conn_id, code, timeout, force, meta=None,
     finally:
         # Always reap, including on client disconnect / task cancellation —
         # otherwise /status `pending` inflates permanently.
-        PENDING.pop(rid, None)
+        gone = PENDING.pop(rid, None)
+        if gone is not None:    # the plugin may still report its changes for a second
+            RECENT[rid] = {"agent": gone.get("agent"), "parallel": gone.get("parallel"), "conn": conn_id,
+                           "t0": gone["t0"], "end": time.monotonic()}
 
 
 def _result_text(result) -> str:

@@ -22,6 +22,7 @@ What it does is chosen by the first word of the user's text:
     EXEC: <js>          run <js> through the bridge (POST $FAKE_BRIDGE/exec as $FIGMOSHA_AGENT, the
                         way the real agent runs figmosha.py exec) as a tool call, then say the outcome
     EXECHOLD: <js>      the same, then hold the turn like `hold` (the chat keeps the pen)
+    PEXECHOLD: <js>     the same as EXECHOLD, sent with "parallel": true (a read; takes no pen)
     slow                say "starting", then wait (up to 30 s) for an interrupt
     hang                ignore everything, including interrupts, for 60 s
     crash               print "boom" to stderr and exit with code 3
@@ -190,9 +191,9 @@ def wait_for_interrupt(seconds):
     return False
 
 
-def bridge_exec(code):
+def bridge_exec(code, parallel=False):
     """POST /exec the way figmosha.py does; returns a one-line outcome."""
-    body = json.dumps({"code": code, "agent": os.environ.get("FIGMOSHA_AGENT"),
+    body = json.dumps({"code": code, "parallel": parallel, "agent": os.environ.get("FIGMOSHA_AGENT"),
                        "target": os.environ.get("FIGMOSHA_TARGET"),
                        "timeout": 5, "queue_timeout": 30}).encode()
     req = urllib.request.Request(os.environ["FAKE_BRIDGE"] + "/exec", data=body,
@@ -247,12 +248,12 @@ def turn(msg):
     elif word == "hold":
         wait_release()
         say(rest)
-    elif word in ("EXEC:", "EXECHOLD:"):
+    elif word in ("EXEC:", "EXECHOLD:", "PEXECHOLD:"):
         out({"type": "assistant", "message": {"role": "assistant", "content": [
             {"type": "tool_use", "id": "toolu_x", "name": "Bash",
              "input": {"command": "figmosha exec", "description": "Run in Figma"}}]}})
-        outcome = bridge_exec(rest)
-        if word == "EXECHOLD:":
+        outcome = bridge_exec(rest, parallel=word == "PEXECHOLD:")
+        if word in ("EXECHOLD:", "PEXECHOLD:"):
             wait_release()
         say(outcome)
     elif word == "tool":
