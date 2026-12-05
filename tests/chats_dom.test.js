@@ -331,7 +331,7 @@ async function listNormal() {
 async function holdingAndQueue() {
   const p = await open({ fake: true, chats: [] });
   p.push({ kind: "chats", current: A, pen: { holder: { id: "chat:" + A, label: "A" }, queue: [{ id: "chat:" + Z, label: "Z" }, { id: "chat:" + B, label: "B" }] }, running: 2,
-           chats: [row(A, { state: "holding", phase: { step: { i: 3, n: 10 } } }), row(B, { state: "queued_pen" }), row(Z, { state: "queued_pen" })] });
+           chats: [row(A, { state: "holding", step: [3, 10] }), row(B, { state: "queued_pen" }), row(Z, { state: "queued_pen" })] });
   const sub = (id) => txt(p.row(id).querySelector(".gs"));
   check("holding with a step: 10 cells and the pen word", sub(A), "▰▰▰▱▱▱▱▱▱▱ " + p.tr("sub_holding"));
   check("queued for the pen: the place in the line", [sub(Z), sub(B)], [p.tr("sub_queue", { n: 1 }), p.tr("sub_queue", { n: 2 })]);

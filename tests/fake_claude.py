@@ -26,6 +26,7 @@ What it does is chosen by the first word of the user's text:
     hang                ignore everything, including interrupts, for 60 s
     crash               print "boom" to stderr and exit with code 3
     /compact            the real compact events: status, compact_boundary, an empty result
+    (text with "Before you start step")  an approved plan: "▸ k/N" + "Doing step k" for each of the N steps
     anything else       reply "echo: <text>"
 
 The init event lists slash_commands like the real one, and the first turn
@@ -52,6 +53,7 @@ so a test can check the flags, the environment and what the bridge sent.
 import json
 import os
 import queue
+import re
 import sys
 import threading
 import time
@@ -220,7 +222,14 @@ def turn(msg):
         result()
         return
     word, _, rest = text.partition(" ")
-    if word == "say":
+    if "Before you start step" in text:      # an approved plan: write "▸ k/N" before each step
+        n = int(re.search(r"The plan has (\d+) steps", text).group(1))
+        for k in range(1, n + 1):
+            for part in (f"▸ {k}", f"/{n}\n", f"Doing step {k}\n"):    # the marker arrives split
+                out({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0,
+                                                       "delta": {"type": "text_delta", "text": part}}})
+            say(f"▸ {k}/{n}\nDoing step {k}")
+    elif word == "say":
         say(rest)
     elif word == "stream":
         parts = rest.split(" ")

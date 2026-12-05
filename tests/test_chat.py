@@ -476,7 +476,8 @@ def test_parse_reply_takes_out_actions_and_questions():
     text = ("Готово, макет зібрано.\n\n"
             "```actions\nЗроби темну тему\nДодай мобільну версію\n```\n"
             "```questions\nЯкий шрифт?\nСкільки кольорів?\n```")
-    clean, actions, questions = chat.parse_reply(text)
+    clean, actions, questions, plan = chat.parse_reply(text)
+    assert plan == []
     assert clean == "Готово, макет зібрано."
     assert actions == ["Зроби темну тему", "Додай мобільну версію"]
     assert questions == ["Який шрифт?", "Скільки кольорів?"]
@@ -484,7 +485,7 @@ def test_parse_reply_takes_out_actions_and_questions():
 
 def test_parse_reply_reads_options_after_the_question():
     text = "```questions\nКолір? | Navy — на 9 з 12 кнопок | Sky | Обидва\nШрифт?\n```"
-    _, _, questions = chat.parse_reply(text)
+    _, _, questions, _ = chat.parse_reply(text)
     assert questions[0] == {"q": "Колір?", "opts": [{"t": "Navy", "why": "на 9 з 12 кнопок"},
                                                   {"t": "Sky", "why": ""}, {"t": "Обидва", "why": ""}]}
     assert questions[1] == "Шрифт?"                  # a plain line stays the plain string
@@ -502,18 +503,18 @@ def test_options_are_capped_at_four():
 
 def test_system_prompt_teaches_the_option_format():
     assert "Question? | A | B" in chat.SYSTEM_PROMPT or " | " in chat.SYSTEM_PROMPT
-    _, _, qs = chat.parse_reply(chat.SYSTEM_PROMPT.split("for example:\n", 1)[1])
+    _, _, qs, _ = chat.parse_reply(chat.SYSTEM_PROMPT.split("for example:\n", 1)[1])
     assert isinstance(qs[0], dict) and len(qs[0]["opts"]) >= 2   # the example in the prompt parses
 
 
 def test_parse_reply_without_blocks_keeps_text():
     assert chat.parse_reply("Просто текст\n```js\nreturn 1\n```") == \
-        ("Просто текст\n```js\nreturn 1\n```", [], [])
+        ("Просто текст\n```js\nreturn 1\n```", [], [], [])
 
 
 def test_parse_reply_limits():
     many = "x\n```actions\n" + "\n".join(f"a{i}" for i in range(10)) + "\n```"
-    _, actions, _ = chat.parse_reply(many)
+    _, actions, _, _ = chat.parse_reply(many)
     assert actions == ["a0", "a1", "a2", "a3"]           # at most 4 buttons
 
 
@@ -3396,3 +3397,246 @@ def test_rows_do_not_read_history_files_again_for_the_sub(chat_env, monkeypatch)
     monkeypatch.setattr(chat, "_read_json", lambda path, default: (reads.append(path), real(path, default))[1])
     chat.chats_event("dR7"); chat.chats_event("dR7")
     assert [p for p in reads if p.stem == r["id"]] == []
+
+
+# ─── plan blocks, the approve / redo gate, step markers ───────────────────
+
+PLAN = "say Here it is\n```plan\n1. Frame the cards\n2) Set the colors\n- Check contrast\n```"
+
+
+def test_plan_block_is_taken_out_of_the_reply():
+    clean, actions, questions, plan = chat.parse_reply("Ok\n```plan\nA\nB\n```")
+    assert (clean, actions, questions, plan) == ("Ok", [], [], ["A", "B"])
+
+
+def test_plan_steps_lose_their_numbering_and_bullets():
+    assert chat.parse_reply("x\n```plan\n1. A\n2) B\n- C\n* D\n```")[3] == ["A", "B", "C", "D"]
+
+
+def test_plan_is_capped_at_12_steps():
+    text = "x\n```plan\n" + "\n".join(f"s{i}" for i in range(20)) + "\n```"
+    assert chat.parse_reply(text)[3] == [f"s{i}" for i in range(12)]
+
+
+async def plan_chat(c, doc, text=PLAN, mode="plan"):
+    cid = await new_chat(c, doc)
+    await post(c, "/chat/mode", doc=doc, chat=cid, mode=mode)
+    await post(c, "/chat/send", doc=doc, chat=cid, text=text)
+    return cid, await chat_idle(c, doc, cid, 1)
+
+
+def claude_msgs(h):
+    return [m for m in h["messages"] if m["from"] == "claude"]
+
+
+def test_a_plan_is_stored_pending_and_chat_cannot_write_yet(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            cid, h = await plan_chat(c, "dP1")
+            m = claude_msgs(h)[0]
+            assert m["plan"] == ["Frame the cards", "Set the colors", "Check contrast"]
+            assert m["plan_state"] == "pending" and "```" not in m["text"]
+            assert chat.can_write("chat:" + cid) == (False, "plan")
+    run(go())
+
+
+def test_approve_lets_that_turn_write(chat_env, monkeypatch):
+    seen = []
+    orig = chat.Session._on_event
+
+    async def spy(self, ev):
+        seen.append(chat.can_write(self.agent))
+        return await orig(self, ev)
+    monkeypatch.setattr(chat.Session, "_on_event", spy)
+
+    async def go():
+        async with bridge_client() as c:
+            cid, h = await plan_chat(c, "dP2")
+            mid = claude_msgs(h)[0]["id"]
+            seen.clear()
+            status, out = await post(c, "/chat/plan", doc="dP2", chat=cid, msg=mid, action="approve")
+            assert status == 200 and out["ok"]
+            h = await chat_idle(c, "dP2", cid, 2)
+            by_id = {m["id"]: m for m in h["messages"]}
+            assert by_id[mid]["plan_state"] == "approved"
+            me = [m for m in h["messages"] if m["from"] == "me"][-1]
+            assert me["plan_of"] == mid and me["text"] == chat.tr("uk", "plan_go")
+            assert seen and all(v == (True, None) for v in seen)       # the approved turn may write
+            assert chat.can_write("chat:" + cid) == (False, "plan")    # and only that turn
+            assert chat.SESSIONS[("dP2", cid)].plan_ok is False
+            prompt = stdin_msgs(chat_env)[-1]["message"]["content"]
+            assert 'Before you start step i, write a line "▸ i/N" on its own.' in str(prompt)
+    run(go())
+
+
+def test_redo_asks_for_another_plan_and_replaces_the_old_one(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            cid, h = await plan_chat(c, "dP3")
+            mid = claude_msgs(h)[0]["id"]
+            status, _ = await post(c, "/chat/plan", doc="dP3", chat=cid, msg=mid, action="redo")
+            assert status == 200
+            h = await chat_idle(c, "dP3", cid, 2)
+            me = [m for m in h["messages"] if m["from"] == "me"][-1]
+            assert me["text"] == chat.tr("uk", "plan_redo")
+            assert {m["id"]: m for m in h["messages"]}[mid]["plan_state"] == "replaced"
+            assert (await post(c, "/chat/plan", doc="dP3", chat=cid, msg=mid, action="redo"))[0] == 409
+    run(go())
+
+
+def test_feedback_replaces_the_pending_plan(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            cid, h = await plan_chat(c, "dP4")
+            mid = claude_msgs(h)[0]["id"]
+            await post(c, "/chat/send", doc="dP4", chat=cid, text="say Use blue instead")
+            h = await chat_idle(c, "dP4", cid, 2)
+            assert {m["id"]: m for m in h["messages"]}[mid]["plan_state"] == "replaced"
+    run(go())
+
+
+def test_an_answer_to_a_question_is_not_feedback(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            text = "say Which?\n```questions\nBlue?\n```\n```plan\nA\n```"
+            cid, h = await plan_chat(c, "dP5", text)
+            m = claude_msgs(h)[0]
+            await post(c, "/chat/send", doc="dP5", chat=cid, text="say yes", answer={"msg": m["id"], "i": 0})
+            h = await chat_idle(c, "dP5", cid, 2)
+            assert {x["id"]: x for x in h["messages"]}[m["id"]]["plan_state"] == "pending"
+    run(go())
+
+
+def test_old_plan_cannot_be_approved(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            cid, h = await plan_chat(c, "dP6")
+            first = claude_msgs(h)[0]["id"]
+            await post(c, "/chat/plan", doc="dP6", chat=cid, msg=first, action="redo")
+            await chat_idle(c, "dP6", cid, 2)
+            await post(c, "/chat/send", doc="dP6", chat=cid, text=PLAN)
+            h = await chat_idle(c, "dP6", cid, 3)
+            second = claude_msgs(h)[-1]["id"]
+            status, out = await post(c, "/chat/plan", doc="dP6", chat=cid, msg=first, action="approve")
+            assert (status, out) == (409, {"ok": False, "error": "plan is not pending"})
+            before = len(h["messages"])
+            assert (await post(c, "/chat/plan", doc="dP6", chat=cid, msg=second, action="approve"))[0] == 200
+            await chat_idle(c, "dP6", cid, 4)
+            assert len((await history(c, "dP6"))["messages"]) > before
+    run(go())
+
+
+def test_a_new_plan_replaces_the_pending_one(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            cid, h = await plan_chat(c, "dP7")
+            first = claude_msgs(h)[0]["id"]
+            await post(c, "/chat/mode", doc="dP7", chat=cid, mode="plan")
+            await post(c, "/chat/send", doc="dP7", chat=cid, text=PLAN)
+            h = await chat_idle(c, "dP7", cid, 2)
+            states = [m["plan_state"] for m in claude_msgs(h)]
+            assert states == ["replaced", "pending"] and claude_msgs(h)[0]["id"] == first
+    run(go())
+
+
+def test_approval_while_the_chat_is_busy_is_refused(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            cid, h = await plan_chat(c, "dP8")
+            mid = claude_msgs(h)[0]["id"]
+            await post(c, "/chat/send", doc="dP8", chat=cid, text="hold x")
+            s = chat.SESSIONS[("dP8", cid)]
+            await until(lambda: s.sent, what="the turn reached claude")
+            status, out = await post(c, "/chat/plan", doc="dP8", chat=cid, msg=mid, action="approve")
+            assert (status, out["error"]) == (409, "plan is not pending")
+            release(chat_env)
+            await chat_idle(c, "dP8", cid, 2)
+    run(go())
+
+
+def test_plan_requests_are_validated(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            cid, h = await plan_chat(c, "dP9")
+            mid = claude_msgs(h)[0]["id"]
+            for body in ({"msg": mid, "action": "nope"}, {"msg": "1", "action": "approve"},
+                         {"msg": True, "action": "approve"}, {"msg": mid, "action": "approve", "chat": "cdeadbeef"}):
+                body = {"doc": "dP9", "chat": cid, **body}
+                assert (await post(c, "/chat/plan", **body))[0] == 400
+            assert (await post(c, "/chat/plan", doc="bad doc", chat=cid, msg=mid, action="approve"))[0] == 400
+            assert (await post(c, "/chat/plan", doc="dP9", chat=cid, msg=9999, action="approve"))[0] == 409
+    run(go())
+
+
+def test_chat_plan_over_the_socket_pushes_at_once(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "dP10") as t:
+                cid, h = await plan_chat(c, "dP10")
+                mid = claude_msgs(h)[0]["id"]
+                await t.ws.send_str(json.dumps({"type": "chat-plan", "chat": cid, "msg": mid, "action": "approve"}))
+                await until(lambda: any(e["kind"] == "chats" and any(r["id"] == cid and r["state"] != "idle"
+                                                                    for r in e["chats"]) for e in t.events),
+                            what="the list pushed")
+                await chat_idle(c, "dP10", cid, 2)
+                await t.ws.send_str(json.dumps({"type": "chat-plan", "chat": cid, "msg": mid, "action": "approve"}))
+                await until(lambda: any(e["kind"] == "refused" and e["for"] == "chat-plan" for e in t.events),
+                            what="a refusal")
+    run(go())
+
+
+def test_plan_block_outside_plan_mode_is_hidden_and_has_no_gate(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            cid, h = await plan_chat(c, "dP11", mode="edit")
+            m = claude_msgs(h)[0]
+            assert "```" not in m["text"] and "plan" not in m and "plan_state" not in m
+            assert m["text"] == "Here it is"
+            assert (await post(c, "/chat/plan", doc="dP11", chat=cid, msg=m["id"], action="approve"))[0] == 409
+    run(go())
+
+
+def test_step_marker_becomes_phase_step(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "dP12") as t:
+                cid, h = await plan_chat(c, "dP12")
+                mid = claude_msgs(h)[0]["id"]
+                t.events.clear()
+                await post(c, "/chat/plan", doc="dP12", chat=cid, msg=mid, action="approve")
+                h = await chat_idle(c, "dP12", cid, 4)       # the plan and three step messages
+                steps = [e["step"] for e in t.events if e["kind"] == "phase" and "step" in e]
+                assert [2, 3] in steps and [3, 3] in steps
+                texts = [m["text"] for m in claude_msgs(h)]
+                assert texts[1:] == ["Doing step 1", "Doing step 2", "Doing step 3"]
+                streamed = "".join(e["text"] for e in t.events if e["kind"] == "delta")
+                assert "▸" not in streamed and "Doing step 2" in streamed
+                rec = [m for m in (await history(c, "dP12", turns=True))["messages"] if m["from"] == "turn"][-1]
+                assert {"k": "plan", "text": chat.tr("uk", "plan_done", n=3)} in [
+                    {k: v for k, v in s.items() if k != "ms"} for s in rec["steps"]]
+                row = next(r for r in chat.chats_event("dP12")["chats"] if r["id"] == cid)
+                assert row["step"] is None            # the turn is over
+    run(go())
+
+
+def test_a_marker_line_outside_an_approved_turn_is_left_alone(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            for mode in ("plan", "edit"):
+                cid, h = await plan_chat(c, "dP13", text="say before\n▸ 2/3\nafter", mode=mode)
+                assert claude_msgs(h)[0]["text"] == "before\n▸ 2/3\nafter"
+    run(go())
+
+
+def test_row_step_follows_the_running_turn(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            cid = await new_chat(c, "dP14")
+            s = chat.session("dP14", cid)
+            row = lambda: next(r for r in chat.chats_event("dP14")["chats"] if r["id"] == cid)
+            assert row()["step"] is None
+            s.busy, s.step = True, [2, 5]
+            assert row()["step"] == [2, 5] and s.phase_now()["step"] == [2, 5]
+            s.busy = False
+            assert row()["step"] is None
+    run(go())

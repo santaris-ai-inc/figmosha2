@@ -1048,6 +1048,19 @@ def test_codex_messages_queued_while_busy_are_answered_in_order(chat_env):
     run(go())
 
 
+def test_codex_reply_keeps_a_plan_block_in_plan_mode(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            await use_codex(c)
+            cid = chat.current_id("dA")
+            await post(c, "/chat/mode", doc="dA", chat=cid, mode="plan")
+            await send(c, "dA", "say Ось\n```plan\nA\nB\n```")
+            h = await idle_with(c, "dA", 1)
+            m = h["messages"][-1]
+            assert (m["text"], m["plan"], m["plan_state"]) == ("Ось", ["A", "B"], "pending")
+    run(go())
+
+
 def test_codex_reply_buttons_and_activity_lines(chat_env):
     async def go():
         async with bridge_client() as c:

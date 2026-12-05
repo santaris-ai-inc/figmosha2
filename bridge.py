@@ -393,7 +393,7 @@ def _gone(request):
 
 CHAT_AGENT = re.compile(r"^chat:c[0-9a-f]{8}$")
 CHAT_TYPES = ("chat-load", "chat-send", "chat-stop", "chat-remember", "chat-list", "chat-new",
-              "chat-rename", "chat-delete", "chat-seen", "chat-mode")
+              "chat-rename", "chat-delete", "chat-seen", "chat-mode", "chat-plan")
 
 
 def _lock_for(key):
@@ -1346,6 +1346,7 @@ async def root_handler(request: web.Request) -> web.Response:
             "GET /chat?doc=": ("a file's agent chat: {messages, busy, activity, session, commands, "
                                "providers, settings, models}"),
             "POST /chat/send": "{doc, text, images?, quote?, answer?, lang?} -> {ok, id}",
+            "POST /chat/plan": "{doc, chat, msg, action: approve|redo} -> {ok, id, chats}; 409 when msg is not the pending plan",
             "POST /chat/stop": "{doc} -> interrupt the agent in that file's chat",
             "GET /chat/settings": "{ok, providers, settings: {provider, model, effort}, models}",
             "POST /chat/settings": "{provider?, model?, effort?} -> the same shape, or 400",
@@ -1406,6 +1407,10 @@ async def _chat_from_plugin(ws, conn_id, m):
         elif m["type"] == "chat-mode":
             status, out = await chat.set_mode(doc, m.get("chat"), m.get("mode"),
                                               m["level"] if "level" in m else ...)
+            if status != 200:
+                await refuse(out.get("error"))
+        elif m["type"] == "chat-plan":
+            status, out = await chat.plan(doc, m)
             if status != 200:
                 await refuse(out.get("error"))
         elif m["type"] in ("chat-list", "chat-new", "chat-rename", "chat-delete", "chat-seen"):

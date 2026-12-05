@@ -71,8 +71,11 @@ _guard = None
 
 UPLOAD_RE = re.compile(r"^[a-f0-9]{32}\.(png|jpg|gif|webp)$")
 DATA_URL_RE = re.compile(r"^data:image/(png|jpeg|jpg|gif|webp);base64,([A-Za-z0-9+/=\s]+)$")
-BLOCK_RE = re.compile(r"```(actions|questions)[ \t]*\r?\n(.*?)```[ \t]*", re.S)
+BLOCK_RE = re.compile(r"```(actions|questions|plan)[ \t]*\r?\n(.*?)```[ \t]*", re.S)
 SLASH_RE = re.compile(r"^/([A-Za-z0-9][A-Za-z0-9_:.-]*)(?=\s|$)")
+PLAN_STEPS = 12          # steps a plan block keeps
+PLAN_NUM_RE = re.compile(r"^(?:\d+[.)]|[-*+])\s+")
+STEP_RE = re.compile(r"^▸ (\d+)/(\d+)$")     # the agent's "starting step i of N" line
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_:.-]*$")
 
 # Slash commands. Claude Code runs most of them in -p mode too; these are
@@ -231,6 +234,9 @@ TEXTS = {
         "question": "Питання {n}. {q}",
         "answer_to": "[Відповідь на твоє питання: {q}]\n",
         "quoted": "[Цитата з чату]\n{q}\n\n",
+        "plan_go": "Затверджую план. Виконуй за планом.",
+        "plan_redo": "Напиши інший план.",
+        "plan_done": "{n} кроків · затверджено",
     },
     "en": {
         "reply": "Reply in English.",
@@ -262,6 +268,9 @@ TEXTS = {
         "question": "Question {n}. {q}",
         "answer_to": "[Answer to your question: {q}]\n",
         "quoted": "[Quote from the chat]\n{q}\n\n",
+        "plan_go": "Plan approved. Follow the plan.",
+        "plan_redo": "Write a different plan.",
+        "plan_done": "{n} steps · approved",
     },
     "vi": {
         "reply": "Reply in Vietnamese.",
@@ -293,6 +302,9 @@ TEXTS = {
         "question": "Câu hỏi {n}. {q}",
         "answer_to": "[Trả lời câu hỏi của bạn: {q}]\n",
         "quoted": "[Trích từ chat]\n{q}\n\n",
+        "plan_go": "Duyệt kế hoạch. Làm theo kế hoạch.",
+        "plan_redo": "Viết lại kế hoạch khác.",
+        "plan_done": "{n} bước · đã duyệt",
     },
 }
 
@@ -378,23 +390,25 @@ def question_opts(q):
 def parse_reply(text):
     """Take ```actions / ```questions blocks out of a reply.
 
-    Returns (clean_text, actions, questions). One item per line, at most 4 actions. A question
-    line may name its options (parse_question).
+    Returns (clean_text, actions, questions, plan). One item per line, at most 4 actions and 12 plan
+    steps (a step loses its number or bullet). A question line may name its options (parse_question).
     """
-    actions, questions = [], []
+    actions, questions, plan = [], [], []
 
     def take(m):
         items = [x.strip() for x in m.group(2).splitlines() if x.strip()]
         if m.group(1) == "actions":
             actions.extend(items)
+        elif m.group(1) == "plan":
+            plan.extend(PLAN_NUM_RE.sub("", x) for x in items)
         else:
             questions.extend(parse_question(x) for x in items)
         return ""
 
     clean = BLOCK_RE.sub(take, text or "")
-    if not actions and not questions:
-        return text, [], []
-    return clean.strip(), actions[:4], questions[:10]
+    if not actions and not questions and not plan:
+        return text, [], [], []
+    return clean.strip(), actions[:4], questions[:10], [x for x in plan if x][:PLAN_STEPS]
 
 
 # What Claude Code reports, in words the designer understands (uk, en, vi). Matched first by the
@@ -1023,6 +1037,9 @@ class Session:
         self.stage_text = ""        # the tool's activity line
         self.phase_at = 0           # epoch ms the current phase code began
         self.phase_sent = None      # (phase, text, pen) the tabs were last told
+        self.plan_ok = False        # True only in the turn an approval started: it may write in plan mode
+        self.step = None            # [i, N]: the approved plan's step the agent last said it started
+        self.step_tail = ""         # a held back partial streamed line that may be a step marker
         self.turn_t0 = 0.0          # epoch s the last turn began: pen writes since then are its own
         h = _read_json(self._history_file(), {})
         h = h if isinstance(h, dict) else {}
@@ -1096,6 +1113,9 @@ class Session:
     async def add(self, frm, text, **extra):
         m = {"id": self.next_id, "from": frm, "text": text, "t": int(time.time())}
         m.update({k: v for k, v in extra.items() if v not in (None, [], "")})
+        if m.get("plan"):
+            m["plan_state"] = "pending"
+            await self.replace_pending()
         if frm == "turn":
             m["steps"] = extra.get("steps") or []     # a turn with no steps still has the list
         self.next_id += 1
@@ -1113,6 +1133,21 @@ class Session:
             self.disk_warned = True
             await self.add("system", self.t("disk"), error=True)
         return m
+
+    def pending_plan(self):
+        """The newest message with a plan still waiting for the designer, or None."""
+        return next((m for m in reversed(self.messages) if m.get("plan_state") == "pending"), None)
+
+    async def set_plan_state(self, m, state):
+        """A message changes in place: save it and tell the tabs (they replace it by id)."""
+        m["plan_state"] = state
+        self.save()
+        await self.push({"kind": "message", "message": m})
+
+    async def replace_pending(self):
+        """Feedback, a redo or a newer plan: the plans still waiting are no longer the one to approve."""
+        for m in [m for m in self.messages if m.get("plan_state") == "pending"]:
+            await self.set_plan_state(m, "replaced")
 
     async def set_busy(self, busy):
         if self.busy == busy:
@@ -1160,8 +1195,11 @@ class Session:
         if code is None:
             return None
         at = self.phase_at if self.phase_sent is not None and self.phase_sent[0] == code else int(time.time() * 1000)
-        return {"phase": code, "text": self.stage_text if code in ("tool", "pen_held") else "", "since": at,
-                "pen": self.pen_info() if code == "pen_wait" else None}
+        ev = {"phase": code, "text": self.stage_text if code in ("tool", "pen_held") else "", "since": at,
+              "pen": self.pen_info() if code == "pen_wait" else None}
+        if self.step:
+            ev["step"] = list(self.step)
+        return ev
 
     async def push_phase(self):
         """Tell the tabs when the phase, its text or the pen line changed. `since` moves with the code."""
@@ -1175,13 +1213,16 @@ class Session:
             return
         text = self.stage_text if code in ("tool", "pen_held") else ""
         info = self.pen_info() if code == "pen_wait" else None
-        sent = (code, text, json.dumps(info))
+        sent = (code, text, json.dumps(info), json.dumps(self.step))
         if sent == self.phase_sent:
             return
         if self.phase_sent is None or self.phase_sent[0] != code:
             self.phase_at = int(time.time() * 1000)
         self.phase_sent = sent
-        await self.push({"kind": "phase", "phase": code, "text": text, "since": self.phase_at, "pen": info})
+        ev = {"kind": "phase", "phase": code, "text": text, "since": self.phase_at, "pen": info}
+        if self.step:
+            ev["step"] = list(self.step)
+        await self.push(ev)
 
     # ── the turn's record: what it did, step by step (a `turn` message at the end) ──
 
@@ -1371,6 +1412,57 @@ class Session:
                 self._end_turn(None if self.stopping
                                else self._err("died", self.t("died", code=code, tail=tail).strip(), code=code, log=tail))
 
+    def _hide_steps(self, text):
+        """The step markers ("▸ i/N" alone on a line) of an approved plan's turn, taken out of text.
+        Returns (text, last marker [i, N] or None). Anywhere else the line is just text."""
+        if not self.plan_ok:
+            return text, None
+        last, keep = None, []
+        for line in text.split("\n"):
+            m = STEP_RE.match(line.strip())
+            if m and 1 <= int(m.group(1)) <= int(m.group(2)):
+                last = [int(m.group(1)), int(m.group(2))]
+            elif not m:
+                keep.append(line)
+        return ("\n".join(keep) if last else text), last
+
+    def _stream_text(self, delta):
+        """A streamed piece of text without step marker lines. A partial line that starts like a
+        marker is held until its line ends (the final message carries the whole text anyway)."""
+        if not self.plan_ok:
+            return delta
+        buf = self.step_tail + delta
+        head, nl, tail = buf.rpartition("\n")
+        out = ""
+        if nl:
+            for line in head.split("\n"):
+                if not STEP_RE.match(line.strip()):
+                    out += line + "\n"
+        if tail.lstrip().startswith("▸"):
+            self.step_tail = tail
+        else:
+            self.step_tail = ""
+            out += tail
+        return out
+
+    async def _reply(self, text, **extra):
+        """One text of the agent: ```blocks and /remember facts out, then stored as a message.
+        A ```plan block counts only in an unapproved Plan turn; a step marker only in an approved one."""
+        skip_empty = extra.pop("skip_empty", False)      # codex: an empty text is no message
+        rest, remember = take_remember(text)
+        rest, marked = self._hide_steps(rest)
+        clean, actions, questions, plan = parse_reply(rest)
+        if self.turn_mode != "plan" or self.plan_ok:
+            plan = []                   # the block is out of the text, but it is no plan here
+        if marked:
+            self.step = marked
+            await self.push_phase()
+        if (marked or skip_empty) and not (clean.strip() or actions or questions or plan or remember):
+            return False
+        await self.set_stage("writing")
+        await self.add("claude", clean, actions=actions, questions=questions, remember=remember, plan=plan, **extra)
+        return True
+
     async def _on_event(self, ev):
         await self.set_stage("thinking")
         sid = ev.get("session_id")
@@ -1385,7 +1477,9 @@ class Session:
             d = e.get("delta") or {}
             if e.get("type") == "content_block_delta" and d.get("type") == "text_delta":
                 await self.set_stage("writing")
-                await self.push({"kind": "delta", "text": d.get("text", "")})
+                shown = self._stream_text(d.get("text", ""))
+                if shown:
+                    await self.push({"kind": "delta", "text": shown})
         elif t == "assistant":
             if ev.get("is_api_error_message") or ev.get("error"):
                 # Not logged in, limits, overload: the CLI's own English line. The
@@ -1394,10 +1488,7 @@ class Session:
                 return
             for b in (ev.get("message") or {}).get("content") or []:
                 if b.get("type") == "text" and b.get("text", "").strip():
-                    rest, remember = take_remember(b["text"])
-                    clean, actions, questions = parse_reply(rest)
-                    await self.set_stage("writing")
-                    await self.add("claude", clean, actions=actions, questions=questions, remember=remember)
+                    await self._reply(b["text"])
                 elif b.get("type") == "tool_use":
                     line = activity_line(b)
                     self.activity.append({"text": line, "t": int(time.time())})
@@ -1624,10 +1715,15 @@ class Session:
             try:
                 if got:
                     self.turn_t0 = time.time()
+                    self.step, self.step_tail = None, ""
+                    self.plan_ok = job.plan_n > 0
                     self._rec_start()
+                    if self.plan_ok:
+                        self._rec_add({"k": "plan", "text": self.t("plan_done", n=job.plan_n), "ms": 0})
                     await notify(self.doc)
                     error = await self._do_turn(job)
             finally:
+                self.plan_ok, self.step, self.step_tail = False, None, ""
                 if got:
                     _slots(self.doc).release()
                 held = self._hand_back_pen()
@@ -1851,12 +1947,7 @@ class Session:
                 return
             kind, iid = item["type"], item.get("id")
             if t == "item.completed" and kind == "agent_message":
-                rest, remember = take_remember(str(item.get("text") or ""))
-                clean, actions, questions = parse_reply(rest)
-                if clean.strip() or actions or questions or remember:
-                    await self.set_stage("writing")
-                    await self.add("claude", clean, actions=actions, questions=questions, remember=remember,
-                                   agent="codex")
+                await self._reply(str(item.get("text") or ""), agent="codex", skip_empty=True)
             elif kind in ("agent_message", "error") or t == "item.updated":
                 return                # a warning, or a part of a message: nothing to show
             elif iid is None or iid not in shown:
@@ -1960,8 +2051,9 @@ class _Clear:
 class _Job:
     """One message: Claude's content blocks, and the prompt and photo files for Codex."""
 
-    def __init__(self, content, prompt, files):
+    def __init__(self, content, prompt, files, plan_n=0):
         self.content, self.prompt, self.files = content, prompt, files
+        self.plan_n = plan_n        # an approval: the plan's step count (the turn may write); 0 otherwise
 
 
 def codex_command(cmd):
@@ -2165,6 +2257,8 @@ async def _send(doc, body):
     skill = cmd if cmd and cmd in project.skills(doc) else None
     if cmd and not skill:
         ctx = None              # a command goes to the agent as typed
+    if not answer:              # feedback on a plan that waits for approval: that plan is out
+        await s.replace_pending()
     m = await s.add("me", text, images=[u for u, _, _ in images], quote=quote, answer=answer, context=ctx)
     dropped = len(body["images"]) - len(images) if isinstance(body.get("images"), list) else 0
     if dropped > 0:
@@ -2378,7 +2472,8 @@ def chats_event(doc):
         row = {"id": e["id"], "title": e["title"], "updated": e["updated"],
                "state": state, "phase": code,
                "undo": _undo_of(doc, s, writes), "sub": sub, "ask": ask,
-               "mode": chats.mode_of(e), "level": chats.level_of(e)}
+               "mode": chats.mode_of(e), "level": chats.level_of(e),
+               "step": list(s.step) if s and s.step and code else None}
         err = _row_err(state, msgs)
         if err:
             row["err"] = err
@@ -2437,7 +2532,7 @@ def can_write(agent):
     if s is None:
         return True, None
     mode = s.turn_mode
-    if mode == "ask" or (mode == "plan" and not getattr(s, "plan_ok", False)):
+    if mode == "ask" or (mode == "plan" and not s.plan_ok):
         return False, mode
     return True, None
 
@@ -2538,6 +2633,62 @@ async def set_mode(doc, cid, mode=None, level=...):
     _SENT[doc] = ev
     await _push_doc(doc, ev)
     return 200, {"ok": True, "current": ev["current"], "chats": ev["chats"]}
+
+
+PLAN_ACTIONS = ("approve", "redo")
+STEP_ASK = 'Before you start step i, write a line "▸ i/N" on its own.'
+
+
+async def plan(doc, body):
+    """Approve or redo the chat's newest pending plan. Returns (status, json). An approval starts a turn
+    that may write (Session.plan_ok) and asks the agent to mark each step; a redo asks for another plan.
+    Both push the chats list at once. Any other plan, or a busy chat, is a 409."""
+    if not valid_doc(doc):
+        return 400, {"ok": False, "error": "'doc' must be the file's doc id"}
+    msg, action = body.get("msg"), body.get("action")
+    if action not in PLAN_ACTIONS:
+        return 400, {"ok": False, "error": "'action' must be approve or redo"}
+    if type(msg) is not int:
+        return 400, {"ok": False, "error": "'msg' must be a message id"}
+    try:
+        s = session(doc, body.get("chat"))
+    except BadChat:
+        return 400, {"ok": False, "error": BAD_CHAT}
+    m = s.find(msg)
+    if s.busy or m is None or m is not s.pending_plan():
+        return 409, {"ok": False, "error": "plan is not pending"}
+    s.set_lang(body.get("lang"))
+    steps = len(m.get("plan") or [])
+    if action == "approve":
+        text = s.t("plan_go")
+        await s.set_plan_state(m, "approved")
+        reply = await s.add("me", text, plan_of=msg)
+        content = f"{text}\n\nThe plan has {steps} steps. {STEP_ASK}"
+        job = _Job(content, content, [], plan_n=steps)
+    else:
+        text = s.t("plan_redo")
+        await s.set_plan_state(m, "replaced")
+        reply = await s.add("me", text)
+        job = _Job(text, text, [])
+    if not providers():
+        await s.add("system", s.t("no_provider"), error=True, kind="no_provider")
+    else:
+        await s.set_busy(True)
+        s.inbox.put_nowait(job)
+        s.ensure_worker()
+    ev = chats_event(doc)
+    _SENT[doc] = ev
+    await _push_doc(doc, ev)
+    return 200, {"ok": True, "id": reply["id"], "current": ev["current"], "chats": ev["chats"]}
+
+
+async def plan_handler(request):
+    blocked = _blocked(request)
+    if blocked is not None:
+        return blocked
+    body = await _body(request)
+    status, out = await plan(body.get("doc"), body)
+    return web.json_response(out, status=status)
 
 
 async def mode_handler(request):
@@ -2710,6 +2861,7 @@ def setup(app, *, guard, peers, tabs=None):
     for op in ("new", "rename", "delete", "seen"):
         app.router.add_post(f"/chat/{op}", _manage_handler(op))
     app.router.add_post("/chat/mode", mode_handler)
+    app.router.add_post("/chat/plan", plan_handler)
     app.router.add_get("/chat/settings", settings_handler)
     app.router.add_post("/chat/settings", settings_handler)
     app.router.add_post("/chat/recheck", recheck_handler)

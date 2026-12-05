@@ -1944,6 +1944,9 @@ def test_bridge_is_busy_while_a_chat_message_is_being_stored(monkeypatch):
         def t(self, key, **kw):
             return key
 
+        async def replace_pending(self):
+            pass
+
         async def add(self, *a, **kw):
             await self.gate.wait()
             return {"id": 1}

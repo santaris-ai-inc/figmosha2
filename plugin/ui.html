@@ -1917,7 +1917,7 @@ const offline = () => state === "err" || lost;
 // The sub line of a row (mono): what it is doing, waiting for, or asking.
 function subOf(c, gl) {
   if (offline() && gl.ch === "⠇") return t("sub_offline");
-  if (c.state === "holding") { const b = ChatsCore.bar(c.phase && c.phase.step); return (b ? b + " " : "") + t("sub_holding"); }
+  if (c.state === "holding") { const b = ChatsCore.bar(c.step && { i: c.step[0], n: c.step[1] }); return (b ? b + " " : "") + t("sub_holding"); }
   if (c.state === "queued_pen") {
     const n = ((pen && pen.queue) || []).findIndex((e) => e && e.id === "chat:" + c.id);
     if (n >= 0) return t("sub_queue", { n: n + 1 });
