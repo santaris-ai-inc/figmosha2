@@ -1112,7 +1112,7 @@ const I18N = {
     turn: "хід", steps_n: "{n} кроків", pen_wait_line: "Чекаю на перо · {who} править · {n}-й", see: "Дивитись", resume: "Продовжити", undo_mine: "⌘Z скасує весь цей хід", undo_after: "{who} змінював після цього ходу · ⌘Z спершу скасує його правки", chat_gone: "Цей чат видалено деінде", menu_rename: "Перейменувати", menu_delete: "Видалити чат", menu_delete_sure: "Точно видалити?",  title_label: "Назва чату",
     sum_chats: "{n} чатів", sum_working: "{n} працюють", sum_needs: "{n} чекають на тебе",
     mini_needs: "{n} чекають на тебе", mini_err: "{title}: помилка", mini_work: "{title} · {n} працюють", mini_done: "{n} готово", mini_ready: "готово до роботи", mini_connecting: "підключаюсь…", mini_outdated: "перезапусти плагін", mini_offline: "міст не відповідає",
-    band_limit: "ліміт вичерпано", band_limit_until: "ліміт вичерпано до {until}", band_limit_wait: "чати в черзі не запустяться", note_kept: "усе, що вже змінено, лишається", note_died: "Зупинено · claude вийшов з кодом {n}", note_died_nocode: "Зупинено · claude вийшов", note_log: "Дивитись лог", note_auth: "Claude Code не увійшов в акаунт · відкрий термінал на комп'ютері з мостом і введи", note_lost: "стару сесію не знайдено · відкрито нову", chip_rerun: "Запустити хід знову", chip_resend: "Надіслати знову",
+    band_limit: "ліміт вичерпано", band_limit_until: "ліміт вичерпано до {until}", band_limit_wait: "чати в черзі не запустяться", note_kept: "усе, що вже змінено, лишається", note_died: "Зупинено · агент вийшов з кодом {n}", note_died_nocode: "Зупинено · агент вийшов", note_log: "Дивитись лог", note_auth: "Claude Code не увійшов в акаунт · відкрий термінал на комп'ютері з мостом і введи", note_lost: "стару сесію не знайдено · відкрито нову", chip_rerun: "Запустити хід знову", chip_resend: "Надіслати знову",
     lost_line: "Немає зв'язку · {host}", lost_retry: "[ще раз за {n} с]", lost_note: "хід іде далі на мості · після з'єднання з'являться кроки, що пропущені", ntf_done: "✓ {title}: готово", ntf_needs: "◷ {title}: чекає на тебе", ntf_error: "✕ {title}: помилка", mini_open: "Відкрити Figmosha",
     hs_needs_you: "чекає на тебе", hs_error: "помилка", hs_holding: "працює · тримає перо", hs_running: "працює", hs_queued_pen: "чекає на перо", hs_queued_slot: "чекає на чергу", hs_done_unseen: "готово", hs_stopped: "зупинено", hs_idle: "вільний",
     connecting: "Connecting…", connected: "connected", error: "Error", reconnecting: "Reconnecting…",
@@ -1172,7 +1172,7 @@ const I18N = {
     turn: "turn", steps_n: "{n} steps", pen_wait_line: "Waiting for the pen · {who} is editing · #{n}", see: "See", resume: "Continue", undo_mine: "⌘Z undoes this whole turn", undo_after: "{who} edited after this turn · ⌘Z undoes that chat's first", chat_gone: "This chat was deleted elsewhere", menu_rename: "Rename", menu_delete: "Delete chat", menu_delete_sure: "Really delete?",  title_label: "Chat title",
     sum_chats: "{n} chats", sum_working: "{n} working", sum_needs: "{n} need you",
     mini_needs: "{n} need you", mini_err: "{title} failed", mini_work: "{title} · {n} working", mini_done: "{n} done", mini_ready: "ready", mini_connecting: "connecting…", mini_outdated: "re-run plugin", mini_offline: "bridge disconnected",
-    band_limit: "limit used up", band_limit_until: "limit used up until {until}", band_limit_wait: "waiting chats will not run", note_kept: "everything already changed stays", note_died: "Stopped · claude exited with code {n}", note_died_nocode: "Stopped · claude exited", note_log: "See log", note_auth: "Claude Code is not logged in · open a terminal on the bridge computer and type", note_lost: "the old session was not found · a new one is open", chip_rerun: "Run the turn again", chip_resend: "Send again",
+    band_limit: "limit used up", band_limit_until: "limit used up until {until}", band_limit_wait: "waiting chats will not run", note_kept: "everything already changed stays", note_died: "Stopped · the agent exited with code {n}", note_died_nocode: "Stopped · the agent exited", note_log: "See log", note_auth: "Claude Code is not logged in · open a terminal on the bridge computer and type", note_lost: "the old session was not found · a new one is open", chip_rerun: "Run the turn again", chip_resend: "Send again",
     lost_line: "Connection lost · {host}", lost_retry: "[retry in {n}s]", lost_note: "the turn still runs at the bridge · the missing steps appear once it reconnects", ntf_done: "✓ {title} done", ntf_needs: "◷ {title} needs you", ntf_error: "✕ {title} failed", mini_open: "Open Figmosha",
     hs_needs_you: "needs you", hs_error: "error", hs_holding: "working · holds the pen", hs_running: "working", hs_queued_pen: "waiting for the pen", hs_queued_slot: "waiting for a slot", hs_done_unseen: "done", hs_stopped: "stopped", hs_idle: "idle",
     connecting: "Connecting…", connected: "connected", error: "Error", reconnecting: "Reconnecting…",
@@ -1232,7 +1232,7 @@ const I18N = {
     turn: "lượt", steps_n: "{n} bước", pen_wait_line: "Chờ bút · {who} đang sửa · thứ {n}", see: "Xem", resume: "Làm tiếp", undo_mine: "⌘Z hoàn tác cả lượt này", undo_after: "{who} đã sửa sau lượt này · ⌘Z sẽ hoàn tác của chat đó trước", chat_gone: "Chat này đã bị xoá ở nơi khác", menu_rename: "Đổi tên", menu_delete: "Xoá chat", menu_delete_sure: "Xoá thật?",  title_label: "Tên chat",
     sum_chats: "{n} chat", sum_working: "{n} đang làm", sum_needs: "{n} cần bạn",
     mini_needs: "{n} chat cần bạn", mini_err: "{title} lỗi", mini_work: "{title} · {n} đang làm", mini_done: "{n} chat xong", mini_ready: "sẵn sàng", mini_connecting: "đang kết nối…", mini_outdated: "chạy lại plugin", mini_offline: "mất kết nối bridge",
-    band_limit: "hết hạn mức", band_limit_until: "hết hạn mức đến {until}", band_limit_wait: "chat chờ sẽ không chạy", note_kept: "các thay đổi đã ghi vẫn giữ", note_died: "Dừng · claude thoát với mã {n}", note_died_nocode: "Dừng · claude đã thoát", note_log: "Xem log", note_auth: "Claude Code chưa đăng nhập · mở terminal trên máy chạy bridge và gõ", note_lost: "phiên cũ không tìm thấy · đã mở phiên mới", chip_rerun: "Chạy lại lượt", chip_resend: "Gửi lại",
+    band_limit: "hết hạn mức", band_limit_until: "hết hạn mức đến {until}", band_limit_wait: "chat chờ sẽ không chạy", note_kept: "các thay đổi đã ghi vẫn giữ", note_died: "Dừng · agent thoát với mã {n}", note_died_nocode: "Dừng · agent đã thoát", note_log: "Xem log", note_auth: "Claude Code chưa đăng nhập · mở terminal trên máy chạy bridge và gõ", note_lost: "phiên cũ không tìm thấy · đã mở phiên mới", chip_rerun: "Chạy lại lượt", chip_resend: "Gửi lại",
     lost_line: "Mất kết nối · {host}", lost_retry: "[thử lại {n}s]", lost_note: "lượt vẫn chạy ở bridge · nối lại sẽ hiện các bước còn thiếu", ntf_done: "✓ {title} xong", ntf_needs: "◷ {title} cần bạn", ntf_error: "✕ {title} lỗi", mini_open: "Mở Figmosha",
     hs_needs_you: "cần bạn", hs_error: "lỗi", hs_holding: "đang làm · giữ bút", hs_running: "đang làm", hs_queued_pen: "chờ bút", hs_queued_slot: "chờ lượt", hs_done_unseen: "xong", hs_stopped: "đã dừng", hs_idle: "rảnh",
     connecting: "Connecting…", connected: "connected", error: "Error", reconnecting: "Reconnecting…",
@@ -1836,6 +1836,7 @@ function chatsEvent(ev) {
 function boot() {
   if (booted || !gotChats || lastChat === undefined) return;
   booted = true;
+  if (pendingNav && uiMode === "chat") { const n = pendingNav; pendingNav = null; goTo(n); return; }   // a click or notify that came first wins
   if (lastChat && view === "list" && chats.some((c) => c.id === lastChat)) openChat(lastChat);
 }
 function showList(ask) {
@@ -2497,7 +2498,6 @@ function remHtml(m) {
 }
 // A system message by its error kind (spec 7.2). The turn record above it already drew the ✕ step.
 // Gray is not an error; red is. Only the kinds with their own note come here; any other is the red bubble.
-const EXIT_RE = /\((?:код|code|mã)\s+(-?\d+)\)/i;
 const openLogs = new Set();   // ids of died notes whose log is open
 function sysNote(m) {
   const gray = (x) => `<div class="gnote">${x}</div>`;
@@ -2505,10 +2505,12 @@ function sysNote(m) {
   if (m.kind === "lost") return gray(C.esc(t("note_lost")));
   if (m.kind === "authentication_failed") return gray(C.esc(t("note_auth")) + `<pre class="gcmd">$ claude /login</pre>`);
   if (m.kind !== "died") return "";
-  const text = String(m.text || ""), mm = EXIT_RE.exec(text);
-  const log = (mm ? text.slice(mm.index + mm[0].length) : "").replace(/^[.\s]+/, "").trim(), open = openLogs.has(m.id);
-  return `<div class="gnote err">${C.esc(mm ? t("note_died", { n: mm[1] }) : t("note_died_nocode"))}</div>` + gray(C.esc(t("note_kept")))
-    + (log ? `<button type="button" class="glogbtn" data-log="${m.id}" aria-expanded="${open}"><span class="gl" aria-hidden="true">${open ? "▾" : "▸"}</span><span>${C.esc(t("note_log"))}</span></button>` + (open ? `<pre class="glog">${C.esc(log)}</pre>` : "") : "");
+  // The bridge sends the exit code (`code`) and the stderr tail (`log`). Old history has neither: the lines
+  // after the first one of its text are the log, and there is no code.
+  const hasCode = typeof m.code === "number" && isFinite(m.code);
+  const log = (typeof m.log === "string" ? m.log : String(m.text || "").split("\n").slice(1).join("\n")).trim(), open = openLogs.has(m.id);
+  return `<div class="gnote err">${C.esc(hasCode ? t("note_died", { n: m.code }) : t("note_died_nocode"))}</div>` + gray(C.esc(t("note_kept")))
+    + (log ? `<button type="button" class="glogbtn" data-log="${C.esc(m.id)}" aria-expanded="${open}"><span class="gl" aria-hidden="true">${open ? "▾" : "▸"}</span><span>${C.esc(t("note_log"))}</span></button>` + (open ? `<pre class="glog">${C.esc(log)}</pre>` : "") : "");
 }
 function rowHtml(m, last, ans) {
   if (m.from === "turn") return "";   // a turn record is no message; it is drawn as its own block later
@@ -2617,7 +2619,7 @@ function setMode(mode) {
   if (uiMode === "chat") unread = false;
   render();
   if (uiMode === "chat") { cMsgs._seen = false; cMsgs._html = ""; renderView(); renderChat(); (onboardOn ? $c("onNext") : cInput).focus(); }
-  if (uiMode === "chat" && pendingNav) { const n = pendingNav; pendingNav = null; goTo(n); }
+  if (uiMode === "chat" && pendingNav && booted) { const n = pendingNav; pendingNav = null; goTo(n); }
 }
 
 // ── the mini bar (the collapsed plugin): Figmosha + ChatsCore.mini ──
@@ -2635,7 +2637,7 @@ function goTo(nav) {
   else showList(true);
 }
 // code.js's notify button: the window is chat-sized already; that chat, or the list when it is gone.
-function openFromOutside(id) { pendingNav = null; goTo({ chat: id }); }
+function openFromOutside(id) { pendingNav = id ? { chat: id } : { list: true }; if (booted) { const n = pendingNav; pendingNav = null; goTo(n); } }
 function miniClick() {
   const needs = chats.filter((c) => c.state === "needs_you"), r = view === "thread" ? openRow() : null;
   pendingNav = needs.length === 1 ? { chat: needs[0].id } : needs.length > 1 ? { list: true } : r ? { chat: r.id } : { list: true };

@@ -973,6 +973,7 @@ class Session:
         self.lost = False           # --resume found no such session
         self.err_kind = None        # the kind of the error text the turn ended with
         self.err_until = None       # "HH:MM" a rate limit resets at
+        self.err_code = self.err_log = None   # a crash: the exit code and the stderr tail
         self.rec = None             # the running turn's record: steps so far (see _rec_start)
         self.disk_warned = False
         self.session_id = _sessions().get(_session_key(doc, chat))            # Claude Code's session
@@ -1272,9 +1273,10 @@ class Session:
         self.proc.stdin.write((json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8"))
         await self.proc.stdin.drain()
 
-    def _err(self, kind, text, raw=None):
-        """An error line for the turn's end, remembering its kind (and a limit's reset time)."""
+    def _err(self, kind, text, raw=None, code=None, log=None):
+        """An error line for the turn's end, remembering its kind (a limit's reset time, a crash's exit code and log)."""
         self.err_kind = kind
+        self.err_code, self.err_log = code, log
         self.err_until = reset_until(raw) if kind == "rate_limit" else None
         return text
 
@@ -1325,7 +1327,7 @@ class Session:
                 if LOST_SESSION in tail:
                     self.lost = True
                 self._end_turn(None if self.stopping
-                               else self._err("died", self.t("died", code=code, tail=tail).strip()))
+                               else self._err("died", self.t("died", code=code, tail=tail).strip(), code=code, log=tail))
 
     async def _on_event(self, ev):
         await self.set_stage("thinking")
@@ -1574,7 +1576,7 @@ class Session:
             await self.push_phase()
             got = await self._take_slot()
             error = None
-            self.err_kind = self.err_until = None
+            self.err_kind = self.err_until = self.err_code = self.err_log = None
             try:
                 if got:
                     self.turn_t0 = time.time()
@@ -1594,7 +1596,7 @@ class Session:
             record = self._rec_finish(error) if got and self.rec is not None else None
             if error:
                 await self.add("system", error, error=True, kind=self.err_kind or "broken",
-                               until=self.err_until)
+                               until=self.err_until, code=self.err_code, log=self.err_log)
             if record:
                 await self.add("turn", "", **record)
             if self.inbox.empty():
@@ -1764,7 +1766,8 @@ class Session:
                 elif self.codex_error:
                     self._end_turn(self._err("broken", self.codex_error))
                 else:
-                    self._end_turn(self._err("died", self.t("codex_died", code=code, tail=tail).strip()))
+                    self._end_turn(self._err("died", self.t("codex_died", code=code, tail=tail).strip(),
+                                             code=code, log=tail))
 
     def _codex_error_text(self, raw):
         """The error line, with the API error code and message from codex's JSON when it has one."""

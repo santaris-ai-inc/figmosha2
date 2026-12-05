@@ -137,6 +137,9 @@ def test_exit_in_the_middle_of_a_turn_is_reported(chat_env):
             await send(c, "dA", "die")
             h = await errored(c, "dA")
             assert clear_uk(errors(h)[0]["text"]) and "0" in errors(h)[0]["text"]
+            died = errors(h)[0]
+            # The exit code is a field of its own: the UI never reads it out of the translated text.
+            assert died["kind"] == "died" and isinstance(died["code"], int)
             await still_works(c, "dA", 1)
         assert len(starts(chat_env)) == 2
     run(go())

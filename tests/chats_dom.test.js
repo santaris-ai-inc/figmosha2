@@ -35,7 +35,7 @@ const wait = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 // The harness is the one of chat_dom.test.js, cut down (no cross imports, one file per area).
 // fake: timers of 150 ms or more are held (p.fire(ms) runs them) and Date.now is a clock the test moves (p.advance).
 const NOW = new Date(2026, 11, 5, 12, 0, 0).getTime();
-async function open({ chats = [row(A), row(B)], last, mode = "chat", lastFirst = false, fake = false, reduce = false } = {}) {
+async function open({ chats = [row(A), row(B)], last, mode = "chat", lastFirst = false, fake = false, reduce = false, skipLast = false } = {}) {
   const sent = [], posted = [], sockets = [], errors = [], held = [], clock = { t: NOW };
   const vc = new VirtualConsole();
   vc.on("jsdomError", (e) => errors.push(e.message));
@@ -92,7 +92,7 @@ async function open({ chats = [row(A), row(B)], last, mode = "chat", lastFirst =
   pm({ type: "identity", name: "Banner", docSig: DOC });
   pm({ type: "ui-mode", mode });
   await wait();
-  const sendLast = () => pm({ type: "chat-last", chat: last === undefined ? null : last });
+  const sendLast = () => skipLast || pm({ type: "chat-last", chat: last === undefined ? null : last });
   if (lastFirst) { sendLast(); await wait(); }
   if (chats) { p.list(chats); await wait(); }
   if (!lastFirst) { sendLast(); await wait(); }
@@ -1096,7 +1096,7 @@ async function errorNotes() {
   p.list([row(A, { state: "idle" }), row(B)]);
   check("a chat that is not in error leaves no limit band", p.$("#gBand").hidden, true);
 
-  p = await thread({ messages: [me(1, "make it blue"), sysMsg(2, "died", "Claude Code stopped (code 137). boom\nline two"), errTurn(3)] });
+  p = await thread({ messages: [me(1, "make it blue"), sysMsg(2, "died", "Claude Code stopped (code 137). boom\nline two", { code: 137, log: "boom\nline two" }), errTurn(3)] });
   check("died: the red note has the exit code", [p.thread().includes(p.tr("note_died", { n: 137 })), !!p.$("#cMsgs .gnote.err")], [true, true]);
   check("the log is folded, with a visible mark", [p.thread().includes("boom"), txt(p.$(".glogbtn")).includes(p.tr("note_log")), p.$(".glogbtn").getAttribute("aria-expanded")], [false, true, "false"]);
   p.click(p.$(".glogbtn"));
@@ -1104,16 +1104,23 @@ async function errorNotes() {
   check("the chip re-runs the turn", txt(p.$("#cChip")), p.tr("chip_rerun"));
   p.click(p.$("#cChip"));
   check("it sends the last message of mine, with the chat id", p.last("chat-send"), { type: "chat-send", chat: A, text: "make it blue" });
-  p = await thread({ messages: [me(1, "first"), cl(2, "ok"), me(3, "second"), sysMsg(4, "died", "Claude Code stopped (code 1)."), errTurn(5)] });
+  p = await thread({ messages: [me(1, "go"), sysMsg(2, "died", "Агент зупинився.", { code: 9, log: "stderr line" }), errTurn(3)] });
+  check("died: the code and the log come from their fields, not from the text", [p.thread().includes(p.tr("note_died", { n: 9 })), p.thread().includes("stderr line")], [true, false]);
+  p.click(p.$(".glogbtn"));
+  check("and the log opens", p.thread().includes("stderr line"), true);
+  p = await thread({ messages: [me(1, "go"), sysMsg(2, "died", "Old text (code 5).\nold tail"), errTurn(3)] });
+  check("old history with no code field: the note still draws, without a code, the log foldable", [p.thread().includes(p.tr("note_died_nocode")), p.thread().includes("old tail"), !!p.$(".glogbtn")], [true, false, true]);
+  check("the died note does not name a provider", [p.tr("note_died", { n: 1 }).toLowerCase().includes("claude"), p.tr("note_died_nocode").toLowerCase().includes("claude")], [false, false]);
+  p = await thread({ messages: [me(1, "first"), cl(2, "ok"), me(3, "second"), sysMsg(4, "died", "Claude Code stopped.", { code: 1 }), errTurn(5)] });
   p.click(p.$("#cChip"));
   check("the LAST message of mine", p.last("chat-send").text, "second");
   check("no tail: no fold button", p.$$(".glogbtn").length, 0);
-  p = await thread({ messages: [sysMsg(2, "died", "Claude Code stopped (code 1). x"), errTurn(3)] });
+  p = await thread({ messages: [sysMsg(2, "died", "Claude Code stopped. x", { code: 1 }), errTurn(3)] });
   check("no message of mine: the chip is hidden", p.$("#cChip").hidden, true);
-  p = await thread({ messages: [me(1, "go"), sysMsg(2, "died", "Claude Code stopped (code 1). <img src=x onerror=1>"), errTurn(3)] });
+  p = await thread({ messages: [me(1, "go"), sysMsg(2, "died", "stopped", { code: 1, log: "<img src=x onerror=1>" }), errTurn(3)] });
   p.click(p.$(".glogbtn"));
   check("a hostile log is text", p.$$("#cMsgs img").length, 0);
-  p = await thread({ messages: [me(1, "go"), sysMsg(2, "died", "Claude Code stopped (code 1). x"), errTurn(3), me(4, "again")] });
+  p = await thread({ messages: [me(1, "go"), sysMsg(2, "died", "stopped", { code: 1 }), errTurn(3), me(4, "again")] });
   check("a new message of mine takes the chip away", p.$("#cChip").hidden, true);
 
   p = await thread({ messages: [me(1, "go"), sysMsg(2, "authentication_failed", "Claude Code is not logged in."), errTurn(3)] });
@@ -1208,6 +1215,29 @@ async function miniBar() {
   check("garbage is ignored", [p.view(), p.errors], ["list", []]);
 }
 
+async function navBeforeBoot() {
+  // The plugin opens on the thread it closed on (lastChat); a notify button or a mini bar click that came first wins.
+  let p = await open({ fake: true, chats: null, skipLast: true });
+  p.pm({ type: "open-chat", chat: B });
+  p.list([row(A), row(B)]);
+  p.pm({ type: "chat-last", chat: A });
+  await wait();
+  check("open-chat before boot is honoured over the remembered chat", [p.view(), p.last("chat-load").chat], ["thread", B]);
+  p = await open({ fake: true, mode: "bar", chats: null, skipLast: true });
+  p.click(p.$("#mini"));
+  p.pm({ type: "ui-mode", mode: "chat" });
+  p.list([row(A, { state: "needs_you" }), row(B)]);
+  p.pm({ type: "chat-last", chat: B });
+  await wait();
+  check("a mini bar click before boot is honoured too (the list: nothing needed me then)", [p.view(), p.of("chat-load").length], ["list", 0]);
+  p = await open({ fake: true, mode: "bar", chats: [row(A, { state: "needs_you" }), row(B)], skipLast: true });
+  p.click(p.$("#mini"));
+  p.pm({ type: "ui-mode", mode: "chat" });
+  p.pm({ type: "chat-last", chat: B });
+  await wait();
+  check("a click on a chat that needs me, before code.js answers: that chat, not the remembered one", [p.view(), p.last("chat-load").chat], ["thread", A]);
+}
+
 async function notifyEvents() {
   let p = await open({ mode: "bar", fake: true, chats: [row(A, { state: "needs_you" }), row(B, { state: "running" })] });
   check("the first chats event after open never notifies", p.code("notify").length, 0);
@@ -1277,7 +1307,7 @@ async function outside() {
 
 (async () => {
   for (const [name, fn] of [["startup", startup], ["navigation", navigation], ["listEvents", listEvents], ["search", search],
-                            ["explicitChat", explicitChat], ["newChat", newChat], ["sendsFromOutside", sendsFromOutside], ["firstRun", firstRun], ["doubleNew", doubleNew], ["listNormal", listNormal], ["holdingAndQueue", holdingAndQueue], ["terminalHolder", terminalHolder], ["skeleton", skeleton], ["emptyAndChips", emptyAndChips], ["findIt", findIt], ["bands", bands], ["foldEarlier", foldEarlier], ["hostileTitle", hostileTitle], ["composerDispatch", composerDispatch], ["restoreOnlyOnTheList", restoreOnlyOnTheList], ["answerKeyHandler", answerKeyHandler], ["liveLine", liveLine], ["reducedMotion", reducedMotion], ["turnRecords", turnRecords], ["doneFooter", doneFooter], ["headerAndMenu", headerAndMenu], ["deletedElsewhere", deletedElsewhere], ["confirmDelete", confirmDelete], ["hostileThread", hostileThread], ["sharedTick", sharedTick], ["foldedMinors", foldedMinors], ["pillComposer", pillComposer], ["questionCards", questionCards], ["confirmCards", confirmCards], ["peekOfAnotherChat", peekOfAnotherChat], ["escEscAndQueued", escEscAndQueued], ["rowMenu", rowMenu], ["startingTimerNeedsASince", startingTimerNeedsASince], ["fixRound1", fixRound1], ["errorNotes", errorNotes], ["lostBridgeMidTurn", lostBridgeMidTurn], ["miniBar", miniBar], ["notifyEvents", notifyEvents], ["taskSixMinors", taskSixMinors], ["outside", outside]]) {
+                            ["explicitChat", explicitChat], ["newChat", newChat], ["sendsFromOutside", sendsFromOutside], ["firstRun", firstRun], ["doubleNew", doubleNew], ["listNormal", listNormal], ["holdingAndQueue", holdingAndQueue], ["terminalHolder", terminalHolder], ["skeleton", skeleton], ["emptyAndChips", emptyAndChips], ["findIt", findIt], ["bands", bands], ["foldEarlier", foldEarlier], ["hostileTitle", hostileTitle], ["composerDispatch", composerDispatch], ["restoreOnlyOnTheList", restoreOnlyOnTheList], ["answerKeyHandler", answerKeyHandler], ["liveLine", liveLine], ["reducedMotion", reducedMotion], ["turnRecords", turnRecords], ["doneFooter", doneFooter], ["headerAndMenu", headerAndMenu], ["deletedElsewhere", deletedElsewhere], ["confirmDelete", confirmDelete], ["hostileThread", hostileThread], ["sharedTick", sharedTick], ["foldedMinors", foldedMinors], ["pillComposer", pillComposer], ["questionCards", questionCards], ["confirmCards", confirmCards], ["peekOfAnotherChat", peekOfAnotherChat], ["escEscAndQueued", escEscAndQueued], ["rowMenu", rowMenu], ["startingTimerNeedsASince", startingTimerNeedsASince], ["fixRound1", fixRound1], ["errorNotes", errorNotes], ["lostBridgeMidTurn", lostBridgeMidTurn], ["miniBar", miniBar], ["navBeforeBoot", navBeforeBoot], ["notifyEvents", notifyEvents], ["taskSixMinors", taskSixMinors], ["outside", outside]]) {
     console.log("\n" + name);
     try { await fn(); } catch (e) { failed++; console.log(" FAIL " + name + " threw: " + (e && e.stack || e)); }
   }
