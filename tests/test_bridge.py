@@ -1180,7 +1180,7 @@ def test_chat_load_answers_with_a_history_event(monkeypatch):
             assert msg["doc"] == "docChat"
             assert msg["event"] == {"kind": "history",
                                     "messages": [{"role": "user", "text": "Привіт"}],
-                                    "busy": True, "activity": "читаю файл", "phase": None,
+                                    "busy": True, "activity": "читаю файл", "phase": None, "ctx": None,
                                     "commands": ["/help"], "lang": "uk"}
         await c.close()
     run(go())

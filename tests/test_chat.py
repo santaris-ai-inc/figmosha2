@@ -2296,7 +2296,7 @@ def test_create_names_and_lists_chats(chat_env):
     assert chats.valid_chat(a["id"]) and chats.valid_chat(b["id"]) and a["id"] != b["id"]
     assert [c["id"] for c in ix.chats] == [b["id"], a["id"]]
     assert ix.current == b["id"]
-    assert set(a) == {"id", "title", "created", "updated", "done_at", "seen_at", "stopped", "ok", "mode", "level"}
+    assert set(a) == {"id", "title", "created", "updated", "done_at", "seen_at", "stopped", "ok", "mode", "level", "ctx"}
 
 
 def test_title_from_first_words():
@@ -3618,6 +3618,67 @@ def test_step_marker_becomes_phase_step(chat_env):
                     {k: v for k, v in s.items() if k != "ms"} for s in rec["steps"]]
                 row = next(r for r in chat.chats_event("dP12")["chats"] if r["id"] == cid)
                 assert row["step"] is None            # the turn is over
+    run(go())
+
+
+def ctx_row(doc, cid):
+    return next(r for r in chat.chats_event(doc)["chats"] if r["id"] == cid)
+
+
+def test_context_percent_from_usage(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "dX1") as t:
+                cid = await new_chat(c, "dX1")
+                assert ctx_row("dX1", cid)["ctx"] is None
+                await post(c, "/chat/send", doc="dX1", chat=cid, text="CTX: 20000 4000 0 200000 hi")
+                h = await chat_idle(c, "dX1", cid, 1)
+                assert h["ctx"] == 12
+                assert [e["pct"] for e in t.events if e["kind"] == "ctx"] == [12]
+                assert ctx_row("dX1", cid)["ctx"] == 12
+                # the same value again is no event; a subagent's own context is ignored
+                await post(c, "/chat/send", doc="dX1", chat=cid, text="CTXSUB: 190000 again")
+                await chat_idle(c, "dX1", cid, 2)
+                assert [e["pct"] for e in t.events if e["kind"] == "ctx"] == [12]
+                assert ctx_row("dX1", cid)["ctx"] == 12
+            return cid
+    cid = run(go())
+    chat.reset()               # a restart: no session, the entry still has it
+    assert ctx_row("dX1", cid)["ctx"] == 12
+
+    async def again():
+        async with bridge_client() as c:
+            assert (await history(c, "dX1"))["ctx"] == 12
+    run(again())
+
+
+def test_context_window_defaults_to_200k(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            cid = await new_chat(c, "dX2")
+            await post(c, "/chat/send", doc="dX2", chat=cid, text="CTX: 40000 0 0 - hi")
+            assert (await chat_idle(c, "dX2", cid, 1))["ctx"] == 20
+    run(go())
+
+
+def test_context_window_is_the_largest_one_the_result_reports(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "dX3") as t:
+                cid = await new_chat(c, "dX3")
+                await post(c, "/chat/send", doc="dX3", chat=cid, text="CTX: 100000 0 0 200000,1000000 hi")
+                h = await chat_idle(c, "dX3", cid, 1)
+                assert h["ctx"] == 10
+                assert [e["pct"] for e in t.events if e["kind"] == "ctx"] == [50, 10]   # 200k until the result
+    run(go())
+
+
+def test_context_percent_stays_within_0_to_100(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            cid = await new_chat(c, "dX4")
+            await post(c, "/chat/send", doc="dX4", chat=cid, text="CTX: 900000 0 0 200000 hi")
+            assert (await chat_idle(c, "dX4", cid, 1))["ctx"] == 100
     run(go())
 
 

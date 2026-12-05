@@ -629,6 +629,19 @@ def test_codex_default_model_without_config_is_the_first_listed():
     run(go())
 
 
+def test_codex_has_no_context_meter(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "dA9") as t:
+                await use_codex(c)
+                await send(c, "dA9", "say hi")
+                h = await idle_with(c, "dA9", 1)
+                assert h["ctx"] is None
+                assert not [e for e in t.events if e["kind"] == "ctx"]
+                assert all(r["ctx"] is None for r in chat.chats_event("dA9")["chats"])
+    run(go())
+
+
 # ─── models ───────────────────────────────────────────────────────────────
 
 def test_models_come_from_the_bridge_per_provider():

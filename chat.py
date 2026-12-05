@@ -51,6 +51,7 @@ WORKDIR = HERE
 STOP_GRACE = 5.0       # seconds an interrupted turn gets before the process is killed
 HISTORY_LIMIT = 500    # messages kept per file
 ACTIVITY_LIMIT = 30
+CTX_WINDOW = 200_000        # the context window assumed until a result reports the real one
 MAX_IMAGES = 8
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 
@@ -1115,6 +1116,9 @@ class Session:
         self.turn_t0 = 0.0          # epoch s the last turn began: pen writes since then are its own
         self.changes = None         # the running turn's changes {n, items}; None between turns
         self.violated = False       # a read-only chat that wrote was already reported in this turn
+        self.ctx = chats.ctx_of(index(doc).get(chat) or {})     # context use 0-100; None = unknown (always for Codex)
+        self.ctx_window = CTX_WINDOW    # the model's context window, from the last result
+        self.ctx_tokens = None          # the last assistant message's prompt tokens
         h = _read_json(self._history_file(), {})
         h = h if isinstance(h, dict) else {}
         msgs = h.get("messages") if isinstance(h.get("messages"), list) else []
@@ -1152,11 +1156,26 @@ class Session:
             print(f"[chat] cannot save history of {self.doc}: {e!r}", file=sys.stderr, flush=True)
             return False
 
+    async def _set_ctx(self, tokens=None, window=None):
+        """Recompute the context use from the last prompt tokens and the window; tell the tabs
+        (and the chats list) only when the percent changed."""
+        if tokens is not None:
+            self.ctx_tokens = tokens
+        if window:
+            self.ctx_window = window
+        if self.ctx_tokens is None:
+            return
+        pct = max(0, min(100, round(100 * self.ctx_tokens / self.ctx_window)))
+        if pct != self.ctx:
+            self.ctx = pct
+            await self.push({"kind": "ctx", "pct": pct})
+            await notify(self.doc)
+
     def state(self):
         st = settings_state()
         prov = st["settings"]["provider"]
         return {"ok": True, "doc": self.doc, "chat": self.chat, "messages": self.messages, "busy": self.busy,
-                "activity": self.activity, "phase": self.phase_now(),
+                "activity": self.activity, "phase": self.phase_now(), "ctx": self.ctx,
                 "session": self.thread_id if prov == "codex" else self.session_id,
                 "commands": commands_for(prov), "lang": self.lang,
                 "providers": st["providers"], "settings": st["settings"], "models": st["models"]}
@@ -1582,6 +1601,11 @@ class Session:
                 self.api_error = str(ev.get("error") or "") or None
                 return
             self.step_tail = ""         # a partial line held from the stream is not the next message's
+            u = ev.get("message", {}).get("usage") if isinstance(ev.get("message"), dict) else None
+            if isinstance(u, dict) and not ev.get("parent_tool_use_id"):    # a subagent has its own context
+                n = sum(u.get(k) if type(u.get(k)) is int else 0 for k in
+                        ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+                await self._set_ctx(tokens=n)
             for b in (ev.get("message") or {}).get("content") or []:
                 if b.get("type") == "text" and b.get("text", "").strip():
                     await self._reply(b["text"])
@@ -1593,6 +1617,11 @@ class Session:
                     await self.push({"kind": "activity", "text": line})
                     await self.set_stage("tool", line)
         elif t == "result":
+            mu = ev.get("modelUsage")
+            wins = [m.get("contextWindow") for m in mu.values() if isinstance(m, dict)] if isinstance(mu, dict) else []
+            wins = [w for w in wins if type(w) in (int, float) and w > 0]
+            if wins:
+                await self._set_ctx(window=int(max(wins)))
             err = None
             if ev.get("is_error") and not self.stopping:
                 errs = ev.get("errors") if isinstance(ev.get("errors"), list) else []
@@ -1829,6 +1858,7 @@ class Session:
                 await self._commit_undo()
             index(self.doc).touch(self.chat, done_at=int(time.time()), stopped=self.stopping,
                                   ok=error is None)
+            index(self.doc).set_ctx(self.chat, self.ctx)
             record = self._rec_finish(error) if got and self.rec is not None else None
             if error:
                 await self.add("system", error, error=True, kind=self.err_kind or "broken",
@@ -2569,6 +2599,7 @@ def chats_event(doc):
                "state": state, "phase": code,
                "undo": _undo_of(doc, s, writes), "sub": sub, "ask": ask,
                "mode": chats.mode_of(e), "level": chats.level_of(e),
+               "ctx": s.ctx if s else chats.ctx_of(e),
                "step": list(s.step) if s and s.step and code else None}
         err = _row_err(state, msgs)
         if err:

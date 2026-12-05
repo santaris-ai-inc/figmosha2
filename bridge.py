@@ -1493,7 +1493,7 @@ async def _chat_from_plugin(ws, conn_id, m):
             st = chat.load(doc, m.get("lang"), m.get("chat"))
             await ws.send_str(json.dumps({"type": "chat", "doc": doc, "chat": st["chat"], "event": {
                 "kind": "history", "messages": st["messages"], "busy": st["busy"],
-                "activity": st["activity"], "phase": st.get("phase"), "commands": st["commands"], "lang": st["lang"],
+                "activity": st["activity"], "phase": st.get("phase"), "ctx": st.get("ctx"), "commands": st["commands"], "lang": st["lang"],
                 **{k: st[k] for k in ("providers", "settings", "models") if k in st}}},
                 ensure_ascii=False))
     except Exception as e:   # a chat failure must not drop the plugin socket

@@ -23,6 +23,10 @@ What it does is chosen by the first word of the user's text:
                         way the real agent runs figmosha.py exec) as a tool call, then say the outcome
     EXECHOLD: <js>      the same, then hold the turn like `hold` (the chat keeps the pen)
     PEXECHOLD: <js>     the same as EXECHOLD, sent with "parallel": true (a read; takes no pen)
+    CTX: <in> <read> <created> <windows> <text>
+                        say <text> with that usage on the assistant event; the result carries
+                        modelUsage with those context windows (comma list; "-" for none)
+    CTXSUB: <in> <text> a subagent's assistant event (parent_tool_use_id set) with that usage, then <text>
     slow                say "starting", then wait (up to 30 s) for an interrupt
     hang                ignore everything, including interrupts, for 60 s
     crash               print "boom" to stderr and exit with code 3
@@ -109,8 +113,14 @@ def say(text):
                                           "content": [{"type": "text", "text": text}]}})
 
 
+MODEL_USAGE = {}
+
+
 def result(subtype="success", text=""):
-    out({"type": "result", "subtype": subtype, "is_error": subtype != "success", "result": text})
+    ev = {"type": "result", "subtype": subtype, "is_error": subtype != "success", "result": text}
+    if MODEL_USAGE:
+        ev["modelUsage"] = MODEL_USAGE
+    out(ev)
 
 
 SLASH = [
@@ -256,6 +266,19 @@ def turn(msg):
         if word in ("EXECHOLD:", "PEXECHOLD:"):
             wait_release()
         say(outcome)
+    elif word == "CTX:":
+        n_in, n_read, n_new, wins, text = rest.split(" ", 4)
+        if wins != "-":
+            MODEL_USAGE.update({f"model-{i}": {"contextWindow": int(w)} for i, w in enumerate(wins.split(","))})
+        out({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": text}],
+                                              "usage": {"input_tokens": int(n_in), "output_tokens": 5,
+                                                        "cache_read_input_tokens": int(n_read),
+                                                        "cache_creation_input_tokens": int(n_new)}}})
+    elif word == "CTXSUB:":
+        n_in, _, text = rest.partition(" ")
+        out({"type": "assistant", "parent_tool_use_id": "toolu_sub",
+             "message": {"role": "assistant", "content": [], "usage": {"input_tokens": int(n_in)}}})
+        say(text)
     elif word == "tool":
         out({"type": "assistant", "message": {"role": "assistant", "content": [
             {"type": "tool_use", "id": "toolu_1", "name": "Bash",

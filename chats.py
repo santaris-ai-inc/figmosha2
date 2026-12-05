@@ -59,7 +59,7 @@ def _entry(cid, title="", mode="edit"):
     now = int(time.time())
     return {"id": cid, "title": title, "created": now, "updated": now,
             "done_at": None, "seen_at": None, "stopped": False, "ok": None,
-            "mode": mode, "level": None}
+            "mode": mode, "level": None, "ctx": None}
 
 
 def mode_of(entry):
@@ -70,6 +70,12 @@ def mode_of(entry):
 def level_of(entry):
     """An entry's thinking level: fast, deep, or None for the general settings."""
     return entry.get("level") if entry.get("level") in LEVELS else None
+
+
+def ctx_of(entry):
+    """An entry's context use, 0-100; an old entry, or a bad value, reads as None."""
+    v = entry.get("ctx")
+    return v if type(v) is int and 0 <= v <= 100 else None
 
 
 def _needs_you(messages):
@@ -267,6 +273,14 @@ class Index:
             e["mode"] = mode
         if level is not ...:
             e["level"] = level
+        return self.save()
+
+    def set_ctx(self, cid, ctx):
+        """Store a chat's context use. Not a use of the chat: `updated` stays."""
+        e = self.get(cid)
+        if not e or e.get("ctx") == ctx:
+            return False
+        e["ctx"] = ctx
         return self.save()
 
     def mark_seen(self, cid):
