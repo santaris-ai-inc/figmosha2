@@ -1358,10 +1358,14 @@ async def _chat_from_plugin(ws, conn_id, m):
     doc = (PLUGINS.get(conn_id) or {}).get("docSig")
 
     async def refuse(error):
-        # The UI shows a toast and puts the text back: a send is never silently lost.
+        # The UI shows a toast and puts the text back: a send is never silently lost. The event names
+        # the request it answers (`for`) and, on the envelope, the chat it was about, so a refused
+        # `chat-seen` of a deleted chat is not taken for a failed send.
         try:
-            await ws.send_str(json.dumps({"type": "chat", "doc": doc, "event": {
-                "kind": "refused", "error": error}}))
+            out = {"type": "chat", "doc": doc, "event": {"kind": "refused", "error": error, "for": m["type"]}}
+            if isinstance(m.get("chat"), str):
+                out["chat"] = m["chat"]
+            await ws.send_str(json.dumps(out))
         except Exception:
             pass
 
@@ -1403,7 +1407,7 @@ async def _chat_from_plugin(ws, conn_id, m):
             st = chat.load(doc, m.get("lang"), m.get("chat"))
             await ws.send_str(json.dumps({"type": "chat", "doc": doc, "chat": st["chat"], "event": {
                 "kind": "history", "messages": st["messages"], "busy": st["busy"],
-                "activity": st["activity"], "commands": st["commands"], "lang": st["lang"],
+                "activity": st["activity"], "phase": st.get("phase"), "commands": st["commands"], "lang": st["lang"],
                 **{k: st[k] for k in ("providers", "settings", "models") if k in st}}},
                 ensure_ascii=False))
     except Exception as e:   # a chat failure must not drop the plugin socket

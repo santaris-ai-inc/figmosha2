@@ -280,6 +280,9 @@ def reset():
     SESSIONS.clear()
     SLOTS.clear()
     _SENT.clear()
+    for st in _NOTIFY.values():
+        st["timer"].cancel()
+    _NOTIFY.clear()
     _HISTORY.clear()
     _INDEXES.clear()
     _FOUND = None
@@ -1033,7 +1036,7 @@ class Session:
         st = settings_state()
         prov = st["settings"]["provider"]
         return {"ok": True, "doc": self.doc, "chat": self.chat, "messages": self.messages, "busy": self.busy,
-                "activity": self.activity,
+                "activity": self.activity, "phase": self.phase_now(),
                 "session": self.thread_id if prov == "codex" else self.session_id,
                 "commands": commands_for(prov), "lang": self.lang,
                 "providers": st["providers"], "settings": st["settings"], "models": st["models"]}
@@ -1120,6 +1123,16 @@ class Session:
             if e["id"] == self.agent:
                 return {"holder": (st["holder"] or {}).get("label"), "position": i + 1}
         return None
+
+    def phase_now(self):
+        """The current phase event, as the tabs get it (None when no turn runs). A window that opens
+        the chat, or reconnects, reads it from the history: the bridge sends a phase only when it changes."""
+        code = phase_of(self)
+        if code is None:
+            return None
+        at = self.phase_at if self.phase_sent is not None and self.phase_sent[0] == code else int(time.time() * 1000)
+        return {"phase": code, "text": self.stage_text if code in ("tool", "pen_held") else "", "since": at,
+                "pen": self.pen_info() if code == "pen_wait" else None}
 
     async def push_phase(self):
         """Tell the tabs when the phase, its text or the pen line changed. `since` moves with the code."""
@@ -2342,12 +2355,40 @@ def chats_event(doc):
     return {"kind": "chats", "current": ix.current, "chats": rows, "pen": st, "running": running}
 
 
-async def notify(doc):
-    """Tell every tab of the file the chats list, when something in it changed."""
+NOTIFY_GAP = 0.25       # s: the list goes to the tabs at most this often when it changes in a burst
+_NOTIFY = {}            # doc -> {"loop", "timer", "dirty"} while the gap after a send runs
+
+
+async def _send_chats(doc):
     ev = chats_event(doc)
     if _SENT.get(doc) != ev:
         _SENT[doc] = ev
         await _push_doc(doc, ev)
+
+
+def _notify_tail(doc, st):
+    """The gap is over: one more send when something changed during it."""
+    if _NOTIFY.get(doc) is st:
+        del _NOTIFY[doc]
+    if st["dirty"]:
+        task = st["loop"].create_task(_send_chats(doc))
+        _TASKS.add(task)
+        task.add_done_callback(_TASKS.discard)
+
+
+async def notify(doc):
+    """Tell every tab of the file the chats list, when something in it changed. The first change goes
+    out at once; the rest of a burst (a tool call every few ms) comes as one event after the gap.
+    The manage ops (new, rename, delete, seen) push by themselves, at once."""
+    loop = asyncio.get_running_loop()
+    st = _NOTIFY.get(doc)
+    if st is not None and st["loop"] is loop:
+        st["dirty"] = True
+        return
+    st = {"loop": loop, "dirty": False}
+    st["timer"] = loop.call_later(NOTIFY_GAP, _notify_tail, doc, st)
+    _NOTIFY[doc] = st
+    await _send_chats(doc)
 
 
 def doc_of_agent(agent):

@@ -1180,7 +1180,7 @@ def test_chat_load_answers_with_a_history_event(monkeypatch):
             assert msg["doc"] == "docChat"
             assert msg["event"] == {"kind": "history",
                                     "messages": [{"role": "user", "text": "Привіт"}],
-                                    "busy": True, "activity": "читаю файл",
+                                    "busy": True, "activity": "читаю файл", "phase": None,
                                     "commands": ["/help"], "lang": "uk"}
         await c.close()
     run(go())
@@ -1197,7 +1197,22 @@ def test_chat_send_refused_by_chat_is_reported_to_the_window(monkeypatch):
             await hello(t, "F", "docChat")
             await t.ws.send_str(json.dumps({"type": "chat-send", "text": ""}))
             await asyncio.sleep(0.1)
-            assert t.chat_events() == [{"kind": "refused", "error": "empty message"}]
+            assert t.chat_events() == [{"kind": "refused", "error": "empty message", "for": "chat-send"}]
+        await c.close()
+    run(go())
+
+
+def test_a_refusal_names_its_request_and_chat():
+    async def go():
+        c = await make_client()
+        async with ChatTab(c) as t:
+            await hello(t, "F", "docChat")
+            await t.ws.send_str(json.dumps({"type": "chat-seen", "chat": "c0nosuchx"}))
+            await t.ws.send_str(json.dumps({"type": "chat-stop", "chat": "c0nosuchx"}))
+            await asyncio.sleep(0.1)
+            msgs = [m for m in t.received if m.get("type") == "chat"]
+            assert [(m["event"]["kind"], m["event"]["for"], m["chat"]) for m in msgs] == [
+                ("refused", "chat-seen", "c0nosuchx"), ("refused", "chat-stop", "c0nosuchx")]
         await c.close()
     run(go())
 

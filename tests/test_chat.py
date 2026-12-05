@@ -2726,6 +2726,35 @@ def test_a_full_turn_record_keeps_its_terminal_step(chat_env):
         assert rec["steps"][0]["text"] == "s0"
 
 
+def test_a_pen_wait_becomes_a_pen_step_naming_the_holder(chat_env, monkeypatch):
+    s = chat.session("dT", chat.index("dT").create("")["id"])
+    monkeypatch.setattr(s, "pen_info", lambda: {"holder": "Audit autolayout", "position": 1})
+    s._rec_start()
+    s._rec_pen("pen_wait")
+    s.rec["pen_at"] -= 14000
+    s._rec_pen("pen_held")
+    rec = s._rec_finish(None)
+    assert [(x["k"], x["text"]) for x in rec["steps"]] == [("pen", "Audit autolayout")]
+    assert 13000 <= rec["steps"][0]["ms"] < 20000
+
+
+def test_a_codex_turn_record_has_the_same_shape(chat_env):
+    s = chat.session("dT", chat.index("dT").create("")["id"])
+
+    async def go():
+        s._rec_start()
+        s.rec["t0"] -= 2300
+        await s._codex_activity("Read naming rules")
+        await s._codex_activity("Moved 3 frames")
+        return s._rec_finish(None)
+
+    rec = asyncio.run(go())
+    assert [x["k"] for x in rec["steps"]] == ["thought", "done", "done"]
+    assert rec["steps"][0]["text"] == "" and rec["steps"][0]["ms"] >= 2300
+    assert [x["text"] for x in rec["steps"][1:]] == ["Read naming rules", "Moved 3 frames"]
+    assert rec["end"] == "done" and rec["ms"] >= 2300
+
+
 def run_for(coro, seconds=30):
     """A test that holds turns fails fast instead of hanging the suite."""
     asyncio.run(asyncio.wait_for(coro, seconds))
@@ -2859,11 +2888,41 @@ def test_phase_events_follow_the_turn(chat_env, monkeypatch):
                     wait = await until(lambda: next((e for e in phases(t, b) if e["phase"] == "pen_wait"), None),
                                        what="pen_wait phase")
                     assert wait["pen"] == {"holder": "Alpha", "position": 1}
+                    # a window that opens this chat now gets the same phase in its history
+                    n = len(t.frames)
+                    await t.ws.send_str(json.dumps({"type": "chat-load", "chat": b}))
+                    ev = await until(lambda: next((f["event"] for f in t.frames[n:] if f["event"]["kind"] == "history"), None),
+                                     what="history of the waiting chat")
+                    assert ev["phase"] == {k: v for k, v in wait.items() if k != "kind"}
                     held = await until(lambda: next((e for e in reversed(phases(t, a)) if e["phase"] == "pen_held"), None),
                                        what="pen_held phase")
                     assert held["pen"] is None
                 finally:
                     release(chat_env)
+    run_for(go())
+
+
+def test_a_burst_of_changes_sends_the_first_at_once_and_the_rest_as_one(chat_env, monkeypatch):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "dA") as t:
+                tick = {"n": 0}
+
+                def changing(doc):
+                    tick["n"] += 1
+                    return {"kind": "chats", "current": None, "chats": [], "pen": None, "running": 0, "n": tick["n"]}
+                monkeypatch.setattr(chat, "chats_event", changing)
+                sent = lambda: [f["event"]["n"] for f in t.frames if f["event"]["kind"] == "chats" and "n" in f["event"]]
+                for _ in range(20):
+                    await chat.notify("dA")
+                await until(lambda: len(sent()) == 1, what="the first event")      # at once, before the gap ends
+                assert len(sent()) == 1
+                await until(lambda: len(sent()) == 2, what="the trailing event")
+                await asyncio.sleep(chat.NOTIFY_GAP * 2)
+                assert len(sent()) == 2                      # twenty changes, two events
+                assert sent()[-1] == tick["n"]               # the last one carries the latest state
+                await chat.notify("dA")
+                await until(lambda: len(sent()) == 3, what="a change after the quiet")   # at once, not after a gap
     run_for(go())
 
 
