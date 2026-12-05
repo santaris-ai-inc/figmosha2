@@ -199,6 +199,26 @@
 
   #chat { display:none; flex:1; min-height:0; position:relative; flex-direction:column; font-size:13px; font-weight:400; color:var(--text); background:var(--sunken); }
   body.chatmode #chat { display:flex; }
+  .gscreen { flex:1; min-height:0; display:flex; flex-direction:column; }
+  .gscreen[hidden], .gband[hidden], .gpeek[hidden], .gsearch[hidden] { display:none; }
+  .ghead { flex:none; display:flex; align-items:center; gap:6px; padding:6px 8px 6px 12px; min-height:40px; background:var(--surface); box-shadow:inset 0 -1px var(--line); }
+  .gfile, .gtitle { flex:1; min-width:0; font-size:13px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .gsum, .gstatus { flex:none; font-size:11px; color:var(--muted); white-space:nowrap; }
+  .gbtn { flex:none; width:28px; height:28px; padding:0; border:0; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; background:transparent; color:var(--muted); cursor:pointer; }
+  .gbtn:hover { color:var(--text); background:var(--hover); }
+  .gbtn:focus-visible, .grow:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .gbtn svg { width:18px; height:18px; }
+  .gband, .gpeek { flex:none; display:flex; gap:6px; padding:5px 12px; font-size:12px; color:var(--muted); background:var(--sunken); }
+  .gsearch { flex:none; margin:6px 8px 0; padding:6px 10px; border:1px solid var(--line); border-radius:var(--r-md); background:var(--surface); color:var(--text); font:inherit; font-size:13px; }
+  .gscroll { flex:1; overflow-y:auto; padding:6px 8px 12px; overscroll-behavior:contain; scrollbar-width:none; }
+  .gscroll::-webkit-scrollbar { display:none; }
+  .ggroup { margin:10px 0 2px; padding:0 4px; font-size:11px; font-weight:600; color:var(--muted); }
+  .grow { width:100%; display:flex; align-items:center; gap:8px; padding:8px 6px; border:0; border-radius:var(--r-md); background:transparent; color:var(--text); font:inherit; font-size:13px; text-align:left; cursor:pointer; }
+  .grow:hover { background:var(--hover); }
+  .grow .gl { flex:none; width:14px; text-align:center; }
+  .grow .gt { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .grow .gw { flex:none; font-size:11px; color:var(--faint); font-variant-numeric:tabular-nums; }
+  .tone-warn { color:var(--warn); } .tone-err { color:var(--err); } .tone-ok { color:var(--ok); } .tone-muted { color:var(--muted); } .tone-faint { color:var(--faint); } .tone-text { color:var(--text); }
   .msgs { flex:1; overflow-y:auto; padding:12px 12px 16px; display:flex; flex-direction:column; gap:4px; overscroll-behavior:contain; }
   .hint { margin:auto 16px; text-align:center; color:var(--muted); font-size:13px; line-height:1.5; }
   .mrow { display:flex; flex-direction:column; gap:4px; max-width:85%; }
@@ -487,7 +507,30 @@
   </div>
   </div>
   <section id="chat" aria-label="Чат з Claude">
-    <div class="msgs" id="cMsgs" aria-live="polite"></div>
+    <!-- Two screens: the file's chats and one chat's thread. The composer below is shared by both. -->
+    <div class="gscreen" id="gList">
+      <div class="ghead">
+        <span class="gfile" id="gFile"></span>
+        <span class="gsum" id="gSum"></span>
+        <button class="gbtn" id="gSearchBtn" type="button" aria-expanded="false" aria-controls="gSearch"><svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20l-3.5-3.5"/></g></svg></button>
+        <button class="gbtn" id="gNew" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" d="M12 5v14M5 12h14"/></svg></button>
+      </div>
+      <div class="gband" id="gBand" hidden></div>
+      <input class="gsearch" id="gSearch" type="search" autocomplete="off" hidden>
+      <div class="gscroll" id="gGroups"></div>
+    </div>
+    <div class="gscreen" id="gThread" hidden>
+      <div class="ghead">
+        <button class="gbtn" id="gBack" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m15 5l-6 7l6 7"/></svg></button>
+        <span class="gtitle" id="gTitle"></span>
+        <span class="gstatus" id="gStatus"></span>
+        <span class="gmeter" id="gMeter" hidden></span>
+        <button class="gbtn" id="gMore" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 10.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 0 0 0-3m7 0a1.5 1.5 0 1 0 0 3a1.5 1.5 0 0 0 0-3m7 0a1.5 1.5 0 1 0 0 3a1.5 1.5 0 0 0 0-3"/></svg></button>
+      </div>
+      <div class="gband" id="gBandT" hidden></div>
+      <div class="msgs" id="cMsgs" aria-live="polite"></div>
+      <div class="gpeek" id="gPeek" hidden></div>
+    </div>
     <div class="toast" id="cToast" role="status"></div>
     <div class="glow" id="cGlow" aria-hidden="true"></div>
     <form class="compose" id="cCompose">
@@ -884,6 +927,7 @@ const ICONS = {
 // The bar status line is English in both, as before.
 const I18N = {
   uk: {
+    placeholderNew: "Напиши, що зробити: це відкриє новий чат", untitled: "Без назви", listNew: "Новий чат", listSearch: "Пошук чатів", listSearchPh: "Знайти чат", listBack: "До списку чатів", listMore: "Ще", listEmptyH: "У цьому файлі ще немає чатів", listEmptyP: "Напиши Claude, що зробити, і почнеться перший.", listNone: "Нічого не знайдено", grp_needs_you: "Чекають на тебе", grp_error: "Помилки", grp_working: "Працюють", grp_queued_slot: "У черзі", grp_done: "Готово", grp_earlier: "Раніше",
     step_done: "[готово]", step_error: "[помилка]", step_stopped: "[стоп]", long_suffix: "довше, ніж зазвичай",
     sum_chats: "{n} чатів", sum_working: "{n} працюють", sum_needs: "{n} чекають на тебе",
     mini_needs: "{n} чекають на тебе", mini_err: "{title}: помилка", mini_work: "{title} · {n} працюють", mini_done: "{n} готово", mini_ready: "готово до роботи", mini_connecting: "підключаюсь…", mini_outdated: "перезапусти плагін", mini_offline: "міст не відповідає",
@@ -934,6 +978,7 @@ const I18N = {
     ctxGenPrompt: "Склади контекст проєкту для цього файлу за скілом project-context: пройди файл (сторінки, змінні, стилі, компоненти, як названо шари) і запиши короткий конспект у контекст проєкту через h.projectSet. Потім коротко скажи, що записав.",
   },
   en: {
+    placeholderNew: "Tell Claude what to do: this opens a new chat", untitled: "Untitled", listNew: "New chat", listSearch: "Search chats", listSearchPh: "Find a chat", listBack: "Back to the chats", listMore: "More", listEmptyH: "No chats in this file yet", listEmptyP: "Tell Claude what to do and the first one starts.", listNone: "Nothing found", grp_needs_you: "Waiting for you", grp_error: "Errors", grp_working: "Working", grp_queued_slot: "Queued", grp_done: "Done", grp_earlier: "Earlier",
     step_done: "[done]", step_error: "[error]", step_stopped: "[stopped]", long_suffix: "longer than usual",
     sum_chats: "{n} chats", sum_working: "{n} working", sum_needs: "{n} need you",
     mini_needs: "{n} need you", mini_err: "{title} failed", mini_work: "{title} · {n} working", mini_done: "{n} done", mini_ready: "ready", mini_connecting: "connecting…", mini_outdated: "re-run plugin", mini_offline: "bridge disconnected",
@@ -984,6 +1029,7 @@ const I18N = {
     ctxGenPrompt: "Draft the project context for this file with the project-context skill: go through the file (pages, variables, styles, components, how layers are named) and write a short summary into the project context with h.projectSet. Then say briefly what you wrote.",
   },
   vi: {
+    placeholderNew: "Nói cho Claude biết cần làm gì: sẽ mở một chat mới", untitled: "Chưa đặt tên", listNew: "Chat mới", listSearch: "Tìm chat", listSearchPh: "Tìm một chat", listBack: "Về danh sách chat", listMore: "Thêm", listEmptyH: "Tệp này chưa có chat nào", listEmptyP: "Nói cho Claude biết cần làm gì để bắt đầu chat đầu tiên.", listNone: "Không tìm thấy gì", grp_needs_you: "Đang chờ bạn", grp_error: "Lỗi", grp_working: "Đang chạy", grp_queued_slot: "Đang xếp hàng", grp_done: "Xong", grp_earlier: "Trước đó",
     step_done: "[xong]", step_error: "[lỗi]", step_stopped: "[dừng]", long_suffix: "lâu hơn thường lệ",
     sum_chats: "{n} chat", sum_working: "{n} đang làm", sum_needs: "{n} cần bạn",
     mini_needs: "{n} chat cần bạn", mini_err: "{title} lỗi", mini_work: "{title} · {n} đang làm", mini_done: "{n} chat xong", mini_ready: "sẵn sàng", mini_connecting: "đang kết nối…", mini_outdated: "chạy lại plugin", mini_offline: "mất kết nối bridge",
@@ -1090,7 +1136,7 @@ function sendHello() {
       fileKey: identity.fileKey, name: identity.name, docSig: identity.docSig,
     }));
   } catch (e) {}
-  chatLoad();  // the bridge now knows this file: ask for its chat
+  chatHello();  // the bridge now knows this file: ask for its chats
   sendProject();
   try { ws.send(JSON.stringify({ type: "project-user-get" })); } catch (e) {}
 }
@@ -1145,7 +1191,7 @@ function render() {
   iconEl.setAttribute("aria-label", label);
   document.body.className = (failed ? "err" : stale ? "ok outdated" : offer ? "ok update" : state)
     + (multi ? " multi" : "") + (busy ? " busy" : "")
-    + (uiMode === "chat" ? " chatmode" : "") + (unread ? " unread" : "") + (chat.busy ? " cbusy" : "");
+    + (uiMode === "chat" ? " chatmode" : "") + (unread ? " unread" : "") + (anyBusy() ? " cbusy" : "");
 }
 
 // A failed exec turns the status icon red for 2s, then it goes back to normal.
@@ -1246,7 +1292,7 @@ function connect() {
       render();
       renderChat();
     } else if (msg.type === "chat") {
-      if (msg.doc === identity.docSig) chatEvent(msg.event);
+      if (msg.doc === identity.docSig) chatEvent(msg.event, msg.chat);
     } else if (msg.type === "new-doc-id") {
       // This file is a copy of another open file: code.js takes a new id, then says hello again.
       parent.postMessage({ pluginMessage: { type: "new-doc-id" } }, "*");
@@ -1324,6 +1370,7 @@ window.onmessage = (e) => {
   if (m.type === "settings") { applySettings(m); return; }  // stored scale and theme, on start
   if (m.type === "onboarding") { showOnboard(m.show === true); return; }  // first run of this user
   if (m.type === "welcome") { showWelcome(m.show === true); return; }  // first run in this file
+  if (m.type === "chat-last") { lastChat = typeof m.chat === "string" ? m.chat : null; boot(); return; }   // from code.js
   if (m.type === "notice-skips") { skips = { update: m.update || null, rerun: m.rerun || null }; render(); renderChat(); return; }
   if (m.type === "result" || m.type === "error") {
     if (m.type === "error") flashError();
@@ -1402,12 +1449,24 @@ function chatSend(body, withCtx) {
   if (!ws || ws.readyState !== WebSocket.OPEN) { toast(t("noBridge")); return false; }
   // A slash command goes without the selection, except a workflow run, which needs it.
   if (ctxNow && !ctxOff && (withCtx || !/^\/\S/.test(body.text || ""))) body = Object.assign({}, body, { context: ctxNow });
-  try { ws.send(JSON.stringify(Object.assign({ type: "chat-send" }, body))); } catch (e) { toast(t("notSent")); return false; }
+  // Always this window's own chat: the bridge's "current chat" is shared by every tab of the file.
+  try { ws.send(JSON.stringify(Object.assign({ type: "chat-send", chat: openId }, body))); } catch (e) { toast(t("notSent")); return false; }
   return true;
 }
-function chatLoad() {
-  if (!ws || ws.readyState !== WebSocket.OPEN || !identity.docSig) return;
-  try { ws.send(JSON.stringify({ type: "chat-load", lang: uiLang })); } catch (e) {}  // lang: the chat language
+// One message to the bridge; false when the socket is not there.
+function wsSend(m) {
+  if (!ws || ws.readyState !== WebSocket.OPEN || !identity.docSig) return false;
+  try { ws.send(JSON.stringify(m)); return true; } catch (e) { return false; }
+}
+// A message to code.js (clientStorage lives there).
+const toCode = (m) => parent.postMessage({ pluginMessage: m }, "*");
+// (Re)load the open chat; with none open there is nothing to load. lang: the chat language.
+function chatLoad() { if (openId) wsSend({ type: "chat-load", chat: openId, lang: uiLang }); }
+// The socket is up and the file known: the list, the agent settings, which chat was open last time.
+function chatHello() {
+  wsSend({ type: "chat-list" });      // the bridge answers with the list and the agent settings
+  if (!booted) toCode({ type: "chat-last-get" });
+  chatLoad();
 }
 
 let toastTimer = null;
@@ -1416,10 +1475,13 @@ function toast(text) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove("on"), 2600);
 }
 
-function chatEvent(ev) {
+// Every event names its chat (chatId). Only the open chat's events reach the thread; the others
+// reach the list through the file's `chats` event. The bridge's "current chat" is never used here.
+function chatEvent(ev, chatId) {
   if (!ev) return;
   if (ev.kind === "refused") {
     toast(t("notSent"));
+    pendingFirst = null;
     if (lastSent && !cInput.value) { cInput.value = lastSent.text || ""; grow(cInput); }
     return;
   }
@@ -1429,6 +1491,16 @@ function chatEvent(ev) {
     renderCmds();
     return;
   }
+  if (ev.kind === "chats") { chatsEvent(ev); return; }
+  if (ev.kind === "opened") {      // the chat this window asked for with chat-new
+    const id = ev.chat || chatId, first = pendingFirst;
+    pendingFirst = null;
+    if (id) { openChat(id); if (first) { chatSend(first); lastSent = first; } }
+    return;
+  }
+  if (ev.kind === "message" && ev.message.from !== "me" && ev.message.from !== "turn" && uiMode !== "chat") unread = true;
+  if (!openId || chatId !== openId) return;
+  if (ev.kind === "phase") { phaseEv = ev.phase ? ev : null; renderPeek(); return; }
   const was = chat;
   chat = C.reduce(chat, ev);
   if (ev.kind === "history") {
@@ -1437,11 +1509,144 @@ function chatEvent(ev) {
   }
   if (chat.busy && !was.busy) { busySince = ev.kind === "history" && chat.activity.length ? chat.activity[0].t * 1000 : Date.now(); }
   if (!chat.busy || ev.kind === "history") stopping = false;  // fresh history: a stop may not have arrived
-  if (ev.kind === "message" && ev.message.from !== "me" && ev.message.from !== "turn" && uiMode !== "chat") unread = true;
+  if (ev.kind === "history") { const r = chats.find((c) => c.id === openId); phaseEv = chat.busy ? { phase: (r && r.phase) || "thinking", text: "", since: busySince } : null; }
+  else if (!chat.busy) phaseEv = null;
+  // A turn that ends while the designer watches it is seen.
+  if (ev.kind === "busy" && !ev.busy && uiMode === "chat") wsSend({ type: "chat-seen", chat: openId });
   render();
   renderChat();
   renderCmds();
+  renderThreadHead();
 }
+
+// ── the two screens: the file's chats (list) and one chat (thread) ──
+// view: which screen shows; openId: the chat of the thread, null on the list. chats and pen come from
+// the file's latest `chats` event. booted: the window has chosen its first screen.
+let view = "list", openId = null, chats = [], pen = null, phaseEv = null, pendingFirst = null;
+let booted = false, gotChats = false, lastChat;   // lastChat: undefined until code.js answers
+let searchOn = false, searchQ = "";
+const WORKING = ["holding", "running", "queued_pen"];
+const anyBusy = () => chat.busy || chats.some((c) => WORKING.indexOf(c.state) >= 0);
+const openRow = () => chats.find((c) => c.id === openId) || null;
+const connState = () => (outdated ? "outdated" : state === "err" ? "offline" : state === "ok" ? "" : "connecting");
+
+function chatsEvent(ev) {
+  chats = Array.isArray(ev.chats) ? ev.chats.filter((c) => c && c.id) : [];
+  pen = ev.pen || null;
+  // The open chat was deleted (here or in another window): back to the list.
+  if (view === "thread" && !openRow() && gotChats) { showList(false); return; }
+  gotChats = true;
+  boot();
+  render();
+  renderView();
+}
+// The first screen: the list, unless the plugin closed on a thread less than 10 minutes ago (code.js decides).
+function boot() {
+  if (booted || !gotChats || lastChat === undefined) return;
+  booted = true;
+  if (lastChat && view === "list" && chats.some((c) => c.id === lastChat)) openChat(lastChat);
+}
+function showList(ask) {
+  const was = view;
+  view = "list"; openId = null; phaseEv = null;
+  chat = C.initialState(); stopping = false; quoteId = null; renderAtt(); setQuote(null);
+  toCode({ type: "chat-view", chat: null });
+  if (ask !== false) wsSend({ type: "chat-list" });
+  render();
+  renderView();
+  if (was !== "list" && uiMode === "chat") cInput.focus();
+}
+function openChat(id) {
+  if (!id) return;
+  view = "thread"; openId = id; phaseEv = null;
+  chat = C.initialState(); stopping = false; unread = false;
+  cMsgs._seen = false; cMsgs._html = "";
+  wsSend({ type: "chat-load", chat: id, lang: uiLang });
+  wsSend({ type: "chat-seen", chat: id });
+  toCode({ type: "chat-view", chat: id });
+  render();
+  renderView();
+  renderChat();
+  if (uiMode === "chat") cInput.focus();
+}
+function newChat() { wsSend({ type: "chat-new" }) || toast(t("noBridge")); }
+
+const when = (s) => {
+  const d = new Date(s * 1000), n = new Date();
+  return d.toDateString() === n.toDateString() ? hhmm(s) : d.toLocaleDateString(t("locale"), { day: "numeric", month: "short" });
+};
+function renderList() {
+  const q = searchQ.trim().toLowerCase();
+  const shown = q ? chats.filter((c) => (c.title || t("untitled")).toLowerCase().includes(q)) : chats;
+  const box = $c("gGroups");
+  let html = "";
+  if (!chats.length) {
+    html = `<div class="hint"><b>${C.esc(t("listEmptyH"))}</b><br>${C.esc(t("listEmptyP"))}</div>`;
+  } else if (!shown.length) {
+    html = `<div class="hint">${C.esc(t("listNone"))}</div>`;
+  } else {
+    html = ChatsCore.group(shown).map((g) => `<div class="ggroup">${C.esc(t("grp_" + g.key))}</div>`
+      + g.items.map((c) => {
+        const gl = ChatsCore.glyph(c.state);
+        return `<button class="grow" type="button" data-id="${C.esc(c.id)}"><span class="gl tone-${gl.tone}" aria-hidden="true">${C.esc(gl.ch)}</span>`
+          + `<span class="gt">${C.esc(c.title || t("untitled"))}</span><span class="gw">${c.updated ? C.esc(when(c.updated)) : ""}</span></button>`;
+      }).join("")).join("");
+  }
+  if (box._html !== html) { box.innerHTML = html; box._html = html; }
+  $c("gFile").textContent = identity.name || "";
+  $c("gSum").textContent = chats.length ? ChatsCore.summary(chats, t) : "";
+}
+function renderBands() {
+  const m = ChatsCore.mini(chats, connState(), t);
+  const set = (el, hideFaint) => {
+    el.hidden = hideFaint && m.tone === "faint";
+    el.innerHTML = `<span class="tone-${m.tone}" aria-hidden="true">${C.esc(m.ch)}</span><span>${C.esc(m.text)}</span>`;
+  };
+  set($c("gBand"), false); set($c("gBandT"), true);
+}
+function renderThreadHead() {
+  if (view !== "thread") return;
+  const r = openRow(), hs = ChatsCore.headStatus(r, t);
+  $c("gTitle").textContent = (r && r.title) || t("untitled");
+  const st = $c("gStatus"); st.textContent = hs.text; st.className = "gstatus tone-" + hs.tone;
+}
+function renderPeek() {
+  const el = $c("gPeek");
+  if (view !== "thread" || !phaseEv) { el.hidden = true; return; }
+  const turns = chat.messages.filter((m) => m.from === "turn");
+  const p = ChatsCore.livePhase(phaseEv, Date.now(), ChatsCore.usual(turns));
+  el.hidden = false;
+  el.innerHTML = `<span class="tone-${p.tone}" aria-hidden="true">${C.esc(p.lead)}</span><span>${C.esc((p.verb + " " + p.object).trim())}</span><span class="gw">${C.esc(p.right)}</span>`;
+}
+function renderView() {
+  const list = view === "list";
+  $c("gList").hidden = !list; $c("gThread").hidden = list;
+  cInput.placeholder = t(list ? "placeholderNew" : "placeholder");
+  if (list) { $c("cTyping").hidden = true; $c("cGlow").classList.remove("on"); }
+  renderList(); renderBands(); renderThreadHead(); renderPeek();
+}
+function wireScreens() {
+  $c("gGroups").addEventListener("click", (e) => { const b = e.target.closest(".grow"); if (b) openChat(b.dataset.id); });
+  $c("gBack").onclick = () => showList();
+  $c("gNew").onclick = newChat;
+  $c("gSearchBtn").onclick = () => {
+    searchOn = !searchOn;
+    const el = $c("gSearch"); el.hidden = !searchOn; $c("gSearchBtn").setAttribute("aria-expanded", String(searchOn));
+    if (searchOn) el.focus(); else { searchQ = ""; el.value = ""; renderList(); }
+  };
+  $c("gSearch").addEventListener("input", (e) => { searchQ = e.target.value; renderList(); });
+  // Every 60 s while a thread is open: code.js keeps "when the plugin was last seen open".
+  setInterval(() => { if (view === "thread" && openId) toCode({ type: "chat-view", chat: openId }); }, 60000);
+}
+wireScreens();
+const LABELS = [["#gSearchBtn", "listSearch"], ["#gNew", "listNew"], ["#gBack", "listBack"], ["#gMore", "listMore"]];
+const screenTexts = () => {
+  LABELS.forEach(([sel, key]) => { const el = document.querySelector(sel); if (el) { el.title = t(key); el.setAttribute("aria-label", t(key)); } });
+  $c("gSearch").placeholder = t("listSearchPh"); $c("gSearch").setAttribute("aria-label", t("listSearch"));
+  renderView();
+};
+LANG_HOOKS.push(screenTexts);
+screenTexts();
 
 // ── agent: provider, model and effort (the bridge holds them, see docs/CHAT.md) ──
 // providers: undefined = an older bridge (the chat as before), [] = no agent found.
@@ -1641,8 +1846,8 @@ function placeGlow() { $c("cGlow").style.bottom = (cComposeEl.offsetHeight + 8 -
 if (typeof ResizeObserver === "function") new ResizeObserver(placeGlow).observe(cComposeEl);
 
 function renderChat() {
-  document.body.classList.toggle("cbusy", chat.busy);
-  if (uiMode !== "chat") return;
+  document.body.classList.toggle("cbusy", anyBusy());
+  if (uiMode !== "chat" || view !== "thread") return;
   const box = cMsgs;
   if (!box._seen) chatStick = true;
   const ty = $c("cTyping");
@@ -1681,14 +1886,14 @@ function renderChat() {
     $c("cStop").disabled = stopping;
   }
 }
-setInterval(() => { if (chat.busy && uiMode === "chat") renderChat(); }, 1000);
+setInterval(() => { if (uiMode === "chat" && view === "thread" && (chat.busy || phaseEv)) { renderChat(); renderPeek(); } }, 1000);
 
 function setMode(mode) {
   uiMode = mode === "chat" ? "chat" : "bar";
   if (uiMode !== "chat") openSettings(false);
   if (uiMode === "chat") unread = false;
   render();
-  if (uiMode === "chat") { cMsgs._seen = false; cMsgs._html = ""; renderChat(); (onboardOn ? $c("onNext") : cInput).focus(); }
+  if (uiMode === "chat") { cMsgs._seen = false; cMsgs._html = ""; renderView(); renderChat(); (onboardOn ? $c("onNext") : cInput).focus(); }
 }
 
 function grow(t) { t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 140) + "px"; }
@@ -1751,7 +1956,7 @@ $c("cAtt").addEventListener("click", (e) => { const b = e.target.closest("[data-
 $c("cStop").onclick = () => {
   if (!ws || ws.readyState !== WebSocket.OPEN) { toast(t("noBridge")); return; }
   stopping = true; renderChat();
-  try { ws.send(JSON.stringify({ type: "chat-stop" })); } catch (e) { stopping = false; renderChat(); toast(t("notStopped")); }
+  try { ws.send(JSON.stringify({ type: "chat-stop", chat: openId })); } catch (e) { stopping = false; renderChat(); toast(t("notStopped")); }
 };
 cCompose.addEventListener("submit", (e) => {
   e.preventDefault();
@@ -1760,8 +1965,15 @@ cCompose.addEventListener("submit", (e) => {
   const body = { text };
   if (images.length) body.images = images;
   if (q) body.quote = q;
-  if (!chatSend(body)) return;
-  lastSent = body;
+  if (view === "list") {
+    // Sent from the list: a new chat takes it as its first message once the bridge says it opened.
+    if (!wsSend({ type: "chat-new" })) { toast(t("noBridge")); return; }
+    pendingFirst = Object.assign({}, body);
+    lastSent = body;
+  } else {
+    if (!chatSend(body)) return;
+    lastSent = body;
+  }
   cInput.value = ""; grow(cInput); renderCmds(); attached = []; renderAtt(); setQuote(null);
   cMsgs._seen = false;  // jump to the bottom when my message lands
   if (welcomeOn && closeWelcome()) cInput.focus();  // the first message from the welcome screen
@@ -1978,7 +2190,7 @@ cMsgs.addEventListener("click", (e) => {
 });
 let remWait = null;
 function remDone(r) {
-  try { ws.send(JSON.stringify({ type: "chat-remember", mid: r.mid, i: r.i, how: r.how })); } catch (err) { toast(t("notSent")); }
+  try { ws.send(JSON.stringify({ type: "chat-remember", chat: openId, mid: r.mid, i: r.i, how: r.how })); } catch (err) { toast(t("notSent")); }
 }
 // A changed project waiting for this designer: a card at the end of the chat.
 function pendHtml() {

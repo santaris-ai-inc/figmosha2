@@ -112,8 +112,13 @@ async function open({ welcome = true, theme = "system", lang, order = "settings-
   if (order === "settings-first") { pm(s); wm(); pm({ type: "ui-mode", mode: "chat" }); }
   else { pm({ type: "ui-mode", mode: "chat" }); pm(s); wm(); }
   await wait();
-  const history = () => ws().onmessage({ data: JSON.stringify({ type: "chat", doc: DOC, event: { kind: "history", busy,
-    activity: busy ? [{ t: Date.now() / 1000, text: "Reading the file" }] : [], messages: [] } }) });
+  const CHAT = "c1aaaaaaa";
+  const say = (event) => ws().onmessage({ data: JSON.stringify({ type: "chat", doc: DOC, chat: event.kind === "chats" ? undefined : CHAT, event }) });
+  const history = () => {   // the plugin opens on the list; the designer opens the file's one chat
+    say({ kind: "chats", current: CHAT, chats: [{ id: CHAT, title: "Banner work", updated: 1700000000, state: "idle", phase: null, undo: null }], pen: null, running: 0 });
+    d.querySelector(`.grow[data-id="${CHAT}"]`).click();
+    say({ kind: "history", busy, activity: busy ? [{ t: Date.now() / 1000, text: "Reading the file" }] : [], messages: [] });
+  };
   if (online && ws()) history();
   await wait();
   const $ = (q) => d.querySelector(q);
@@ -125,7 +130,7 @@ async function open({ welcome = true, theme = "system", lang, order = "settings-
   return {
     w, d, $, box, field, clip, send, sent, posted, errors, pm, sockets, picks,
     async goOnline() { ws().up(); await wait(); history(); await wait(); },
-    bridge(ev) { ws().onmessage({ data: JSON.stringify({ type: "chat", doc: DOC, event: ev }) }); },
+    bridge(ev) { say(ev); },
     done: () => posted.filter((m) => m && m.type === "welcome-done"),
     chatSends: () => sent.filter((m) => m && m.type === "chat-send"),
     type(text, el = field()) { el.value = text; el.dispatchEvent(new w.Event("input", { bubbles: true })); },

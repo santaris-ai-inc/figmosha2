@@ -195,6 +195,34 @@ async function settingsTests() {
   truthy("re-run hint is in the chosen language", p.calls.closed[0] && !CYR.test(p.calls.closed[0]));
 }
 
+// Which chat was open: reopened within 10 minutes of the last sign of life, else the list.
+async function lastChatTests() {
+  const KEY = "figmosha-last-chat", asked = async (p) => {
+    p.calls.posted.length = 0;
+    await send(p, { type: "chat-last-get" });
+    return ofType(p, "chat-last").pop().chat;
+  };
+  let p = loadPlugin({ pluginData: { "figmosha-doc": "dKeep" } });
+  await tick();
+  check("nothing stored: no chat to reopen", await asked(p), null);
+  await send(p, { type: "chat-view", chat: "c1aaaaaaa" });
+  check("an open thread is reopened", await asked(p), "c1aaaaaaa");
+  p.store[KEY].dKeep.at -= 11 * 60 * 1000;
+  check("after ten minutes it is the list", await asked(p), null);
+  await send(p, { type: "chat-view", chat: "c1aaaaaaa" });
+  await send(p, { type: "chat-view", chat: null });
+  check("closed on the list: the list", await asked(p), null);
+  await send(p, { type: "chat-view", chat: "../evil" });
+  check("a bad chat id is not kept", p.store[KEY].dKeep, undefined);
+  p = loadPlugin({ pluginData: { "figmosha-doc": "dKeep" }, store: { [KEY]: { dOther: { chat: "c2bbbbbbb", at: Date.now() } } } });
+  await tick();
+  check("another file's chat is not offered", await asked(p), null);
+  p = loadPlugin({ pluginData: { "figmosha-doc": "dKeep" }, storageOff: true });
+  await tick();
+  await send(p, { type: "chat-view", chat: "c1aaaaaaa" });
+  check("storage off: the list, no error", await asked(p), null);
+}
+
 // Update notices in code.js: skipped versions, links, re-run.
 async function noticeTests() {
   const KEY = "figmosha-notice-skip";
@@ -780,7 +808,7 @@ function chatsCoreTests() {
 }
 
 (async () => {
-  for (const [name, fn] of [["window mode", modeTests], ["settings", settingsTests], ["notice", noticeTests],
+  for (const [name, fn] of [["window mode", modeTests], ["settings", settingsTests], ["notice", noticeTests], ["last chat", lastChatTests],
                             ["identity", identityTests], ["context", contextTests], ["window", windowTests], ["settings edges", settingsEdgeTests],
                             ["notice edges", noticeEdgeTests], ["messages", miscMessageTests], ["exec", execTests],
                             ["ChatCore", coreTests], ["ChatsCore", chatsCoreTests], ["slash commands", slashTests]]) {

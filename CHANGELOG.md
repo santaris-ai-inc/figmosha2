@@ -12,6 +12,7 @@ code it started with, so new helpers won't exist until you do. If
 
 ### Added
 
+- **Chat list and thread in the plugin.** The plugin opens on the file's chats (grouped by what needs the designer first) and a row opens its thread; a message sent from the list starts a new chat. After `chat-new` the bridge sends the asking tab `opened` with the new chat's id, and `chat-list` also answers with the agent settings. A plugin closed on a thread reopens it within 10 minutes. A turn record keeps its final `stopped` or `error` step even when it already has 40 steps.
 - **Turn records and error kinds in chats.** Each agent turn ends with a `turn` message (its steps, time and how it ended); error messages carry a `kind` (and a limit's reset time as `until`). The bridge serves the Geist fonts at `GET /fonts/{name}`.
 - **Several chats in one file, one agent session each.** Every chat has its own history and
   its own agent process; chats are made, renamed, deleted and marked seen over HTTP

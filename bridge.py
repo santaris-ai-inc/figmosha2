@@ -1395,6 +1395,7 @@ async def _chat_from_plugin(ws, conn_id, m):
             elif m["type"] == "chat-list":      # a read pushes to nobody else: answer this tab
                 await ws.send_str(json.dumps({"type": "chat", "doc": doc, "event": chat.chats_event(doc)},
                                              ensure_ascii=False))
+                await chat.from_plugin(ws, doc, {"type": "chat-settings"})    # the list needs the agent too
             elif m["type"] == "chat-new":       # only the tab that asked opens the new chat
                 await ws.send_str(json.dumps({"type": "chat", "doc": doc, "chat": out["chat"],
                                               "event": {"kind": "opened", "chat": out["chat"]}}))

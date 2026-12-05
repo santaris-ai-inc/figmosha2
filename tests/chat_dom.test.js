@@ -29,6 +29,8 @@ const HTML = fs.readFileSync(path.join(__dirname, "..", "plugin", "ui.html"), "u
 const DOC = "dTest";
 const PNG = "data:image/jpeg;base64,SHRUNK";
 const SPEED = 20;
+const CHAT = "c1aaaaaaa";   // the one chat of the file, which open() opens
+const ROW = { id: CHAT, title: "Banner work", updated: 1700000000, state: "idle", phase: null, undo: null };
 
 let failed = 0;
 function check(label, actual, expected) {
@@ -98,12 +100,18 @@ async function open({ mode = "chat", history = [], busy = false, activity = [], 
   w.addEventListener("error", (e) => errors.push(e.message));
   const pm = (m) => w.dispatchEvent(new w.MessageEvent("message", { data: { pluginMessage: m } }));
   const ws = () => sockets[sockets.length - 1];
-  const push = (event, doc = DOC) => ws().onmessage({ data: JSON.stringify({ type: "chat", doc, event }) });
+  // Chat events carry their chat; the file's own events (the list, settings) do not.
+  const push = (event, doc = DOC, chat = ["chats", "settings", "providers", "refused"].includes(event.kind) ? undefined : CHAT) =>
+    ws().onmessage({ data: JSON.stringify({ type: "chat", doc, chat, event }) });
   await wait(20);
   if (identity) pm(identity);
   pm({ type: "ui-mode", mode });
   await wait();
   if (identity) {
+    // The plugin opens on the list: the file has one chat, and the designer opens it.
+    push({ kind: "chats", current: CHAT, chats: [Object.assign({}, ROW, busy ? { state: "running" } : {})], pen: null, running: 0 });
+    await wait();
+    d.querySelector(`.grow[data-id="${CHAT}"]`).click();
     push(Object.assign({ kind: "history", busy, activity, messages: history }, commands ? { commands } : {}, agents || {}));
     await wait();
   }
@@ -119,8 +127,10 @@ async function open({ mode = "chat", history = [], busy = false, activity = [], 
     st: () => [...d.querySelector("#icon").classList].filter((c) => c.startsWith("st-")),
     label: () => d.querySelector("#icon").getAttribute("aria-label"),
     of: (t) => posted.filter((m) => m && m.type === t),
-    sentOf: (t) => sent.filter((m) => m.type === t),
-    chatSends: () => sent.filter((m) => m.type === "chat-send"),
+    // chat-remember and chat-stop also carry `chat` (tests/chats_dom.test.js checks it); not shown here.
+    sentOf: (t) => sent.filter((m) => m.type === t).map((m) => (t === "chat-remember" || t === "chat-stop" ? (({ chat, ...rest }) => rest)(m) : m)),
+    // Without the `chat` field every send carries (tests/chats_dom.test.js checks it): these tests are about the rest.
+    chatSends: () => sent.filter((m) => m.type === "chat-send").map(({ chat, ...rest }) => rest),
     type(text) { input.value = text; input.dispatchEvent(new w.Event("input", { bubbles: true })); },
     enter(el = input, opts = {}) { el.dispatchEvent(new w.KeyboardEvent("keydown", Object.assign({ key: "Enter", bubbles: true, cancelable: true }, opts))); },
     key(k, el = input, opts = {}) { const ev = new w.KeyboardEvent("keydown", Object.assign({ key: k, bubbles: true, cancelable: true }, opts)); el.dispatchEvent(ev); return ev; },
@@ -832,7 +842,7 @@ async function settings() {
   p.pm({ type: "ui-mode", mode: "chat" }); await wait();
   p.$("#setbtn").click();
 
-  const before = p.of("settings").length;
+  const before = p.of("settings").length, asked = p.sentOf("chat-settings").length;   // asked once, on hello
   sel("scale") && sel("scale").focus();
   p.choose("scale", "1.25");
   check("a scale change sends one message", p.of("settings").length, before + 1);
@@ -840,7 +850,7 @@ async function settings() {
   check("scale is applied to the whole page", scaleVar(), "1.25");
   check("the chosen scale is shown", p.chosen("scale"), "1.25");
   same("a scale change keeps the focus on its select", p.d.activeElement, sel("scale"));
-  check("scale changes send nothing to the bridge", p.sentOf("chat-settings").length, 0);
+  check("scale changes send nothing to the bridge", p.sentOf("chat-settings").length, asked);
 
   p.choose("theme", "dark");
   check("a theme change sends one message", p.of("settings").length, before + 2);
@@ -1537,7 +1547,7 @@ async function helloAndIdentity() {
   check("identity sends a full hello", p.sentOf("hello").pop(),
         { type: "hello", version: "2.1", plugin: "2026-11-21.3", fileKey: "FK1", name: "Poster", docSig: DOC });
   check("identity puts the file name in the bar", p.$("#status").textContent, "Poster");
-  check("identity then asks for the chat", p.sentOf("chat-load").length, 1);
+  check("identity then asks for the file's chats, not for a chat", [p.sentOf("chat-list").length, p.sentOf("chat-load").length], [1, 0]);
   p.pm({ type: "identity" });
   await wait();
   check("an empty identity sends nulls in the hello", p.sentOf("hello").pop(),

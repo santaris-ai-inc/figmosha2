@@ -2535,6 +2535,18 @@ def test_plugin_manages_chats_over_the_socket(chat_env):
     run(go())
 
 
+def test_chat_list_answers_this_tab_with_the_list_and_the_agent(chat_env):
+    async def go():
+        async with bridge_client() as c:
+            async with Tab(c, "dA") as t, Tab(c, "dA") as other:
+                await t.ws.send_str(json.dumps({"type": "chat-list"}))
+                await until(lambda: {"chats", "settings"} <= set(t.kinds()), what="list and settings")
+                ev = next(e for e in t.events if e["kind"] == "settings")
+                assert ev["providers"] and ev["settings"]["provider"]
+                assert other.kinds() == []
+    run(go())
+
+
 def test_chat_new_tells_the_requesting_tab_which_chat_opened(chat_env):
     async def go():
         async with bridge_client() as c:

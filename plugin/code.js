@@ -7,7 +7,7 @@ figma.showUI(__html__, { width: 220, height: 28, title: "Figmosha", themeColors:
 // disk and asks for a re-Run when they differ, because a running plugin keeps
 // the code it started with. Bump it on every change to plugin/ —
 // python3 tools/bump_plugin.py does it (or the tools/pre-commit hook).
-const PLUGIN_VERSION = "2026-12-04.4";
+const PLUGIN_VERSION = "2026-12-05.1";
 
 // Tell the UI which file we're in, so it can register this connection with the
 // bridge by name (figma.root.name). The bridge routes --target by that name.
@@ -343,6 +343,31 @@ async function skipNotice(kind, version) {
   try { await figma.clientStorage.setAsync(SKIP_KEY, s); } catch (e) { /* storage off */ }
 }
 postSkips();
+
+// The chat that was open in each file, and when it was last seen open. The UI tells every change
+// (a thread opens, the list shows) and repeats it once a minute while a thread is open, so `at` is
+// about when the plugin closed. A run within REOPEN_MS of it opens that chat again; later, the list.
+const LAST_CHAT_KEY = "figmosha-last-chat";
+const REOPEN_MS = 10 * 60 * 1000;
+const CHAT_ID = /^c[0-9a-f]{8}$/;
+async function readLastChats() {
+  let all = null;
+  try { all = await figma.clientStorage.getAsync(LAST_CHAT_KEY); } catch (e) { /* storage off */ }
+  return all && typeof all === "object" ? all : {};
+}
+async function setLastChat(chat) {
+  const doc = docSignature();
+  if (!doc) return;
+  const all = await readLastChats(), now = Date.now();
+  if (typeof chat === "string" && CHAT_ID.test(chat)) all[doc] = { chat, at: now }; else delete all[doc];
+  for (const k of Object.keys(all)) if (!all[k] || !(now - all[k].at < 24 * 3600 * 1000)) delete all[k];
+  try { await figma.clientStorage.setAsync(LAST_CHAT_KEY, all); } catch (e) { /* storage off */ }
+}
+async function postLastChat() {
+  const e = (await readLastChats())[docSignature()];
+  const fresh = e && CHAT_ID.test(e.chat) && Date.now() - e.at < REOPEN_MS;
+  figma.ui.postMessage({ type: "chat-last", chat: fresh ? e.chat : null });
+}
 
 // ─── project context (docs/PROJECT.md) ───────────────────────────────────
 // Shared with everyone who opens the file: shared plugin data on the document,
@@ -879,6 +904,8 @@ figma.ui.onmessage = async (msg) => {
   }
   if (msg.type === "ui-mode") { await setUiMode(msg.mode, true); return; }
   if (msg.type === "settings") { await setSettings(msg); return; }
+  if (msg.type === "chat-view") { await setLastChat(msg.chat); return; }
+  if (msg.type === "chat-last-get") { await postLastChat(); return; }
   if (msg.type === "welcome-done") { welcomeDone(); return; }
   if (msg.type === "onboarding-done") { await onboardingDone(); return; }
   if (msg.type === "resize") { await setChatSize(msg); return; }
