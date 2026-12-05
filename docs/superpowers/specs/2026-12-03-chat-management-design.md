@@ -334,7 +334,7 @@ Enter để mở chat.
   "Audit autolayout đang giữ bút · chat này chỉ đọc nên chạy luôn" (M5). Chế độ Hỏi không có thẻ
   thay đổi và không có ⌘Z.
 - **Chat Hỏi lỡ sửa file**:
-  - Nhận biết: plugin bắt `documentchange` trong lúc exec của chat đó chạy.
+  - Nhận biết: plugin bắt `nodechange` của trang đang mở (không cần `loadAllPagesAsync`), gắn với exec của chat đó qua `rids` trong cửa sổ 1 s.
   - Xử lý: dừng lượt và hiện dòng ✕ "chế độ Hỏi không được sửa file".
   - Ghi chú đỏ nói đúng thay đổi đó, kèm nút [Cho phép sửa] (đổi sang Sửa, xin bút) và một dòng hướng dẫn ⌘Z (N7): "⌘Z hoàn tác thay đổi đó". Không có nút [Hoàn tác] vì plugin API không có lệnh hoàn tác.
 - **Nút "+"** (M6) mở menu đính kèm: layer đang chọn (có số đếm), ảnh vùng chọn, workflow (`/`), project
@@ -410,7 +410,7 @@ Thẻ diff của lượt có sửa file:
   - % ngữ cảnh lấy từ usage của session. Nếu provider không trả usage thì ẩn thước.
   - Chế độ theo chat:
     - `ask` chỉ cho exec `--parallel`; exec ghi bị từ chối và báo về chat.
-    - `plan` chạy với permission mode plan của Claude Code, và chỉ lấy bút sau khi bạn duyệt.
+    - `plan`: kế hoạch dùng prompt cộng chặn ghi ở bridge (chạy cả với Codex), và chỉ lấy bút sau khi bạn duyệt.
   - Model và effort theo chat.
   - Thời gian lượt và số thay đổi, cho chân lượt.
 - **Gộp undo theo lượt**: plugin gọi `figma.commitUndo()` khi trao bút, để một ⌘Z lùi đúng một lượt.
@@ -438,11 +438,17 @@ Hướng giao diện:
 
 ## 11. Còn để ngỏ
 
+Đã đóng:
+
+- Codex không có thước % ngữ cảnh: không có `ctx`, plugin ẩn thước.
+- Thay đổi gắn với exec qua `rids` trong cửa sổ 1 s, trên đồng hồ của sandbox plugin.
+
+Còn mở:
+
+
 - Tên chat tự đặt: lấy 5–6 chữ đầu của tin đầu, hay để agent đặt.
 - Có giữ lệnh `/clear` (làm thành "chat mới") hay bỏ.
 - Số ô chạy (3) có cho chỉnh trong cài đặt không.
 - Phím số 1–4 khi plugin có focus có đụng phím tắt của Figma không. Cần thử trên Figma Desktop.
-- Codex có trả usage như Claude Code không. Nếu không, ẩn thước % ngữ cảnh khi dùng Codex.
-- `documentchange` chỉ báo có thay đổi. Cần cách gắn thay đổi đó với exec của chat Hỏi đang chạy (N7).
 - Giờ trong danh sách: đề xuất dùng giờ tương đối (`now`, `3m`) cho các nhóm đang làm, giờ tuyệt đối cho
   nhóm cũ. Cần duyệt.

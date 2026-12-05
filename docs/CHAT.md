@@ -140,11 +140,13 @@ else 400.
 | `GET /chat/settings` | | `{ok, providers, settings, models}` |
 | `POST /chat/settings` | `{provider?, model?, effort?}` | the same shape; 400 with `error` on a bad value. Every tab gets a `settings` event |
 | `POST /chat/recheck` | | look for the agents again; the same shape; every tab gets a `settings` event |
-| `GET /chat/list?doc=` | | `{ok, current, chats}`, `chats` being the rows of the `chats` event (`{id, title, updated, state, phase, undo, sub, ask, err?}`, see Live events; `err` only on a row in `error`), in the file's order |
+| `GET /chat/list?doc=` | | `{ok, current, chats}`, `chats` being the rows of the `chats` event (`{id, title, updated, state, phase, undo, sub, ask, mode, level, plan, ctx, step, err?}`, see Live events; `err` only on a row in `error`), in the file's order |
 | `POST /chat/new` | `{doc, title?}` | `{ok, chat, current, chats}`; the new chat becomes current |
 | `POST /chat/rename` | `{doc, chat, title}` | `{ok, current, chats}` |
 | `POST /chat/delete` | `{doc, chat}` | stops a busy chat first, removes its history and session; `{ok, current, chats}` |
 | `POST /chat/seen` | `{doc, chat}` | sets `seen_at`; `{ok, current, chats}` |
+| `POST /chat/mode` | `{doc, chat, mode?, level?}` | `{ok, current, chats}`; 400 on a bad `mode` (`edit`, `plan`, `ask`) or `level` (`null`, `fast`, `deep`). See Modes |
+| `POST /chat/plan` | `{doc, chat, msg, action}` | `action` is `approve` or `redo`; `{ok, id, chats}`; 400 on a bad request, 409 `plan is not pending`. See Plans |
 | `POST /chat/send` | `{doc, chat?, text, images?, quote?, answer?, lang?, context?}` | `{ok, id}`; 400 if no text and no image |
 | `POST /chat/stop` | `{doc, chat?}` | `{ok}`; harmless when idle |
 | `GET /chat/uploads/<file>` | | the saved image; no path escape |
@@ -306,7 +308,7 @@ Pushed over the plugin WebSocket, only to tabs whose docSig is that file
 
     {"type": "chat", "doc": "<docSig>", "chat": "<chat id>", "event": {...}}
 
-Events of one chat (`message`, `busy`, `activity`, `delta`, `commands`, `history`, `phase`) carry its `chat`.
+Events of one chat (`message`, `busy`, `activity`, `delta`, `commands`, `history`, `phase`, `ctx`) carry its `chat`.
 `chats` and `settings` are about the file, so they have no `chat`.
 
 | kind | fields | when |
@@ -317,7 +319,8 @@ Events of one chat (`message`, `busy`, `activity`, `delta`, `commands`, `history
 | `delta` | `text` | streamed text of the current reply |
 | `commands` | `commands` | Claude's command list changed |
 | `chats` | `current, chats, pen, running` | the list changed (new, rename, delete, seen), a chat changed state or phase, the pen changed hands or line, or an answer to `chat-list`. State, phase and pen changes push only when the content differs from the last event; new, rename, delete, seen and the answer to `chat-list` always push. See below |
-| `phase` | `phase, text, since, pen` | what one chat's turn is doing, see below |
+| `phase` | `phase, text, since, pen, step?` | what one chat's turn is doing, see below |
+| `ctx` | `pct` | the chat's context use changed, see Context use |
 | `settings` | `providers, settings, models, commands, error?` | the agent settings changed, a recheck, or an answer to `chat-settings`. Sent to every tab, each with its own doc |
 
 A `chats` row's `sub` is a line of at most 60 characters for the list (while busy the tool's activity line, for `needs_you` the first open question or fact, for `error` the first line of the error, otherwise the first line of the last reply) or null. `ask` is null except for `needs_you` with a question: `{msg, i, q, opts}`, `msg` the message id and `i` the question's index, as `chat-send {answer: {msg, i}}` expects, `opts` up to two answers the question names itself (often none).
@@ -340,6 +343,8 @@ Socket messages for chats, all with an optional `chat` (missing = the current ch
 | `chat-rename` | `chat, title` | `chats` event |
 | `chat-delete` | `chat` | `chats` event |
 | `chat-seen` | `chat` | `chats` event |
+| `chat-mode` | `chat, mode?, level?` | `chats` event; a bad value is a `refused` event |
+| `chat-plan` | `chat, msg, action` | as `/chat/plan`; an error is a `refused` event |
 
 A bad `chat` id is a `refused` event with the error above. A `refused` event carries `for`, the type of the
 request it answers (`chat-send`, `chat-seen`...), and its envelope carries the `chat` when the request had one. The
@@ -389,6 +394,77 @@ message `{"type": "commit-undo"}` (not a `chat` event). The plugin calls `figma.
 so the turn's writes are one undo step and the next writer starts a new one.
 
 Activity is kept only while busy (last 30) and cleared when the turn ends.
+
+## Modes, plans, changes and context use
+
+### Modes and levels
+
+Each chat has a `mode` (`edit`, `plan` or `ask`) and a `level` (`null`, `fast` or `deep`), both kept in
+its entry in `history/<doc>/index.json`. A new chat takes the mode of the last one used. Set them with
+the `chat-mode` socket message or `POST /chat/mode`; a `chats` event follows. The turn's mode is fixed
+when the turn starts, so a change during a turn applies to the next one.
+
+- `plan` and `ask` add a read-only sentence to the system prompt (Claude restarts with `--resume`).
+  The write block below is what enforces it, so both providers obey it.
+- `fast` runs Sonnet at low effort and `deep` Opus at high effort (Codex: its default model at low or
+  high effort). `null` keeps the general settings.
+
+**Read-only rule.** An Ask chat, and a Plan chat before its plan is approved, may only read. A
+non-`--parallel` exec from such a chat gets HTTP 403:
+
+    {"ok": false, "read_only": "ask" | "plan",
+     "error": "This chat is in Ask|Plan mode: it can only read. Use --parallel to read; ask the designer to switch to Edit to change the file."}
+
+Nothing runs and the pen is not touched. The checks run in this order: the turn-over 409, then this
+403, then the pen. The chat's own mode applies on any file it targets. Terminals and `--parallel` reads
+are never limited.
+
+### Plans
+
+In Plan mode the agent ends its reply with a ` ```plan ` block: one step per line, at most 12 (numbers
+and bullets are dropped). The message is stored with `plan: [str]` and `plan_state`:
+
+- `pending`: the gate is open. The chat is `needs_you`, and its `chats` row has `plan: true`.
+- `approved`: the designer approved it.
+- `replaced`: a newer plan, feedback (a plain `chat-send`) or a redo took its place.
+
+`chat-plan {chat, msg, action}` (or `POST /chat/plan`) with `action` `approve` or `redo` acts on the
+chat's newest pending plan. A `msg` that is not that plan, or a busy chat, is a 409 `plan is not
+pending`. An approval stores a `me` message with `plan_of` and starts the one turn that may write; that
+turn's record gets a `plan` step. A plan block outside an unapproved Plan turn is hidden and makes no gate.
+
+The agent is asked to write `▸ i/N` before each step of an approved plan. The line is removed from the
+text, and the step shows as `step: [i, N]` in the `phase` event, in `history`'s phase and in the row's
+`step` (`null` when idle or unknown).
+
+### Changes
+
+The plugin listens to `nodechange` on the open page only. Each change carries a kind (`create`,
+`delete`, `rename`, `edit`), the node id and the old and new name; names come from a cache of up to
+20 000 nodes (rebuilt when an exec carries `snap`, and when the page changes). The plugin sends the
+bridge `{type: "changes", rids, items, n}`. `rids` are the execs running now or ended within 1 s, on
+the sandbox clock, and `n` is the true count (`items` is cut down).
+
+The bridge gives the changes to the newest write exec of a chat among those `rids`. A chat's turn
+record then carries `changes: {n, items, page_only: true}` (at most 50 items; `page_only` says the
+other pages are not watched) and an `edit` step. A chat's first write of each hold of the pen
+asks for `snap`.
+
+A change whose rids hold only reads of a chat that may not write is a violation: that turn is stopped
+and the chat gets a `read_only_wrote` system message. Other plugin and bridge messages:
+`{type: "select", ids}` selects those nodes on the canvas (the plugin answers `{type: "selected", n}`).
+
+### Context use
+
+Each Claude chat has `ctx`, 0-100:
+
+    round(100 * (input_tokens + cache_read_input_tokens + cache_creation_input_tokens) / contextWindow)
+
+The tokens come from the `message.usage` of the last main-agent `assistant` event (a subagent's are
+ignored). `contextWindow` is the largest one in the `result` event's `modelUsage`, 200 000 until a
+result reports it. A `{kind: "ctx", pct}` event goes to the chat's tabs when the value changes;
+`history` and each `chats` row carry `ctx`, and the chat's index entry keeps it at turn end (`null`
+when unknown). Codex sends no usage, so it has no `ctx` and no meter.
 
 ## Plugin window
 

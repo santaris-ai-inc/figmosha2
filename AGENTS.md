@@ -85,6 +85,9 @@ turn, on its **own** file only (an exec by a chat on another file is one-shot, l
 - `409` with `"pen": "granted"` — only for a chat agent that had to wait: it now holds the pen, but the file
   changed meanwhile. Re-read what you need, then resend.
 - `499` — the caller hung up while waiting; nothing ran.
+- `403` with `"read_only": "ask"` or `"plan"` — a chat in Ask mode, or in Plan mode before its plan is approved,
+  exec'd without `--parallel`. Nothing ran and the pen was not touched; read with `--parallel`, or ask the designer
+  to switch the chat to Edit. Checked after the turn-over 409 and before the pen.
 - `--parallel` reads never need the pen. `/status` and `targets` show the holder and the line.
 
 **Several agents at once — name yourself and bound your wait:**
